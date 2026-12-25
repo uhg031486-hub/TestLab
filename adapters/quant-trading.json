@@ -1,0 +1,216 @@
+{
+  "id": "quant-trading",
+  "display_name": "Quant / Trading / Indicator / EA",
+  "description": "High-rigor causal verification adapter modeled after 100% Real-Tick Bid/Ask labs and institutional pre-trade risk controls.",
+  "detection_hints": [
+    "vectorbt",
+    "backtrader",
+    "indicator_lab",
+    "*.mq5",
+    "ccxt",
+    "slippage",
+    "MetaTrader5",
+    "nautilus_trader",
+    "freqtrade",
+    "optuna"
+  ],
+  "default_commands": {
+    "fast": "python -m pytest -x -q",
+    "regression": "python -m pytest -q",
+    "stress": "builtin",
+    "lint": "ruff check ."
+  },
+  "required_invariants": [
+    "Zero lookahead/repaint: mutating prices at t > T never changes signals at 0..T; fills occur on T+1 closed bar or real ticks",
+    "Conservative accounting: net PnL deducts Bid/Ask spread, commission, and dynamic slippage; checks SL before TP; 0 signals => PnL == 0",
+    "Survivorship-free and fuzz-proof: zero crashes/NaN/div-by-zero on flatlines, limit-down gaps, weekend gaps, or zero volume",
+    "Hard pre-trade risk & kill switch: max lot cap, lot-step rounding (no 0.1+0.2=0.30000000000000004 INVALID_VOLUME), stale quote reject (>250ms), cancel-on-disconnect",
+    "Order idempotency and reconciliation: unique client order ID / magic number; local vs broker position drift or partial-fill mismatch triggers alert/flatten"
+  ],
+  "domain_hazards": [
+    "Lookahead bias via shift(-n), center=True, or same-bar close fills across any instrument strategy",
+    "Ignoring slippage, weekend gap SL overshoot, rollover spread widening (00:00), and market impact",
+    "Runaway order loops, AuthKeyDuplicate failover errors, or resurrected dead code flags (Knight Capital mode)",
+    "Floating-point lot rounding (INVALID_VOLUME), unchecked OrderSend() retcodes, and unsynced partial fills",
+    "Duplicate/backward WebSocket tick timestamps or survivorship bias in delisted symbols"
+  ],
+  "optimization_signals": [
+    "Vectorize indicator loops with NumPy/Numba @njit or Rust/C++ kernels instead of Python bar-by-bar loops",
+    "Eliminate shift(-n)/center=True and pre-allocate fixed-size ring buffers for tick processing",
+    "Benchmark strategy replay throughput (ticks/sec) and prevent GC spikes during live execution"
+  ],
+  "universal_checks": [
+    "metamorphic",
+    "conservation_round_trip",
+    "differential_oracle",
+    "chaos_fuzz",
+    "golden_master"
+  ],
+  "default_min_variants": 1000000,
+  "terminology": [
+    {
+      "term": "zero_lookahead_causality",
+      "canonical_class": "causal_signal_integrity",
+      "aliases": ["chống nhìn trước tương lai", "no repaint", "anti-lookahead", "causal T+1 fill"],
+      "definition": "Guaranteeing signal[t] depends strictly on market data at <= t so mutating future bars t > T leaves 0..T identical.",
+      "validation_rules": [
+        "no_negative_shift_or_center_rolling_in_prod",
+        "prefix_truncation_invariance_holds"
+      ],
+      "negative_examples": ["UI calendar lookahead date picker", "causal graph visualization"]
+    },
+    {
+      "term": "bid_ask_spread_slippage",
+      "canonical_class": "execution_cost_accounting",
+      "aliases": ["chênh lệch giá mua bán trượt giá", "real-tick spread", "rollover widening", "SL before TP"],
+      "definition": "Conservative execution accounting deducting spread, commission, and gap slippage, assuming worst-case SL-before-TP within ambiguous bars.",
+      "validation_rules": [
+        "zero_trades_implies_zero_pnl",
+        "sl_evaluated_before_tp_when_both_hit_same_bar"
+      ],
+      "negative_examples": ["CSS grid gap", "spreadsheet cell spread"]
+    },
+    {
+      "term": "lot_step_quantization",
+      "canonical_class": "order_volume_precision",
+      "aliases": ["làm tròn khối lượng lệnh", "lot step rounding", "INVALID_VOLUME guard", "tick size snap"],
+      "definition": "Quantizing order volume and price to exact broker symbol volume_step and tick_size using Decimal/integer ticks to prevent float drift.",
+      "validation_rules": [
+        "volume >= volume_min and volume <= volume_max",
+        "volume_remainder_mod_step_equals_zero"
+      ],
+      "negative_examples": ["parking lot management", "audio volume slider"]
+    },
+    {
+      "term": "pre_trade_kill_switch",
+      "canonical_class": "risk_circuit_breaker",
+      "aliases": ["công tắc ngắt khẩn cấp", "drawdown halt", "stale quote rejection", "cancel on disconnect"],
+      "definition": "Pre-trade gate halting new orders on stale quotes (>250ms), daily drawdown breach, or broker disconnect.",
+      "validation_rules": [
+        "quote_age_ms <= 250",
+        "daily_drawdown_pct < max_drawdown_limit"
+      ],
+      "negative_examples": ["hardware power switch", "feature flag toggle"]
+    },
+    {
+      "term": "partial_fill_reconciliation",
+      "canonical_class": "position_sync",
+      "aliases": ["đối soát khớp lệnh một phần", "broker position drift", "OrderSend retcode", "orphan order sync"],
+      "definition": "Verifying broker retcodes and reconciling partial fills/reconnects against local position state before issuing new orders.",
+      "validation_rules": [
+        "check_order_retcode_equals_done",
+        "abs(local_net_pos - broker_net_pos) <= eps"
+      ],
+      "negative_examples": ["HTML form partial fill", "SQL table join drift"]
+    }
+  ],
+  "horizontal_variants": [
+    {
+      "axis": "terminology",
+      "pattern_name": "all_symbol_strategies_causal_parity",
+      "base_input": "xau_signal(bars)",
+      "variants": [
+        "fx_eurusd_signal(bars)",
+        "btc_perp_signal(bars)",
+        "index_us30_signal(bars)"
+      ],
+      "expected_behavior": "Every symbol/strategy module passes future-mutation anti-lookahead, spread deduction, and flatline/NaN fuzzing."
+    },
+    {
+      "axis": "boundary",
+      "pattern_name": "lot_rounding_flatline_and_zero_volume",
+      "base_input": "{\"lots\": 0.30, \"high\": 2010.0, \"low\": 2000.0, \"vol\": 1500}",
+      "variants": [
+        "{\"lots\": 0.30000000000000004, \"high\": 2000.0, \"low\": 2000.0, \"vol\": 0}",
+        "{\"lots\": 0.0, \"high\": 2050.0, \"low\": 1950.0, \"vol\": 1}",
+        "{\"lots\": -0.1, \"high\": null, \"low\": 2000.0, \"vol\": -5}"
+      ],
+      "expected_behavior": "Lot quantizer snaps 0.1+0.2 cleanly to 0.30, rejects <=0/negative lots, and handles zero-range flatlines (high==low) without div-by-zero."
+    },
+    {
+      "axis": "state_order",
+      "pattern_name": "tick_timestamp_inversion_and_disconnect_orphan",
+      "base_input": "tick(t=100) -> tick(t=101) -> orderSend -> DONE",
+      "variants": [
+        "tick(t=100) -> tick(t=99) -> tick(t=100)",
+        "orderSend -> networkDisconnect -> reconnect -> duplicateOrderAttempt",
+        "partialFill(0.4 of 1.0) -> immediateReversalSignal"
+      ],
+      "expected_behavior": "Out-of-order/duplicate ticks are rejected; reconnect reconciles orphan/partial fills using client_order_id idempotency."
+    },
+    {
+      "axis": "linguistic",
+      "pattern_name": "quant_signal_and_risk_bilingual_labels",
+      "base_input": "kiểm tra chống nhìn trước tương lai và trượt giá",
+      "variants": [
+        "kiem tra chong nhin truoc tuong lai va truot gia",
+        "anti-lookahead\u200b causality & slippage",
+        "ｃｈｅｃｋ　ｚｅｒｏ　ｌｏｏｋａｈｅａｄ"
+      ],
+      "expected_behavior": "Terminology classifier binds Vietnamese and English causality/slippage terms to canonical quant checks."
+    }
+  ],
+  "extreme_scenarios": [
+    {
+      "id": "qnt_ext_01",
+      "title": "0.1 + 0.2 = 0.30000000000000004 INVALID_VOLUME Order Reject",
+      "trigger": "Binary float accumulation sends 0.30000000000000004 lots to MT5/CCXT exchange",
+      "absurd_input": {
+        "base_lot": 0.1,
+        "add_lot": 0.2,
+        "volume_step": 0.01
+      },
+      "expected_invariant": "Order builder quantizes via Decimal/integer steps so emitted volume is exact multiple of volume_step."
+    },
+    {
+      "id": "qnt_ext_02",
+      "title": "Weekend Gap Jumping Straight Past Stop-Loss",
+      "trigger": "Friday close 2050, SL at 2040, Monday open gaps to 1990 with 150-point spread",
+      "absurd_input": {
+        "side": "BUY",
+        "stop_loss": 2040.0,
+        "monday_open_bid": 1990.0,
+        "spread": 1.5
+      },
+      "expected_invariant": "Backtester fills SL at actual gap open (1990.0 - slippage), NEVER at ideal 2040.0."
+    },
+    {
+      "id": "qnt_ext_03",
+      "title": "Zero-Range Flatline Market Halting ATR/RSI Division",
+      "trigger": "100 consecutive identical OHLC ticks (high == low == open == close, volume == 0)",
+      "absurd_input": {
+        "bars": 100,
+        "ohlc": [2000.0, 2000.0, 2000.0, 2000.0],
+        "volume": 0
+      },
+      "expected_invariant": "Indicators return bounded finite defaults (e.g., RSI=50, ATR=0) without NaN or ZeroDivisionError."
+    },
+    {
+      "id": "qnt_ext_04",
+      "title": "Midnight Rollover 50x Spread Spike + Stale Quote",
+      "trigger": "00:00 server rollover widens spread while WebSocket freezes for 800ms",
+      "absurd_input": {
+        "quote_age_ms": 800,
+        "spread_points": 500,
+        "max_spread_points": 50
+      },
+      "expected_invariant": "Pre-trade risk filter blocks entry on stale (>250ms) or wide-spread quotes."
+    }
+  ],
+  "entity_families": [
+    {
+      "id": "qnt_signal_generators",
+      "family_name": "Alpha Signal & Indicator Modules (XAU / FX / Crypto / Equities)",
+      "example_entities": ["xau_signal", "fx_signal", "crypto_signal"],
+      "shared_invariant": "Every signal module is strictly causal (zero negative shift/center rolling) and finite on flatline inputs.",
+      "anti_pattern_regex": "shift\\(\\s*-|center\\s*=\\s*True"
+    },
+    {
+      "id": "qnt_execution_routers",
+      "family_name": "Broker Order Routers & Position Reconcilers (MT5 / CCXT / FIX)",
+      "example_entities": ["mt5_order_send", "ccxt_place_order", "reconcile_positions"],
+      "shared_invariant": "Every order router quantizes lot steps, checks retcodes, enforces stale-quote kill switch, and uses client order IDs.",
+      "anti_pattern_regex": "sleep\\("
+    }
+  ]
+}

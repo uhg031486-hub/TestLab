@@ -1,0 +1,209 @@
+{
+  "id": "desktop-windows",
+  "display_name": "Desktop / Windows (WPF/WinForms/Qt/Tauri/Electron)",
+  "description": "Verification adapter for Windows native and hybrid desktop apps covering UIA3 locators, High-DPI scaling, GDI leak soak, and UI responsiveness.",
+  "detection_hints": [
+    "*.csproj",
+    "*.sln",
+    "tauri.conf.json",
+    "src-tauri",
+    "electron",
+    "FlaUI",
+    "pywinauto"
+  ],
+  "default_commands": {
+    "fast": "dotnet test --filter Category=Unit",
+    "regression": "dotnet test",
+    "stress": "builtin",
+    "lint": "dotnet build -warnaserror"
+  },
+  "required_invariants": [
+    "Zero hard-coded pixel coordinates: 100% UI automation uses AutomationId/UIA tree across all windows at 100%/125%/150%/200%/300% DPI",
+    "Main UI thread stays responsive (WindowPattern ping <= 500ms; zero .Result/.Wait() deadlocks) during heavy IO",
+    "Soak loop of 500 view open/close cycles shows GDI object growth <= 0 and post-GC memory delta <= 5%",
+    "Zero unhandled crashes on hot DPI switches, minimized (-32000,-32000) rects, monitor detach, or Windows locked files (0x80070020)",
+    "Zero-test builds fail explicitly (never silent 0-test pass); WebView2/Electron captures renderer crashes and cleans child processes"
+  ],
+  "domain_hazards": [
+    "Layout clipping, 125% fractional DPI SizeChanged resize loops, or broken automation on High-DPI Windows",
+    "UI thread freeze/deadlock from synchronous disk, network, .Result/.Wait(), or Thread.Sleep calls",
+    "Unmanaged handle leaks exhausting the 10,000 GDI/USER object limit per Windows process",
+    "Crashes when detaching secondary monitors, minimized window (-32000,-32000) bounds, or resuming from sleep (D3D device lost)",
+    "Silent renderer crashes, zombie WebView2 processes, or >260-char MAX_PATH failures on exit/IO"
+  ],
+  "optimization_signals": [
+    "Offload file/network/parsing IO to async workers and virtualize large lists/grids",
+    "Dispose native brushes, bitmaps, and handles deterministically (using/Drop) to prevent GC/GDI spikes",
+    "Debounce resize/DPI events and measure cold startup time plus idle RAM footprint"
+  ],
+  "universal_checks": [
+    "metamorphic",
+    "conservation_round_trip",
+    "differential_oracle",
+    "chaos_fuzz",
+    "golden_master"
+  ],
+  "default_min_variants": 10000,
+  "terminology": [
+    {
+      "term": "uia_automation_id",
+      "canonical_class": "ui_accessibility",
+      "aliases": ["mã định danh UIA3", "AutomationId", "UIA tree locator", "FlaUI locator"],
+      "definition": "Stable Windows UI Automation identifier enabling DPI-independent test automation and screen-reader accessibility across all dialogs.",
+      "validation_rules": [
+        "non_empty_automation_id_on_interactive_controls",
+        "zero_raw_pixel_click_coordinates"
+      ],
+      "negative_examples": ["marketing automation campaign ID", "build pipeline job ID"]
+    },
+    {
+      "term": "per_monitor_dpi_v2",
+      "canonical_class": "dpi_scaling",
+      "aliases": ["tỷ lệ màn hình DPI", "High-DPI scaling", "DPI awareness", "logical vs physical pixels"],
+      "definition": "Coordinate and layout scaling across monitors with heterogeneous Windows DPI scale factors (100%..300%).",
+      "validation_rules": [
+        "logical_coords_multiplied_by_dpi_scale",
+        "no_infinite_size_changed_loop_at_125pct"
+      ],
+      "negative_examples": ["mouse sensor hardware DPI switch", "print brochure 300 DPI CMYK"]
+    },
+    {
+      "term": "gdi_handle_budget",
+      "canonical_class": "native_resource_disposal",
+      "aliases": ["rò rỉ tay cầm GDI", "GDI object leak", "USER handle limit", "using IDisposable"],
+      "definition": "Deterministic disposal of native Windows GDI/USER brushes, fonts, bitmaps, and window handles below the 10,000 per-process cap.",
+      "validation_rules": [
+        "gdi_count_delta <= 0 after GC",
+        "all_bitmaps_wrapped_in_using"
+      ],
+      "negative_examples": ["door handle hardware", "handle error exception"]
+    },
+    {
+      "term": "ui_thread_dispatcher",
+      "canonical_class": "thread_affinity",
+      "aliases": ["luồng giao diện chính", "STA thread", "Dispatcher.InvokeAsync", "anti-deadlock"],
+      "definition": "Ensuring heavy IO runs off the STA UI thread and marshals updates asynchronously without .Result/.Wait() deadlocks.",
+      "validation_rules": [
+        "no_blocking_wait_on_ui_thread",
+        "window_ping_latency_ms <= 500"
+      ],
+      "negative_examples": ["event dispatcher microservice", "police dispatcher app"]
+    },
+    {
+      "term": "windows_locked_and_long_path",
+      "canonical_class": "windows_filesystem_safety",
+      "aliases": ["đường dẫn dài >260 ký tự", "HRESULT 0x80070020", "sharing violation", "UNC \\\\?\\ prefix"],
+      "definition": "Graceful handling of Windows file-in-use sharing violations and paths exceeding legacy 260-char MAX_PATH.",
+      "validation_rules": [
+        "unc_prefix_or_longPathAware_enabled",
+        "locked_file_returns_typed_error_not_crash"
+      ],
+      "negative_examples": ["CSS path SVG element", "URL query path"]
+    }
+  ],
+  "horizontal_variants": [
+    {
+      "axis": "terminology",
+      "pattern_name": "all_windows_and_dialogs_dpi_uia_parity",
+      "base_input": "MainWindow at 100% DPI",
+      "variants": [
+        "SettingsDialog at 125% DPI",
+        "ExportModal at 150% DPI",
+        "TrayContextMenu at 200% DPI"
+      ],
+      "expected_behavior": "Every window/dialog exposes UIA3 AutomationId and scales coordinates cleanly without clipping or resize oscillation."
+    },
+    {
+      "axis": "boundary",
+      "pattern_name": "minimized_and_multimonitor_coords",
+      "base_input": "{\"x\": 100, \"y\": 100, \"w\": 1280, \"h\": 720, \"dpi\": 1.0}",
+      "variants": [
+        "{\"x\": -32000, \"y\": -32000, \"w\": 160, \"h\": 28, \"dpi\": 1.25}",
+        "{\"x\": -3840, \"y\": 0, \"w\": 0, \"h\": 0, \"dpi\": 2.0}",
+        "{\"x\": 0, \"y\": 0, \"w\": 7680, \"h\": 4320, \"dpi\": 3.0}"
+      ],
+      "expected_behavior": "Window placement persistence ignores minimized (-32000,-32000) rects and clamps off-screen coords when monitors unplug."
+    },
+    {
+      "axis": "linguistic",
+      "pattern_name": "windows_paths_and_unicode_titles",
+      "base_input": "C:\\Users\\Huy\\Documents\\BaoCao.pdf",
+      "variants": [
+        "C:\\Users\\Huy\\Documents\\Báo cáo tổng hợp năm 2026\\Tài liệu đặc tả kỹ thuật kiểm thử tự động\\Phiên bản chính thức không dấu và có dấu tiếng Việt\\Dự án trọng điểm quốc gia về phần mềm desktop trên Windows 11\\Tệp_tin_siêu_dài_kiểm_tra_MAX_PATH_260_ký_tự_mở_rộng_thêm_để_vượt_ngưỡng_hệ_điều_hành.pdf",
+        "\\\\?\\C:\\Temp\\locked_file_đang_mở.xlsx",
+        "C:\\Users\\Huy\\AppData\\Local\\Temp\\con_aux_nul_test.txt"
+      ],
+      "expected_behavior": "File handlers support Vietnamese UTF-16 paths >260 chars, reject reserved device names safely, and surface non-fatal sharing errors."
+    },
+    {
+      "axis": "state_order",
+      "pattern_name": "close_during_async_load_and_sleep_resume",
+      "base_input": "OpenWindow -> LoadAsync -> Render -> CloseWindow",
+      "variants": [
+        "OpenWindow -> StartAsyncIO -> CloseWindowImmediately -> IOCallbackFires",
+        "RenderLoop -> SecondaryMonitorUnplugged -> DPIChange",
+        "AppRunning -> WindowsHibernate -> Resume -> D3DDeviceLost"
+      ],
+      "expected_behavior": "CancellationTokens cancel pending IO on close without ObjectDisposedException; D3D/WebView2 recovers cleanly on resume."
+    }
+  ],
+  "extreme_scenarios": [
+    {
+      "id": "win_ext_01",
+      "title": "Minimized Window (-32000, -32000) Saved as Last Position",
+      "trigger": "User closes app while minimized or after detaching 4K secondary monitor",
+      "absurd_input": {
+        "saved_bounds": { "left": -32000, "top": -32000, "width": 160, "height": 28 },
+        "connected_monitors": 1
+      },
+      "expected_invariant": "Restore logic validates bounds against active monitor work-areas and resets off-screen/minimized rects to primary screen."
+    },
+    {
+      "id": "win_ext_02",
+      "title": "125% Fractional DPI Infinite SizeChanged Loop",
+      "trigger": "1px rounding mismatch between logical and physical pixels oscillates SizeChanged at 125% DPI",
+      "absurd_input": {
+        "dpi_scale": 1.25,
+        "requested_width_px": 1001,
+        "resize_events_per_sec": 240
+      },
+      "expected_invariant": "Layout rounding stabilizes within <= 2 resize passes with zero infinite oscillation."
+    },
+    {
+      "id": "win_ext_03",
+      "title": "Close Dialog Mid-Flight Causing ObjectDisposedException",
+      "trigger": "User rapid-clicks Close while background async Task tries to update UI control",
+      "absurd_input": {
+        "window_disposed": true,
+        "pending_ui_dispatch": true
+      },
+      "expected_invariant": "Async callbacks check CancellationToken / IsDisposed before touching UI controls."
+    },
+    {
+      "id": "win_ext_04",
+      "title": "10,000 GDI Handle Exhaustion on Theme/View Toggle",
+      "trigger": "Switching Dark/Light theme or opening preview modal 500x leaks Brushes/Bitmaps",
+      "absurd_input": {
+        "cycles": 500,
+        "gdi_handles_per_cycle": 22
+      },
+      "expected_invariant": "GDI/USER handle count stays bounded well under 10,000 with zero leak slope after GC."
+    }
+  ],
+  "entity_families": [
+    {
+      "id": "win_desktop_windows",
+      "family_name": "Application Windows & Dialogs (MainWindow / SettingsDialog / Modals)",
+      "example_entities": ["MainWindow", "SettingsDialog", "ExportModal"],
+      "shared_invariant": "Every window/dialog supports Per-Monitor DPI V2 scaling, UIA3 AutomationId, and safe close cancellation.",
+      "anti_pattern_regex": "\\.Result\\b|\\.Wait\\(\\)|Thread\\.Sleep\\("
+    },
+    {
+      "id": "win_native_resources",
+      "family_name": "GDI/WebView2 Native Resource Wrappers",
+      "example_entities": ["BitmapRenderer", "WebViewHost", "ChildProcessRunner"],
+      "shared_invariant": "Every native handle and child process is deterministically disposed/terminated on exit or error.",
+      "anti_pattern_regex": "nodeIntegration\\s*:\\s*true"
+    }
+  ]
+}

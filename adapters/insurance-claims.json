@@ -1,0 +1,212 @@
+{
+  "id": "insurance-claims",
+  "display_name": "Insurance / Underwriting / Actuarial / Claims",
+  "description": "Verification adapter for policy effective windows, deductible/copay/coinsurance math, claim adjudication, sub-limits, and reserve conservation.",
+  "detection_hints": [
+    "underwriting",
+    "claim_adjudication",
+    "deductible",
+    "coinsurance",
+    "actuarial",
+    "policy_endorsement",
+    "subrogation",
+    "loss_run",
+    "reinsurance"
+  ],
+  "default_commands": {
+    "fast": "python -m pytest -x -q",
+    "regression": "python -m pytest -q",
+    "stress": "builtin",
+    "lint": "ruff check ."
+  },
+  "required_invariants": [
+    "Claim payout conservation: 0 <= insurer_payout <= min(claimed_eligible, policy_limit - prior_paid) and insurer_payout + member_share == approved_allowed",
+    "Policy effective-time coverage: loss_timestamp must fall strictly inside [effective_at, expires_at) in policy governing timezone with zero grace-gap ambiguity",
+    "Deductible -> coinsurance -> OOP max -> sub-limit ordering applies deterministically across single and multi-claim accumulation",
+    "Concurrent duplicate claim / double-payout idempotency: identical (policy_id, loss_event_id, line_item) never pays twice",
+    "Retroactive policy endorsement / cancellation enforces pro-rata/short-rate math with zero floating-point drift"
+  ],
+  "domain_hazards": [
+    "Applying coinsurance before deductible (or forgetting annual OOP max cap) across sibling claim types",
+    "Concurrent partial claims exhausting policy aggregate limit (TOCTOU race exceeding annual coverage cap)",
+    "Midnight policy expiration timezone mismatch (UTC vs policyholder local TZ) wrongly denying or covering a loss",
+    "Retroactive endorsement modifying coverage limits without re-adjudicating open claims",
+    "Subrogation recovery failing to net back against incurred loss reserves"
+  ],
+  "optimization_signals": [
+    "Maintain indexed cumulative accumulator snapshots per (policy_id, benefit_year, sublimit_bucket) instead of rescanning all historical claims",
+    "Vectorize actuarial reserve triangles and Monte Carlo IBNR simulations with NumPy/Polars",
+    "Pre-validate ICD/CPT/damage-code benefit schedules in cached lookup maps"
+  ],
+  "universal_checks": [
+    "metamorphic",
+    "conservation_round_trip",
+    "differential_oracle",
+    "chaos_fuzz",
+    "golden_master"
+  ],
+  "default_min_variants": 100000,
+  "terminology": [
+    {
+      "term": "deductible_coinsurance_waterfall",
+      "canonical_class": "benefit_cost_share",
+      "aliases": ["thứ tự khấu trừ và đồng chi trả", "deductible before coinsurance", "OOP max cap", "benefit waterfall"],
+      "definition": "Sequential cost-sharing calculation: satisfy remaining deductible first, apply coinsurance split, cap member cost at OOP max, and bound by sub-limit.",
+      "validation_rules": [
+        "insurer_payout + member_share == allowed_amount",
+        "insurer_payout >= 0 and insurer_payout <= remaining_limit"
+      ],
+      "negative_examples": ["agile waterfall SDLC", "payroll tax deduction"]
+    },
+    {
+      "term": "policy_effective_window",
+      "canonical_class": "coverage_period_guard",
+      "aliases": ["hiệu lực hợp đồng bảo hiểm", "loss within policy term", "midnight cutoff TZ", "grace period"],
+      "definition": "Verifying loss_occurred_at lies within [effective_at, expiration_at) in the policy's statutory timezone and active non-lapsed status.",
+      "validation_rules": [
+        "effective_at <= loss_occurred_at < expiration_at",
+        "tz_aware_policy_timestamps"
+      ],
+      "negative_examples": ["browser window size", "privacy policy webpage"]
+    },
+    {
+      "term": "aggregate_sublimit_lock",
+      "canonical_class": "coverage_cap_atomicity",
+      "aliases": ["trần hạn mức bồi thường", "aggregate policy limit", "sub-limit exhaustion", "concurrent claim cap"],
+      "definition": "Atomic locking on policy and benefit sub-limits so parallel claim approvals never exceed total remaining coverage.",
+      "validation_rules": [
+        "cumulative_paid <= annual_policy_limit",
+        "sublimit_paid <= sublimit_cap"
+      ],
+      "negative_examples": ["SQL aggregate GROUP BY", "network bandwidth cap"]
+    },
+    {
+      "term": "subrogation_salvage_netting",
+      "canonical_class": "reserve_conservation",
+      "aliases": ["thu hồi thế quyền bồi thường", "subrogation recovery", "salvage offset", "incurred reserve net"],
+      "definition": "Accounting for third-party subrogation and salvage recoveries so net incurred loss equals paid + reserve - recovery without exceeding paid.",
+      "validation_rules": [
+        "recovery_credited <= total_paid_on_claim",
+        "net_incurred == paid + outstanding_reserve - recovery"
+      ],
+      "negative_examples": ["data recovery backup", "UI error recovery"]
+    },
+    {
+      "term": "claim_idempotency_dedup",
+      "canonical_class": "payout_deduplication",
+      "aliases": ["chống chi trả bồi thường trùng", "duplicate claim guard", "FNOL dedup", "settlement payout key"],
+      "definition": "Preventing duplicate FNOL/adjuster disbursements for the same loss event, invoice line, or retry request.",
+      "validation_rules": [
+        "unique_idempotency_key_per_disbursement",
+        "duplicate_bill_line_flagged_before_payout"
+      ],
+      "negative_examples": ["JWT claim key", "copyright claim media"]
+    }
+  ],
+  "horizontal_variants": [
+    {
+      "axis": "terminology",
+      "pattern_name": "all_claim_lines_waterfall_parity",
+      "base_input": "adjudicate_medical_claim(claim)",
+      "variants": [
+        "adjudicate_auto_collision_claim(claim)",
+        "adjudicate_property_fire_claim(claim)",
+        "adjudicate_travel_delay_claim(claim)"
+      ],
+      "expected_behavior": "Every claim line enforces deductible-before-coinsurance, aggregate cap, active policy window, and non-negative payout."
+    },
+    {
+      "axis": "boundary",
+      "pattern_name": "zero_deductible_limit_exhausted_and_nan",
+      "base_input": "{\"allowed\": 1000, \"deductible_rem\": 200, \"coins_pct\": 0.2, \"limit_rem\": 5000}",
+      "variants": [
+        "{\"allowed\": 1000, \"deductible_rem\": 1500, \"coins_pct\": 0.2, \"limit_rem\": 5000}",
+        "{\"allowed\": 1000, \"deductible_rem\": 0, \"coins_pct\": 0.0, \"limit_rem\": 0}",
+        "{\"allowed\": -500, \"deductible_rem\": 0, \"coins_pct\": 1.5, \"limit_rem\": \"NaN\"}"
+      ],
+      "expected_behavior": "Allowed <= deductible pays 0; exhausted limit pays 0; negative allowed, coins_pct > 1, or NaN rejects cleanly."
+    },
+    {
+      "axis": "state_order",
+      "pattern_name": "concurrent_claims_and_retro_endorsement",
+      "base_input": "bind_policy(limit=1000) -> claim1(600) -> claim2(600)",
+      "variants": [
+        "bind_policy(limit=1000) -> concurrent(claim1(700), claim2(700))",
+        "claim(500, pending) -> retro_cancel_policy -> approve_stale_claim",
+        "pay(1000) -> subrogation_recovery(1200)"
+      ],
+      "expected_behavior": "Concurrent claims serialize on limit (total paid <= 1000); canceled policy blocks pending payout; recovery <= paid."
+    },
+    {
+      "axis": "linguistic",
+      "pattern_name": "vietnamese_claim_and_policy_terms",
+      "base_input": "Yêu cầu bồi thường bảo hiểm mức khấu trừ 500.000 VND",
+      "variants": [
+        "Yeu cau boi thuong bao hiem muc khau tru 500,000 VND",
+        "Bồi\u200b thường đồng\u00a0chi trả sub-limit",
+        "ｃｌａｉｍ　ｄｅｄｕｃｔｉｂｌｅ　ｃａｐ"
+      ],
+      "expected_behavior": "Terminology normalizer maps Vietnamese and English insurance terms deterministically across diacritics/anomalies."
+    }
+  ],
+  "extreme_scenarios": [
+    {
+      "id": "ins_ext_01",
+      "title": "Loss at 23:45 Local Time on Policy Expiry Day Rejected by UTC Clock",
+      "trigger": "Auto accident occurs at 23:45 +07:00 on expiry date, while server checks UTC (04:45 next day)",
+      "absurd_input": {
+        "policy_expires_local": "2026-12-31T23:59:59+07:00",
+        "loss_at": "2026-12-31T23:45:00+07:00",
+        "server_check_tz": "UTC"
+      },
+      "expected_invariant": "Coverage evaluator compares timezone-aware UTC instants against exact statutory local expiry instant."
+    },
+    {
+      "id": "ins_ext_02",
+      "title": "Two Simultaneous Claims Overdrawing Annual Policy Limit",
+      "trigger": "Adjuster A and Adjuster B approve two $8,000 claims concurrently against a $10,000 remaining limit",
+      "absurd_input": {
+        "remaining_limit": 10000,
+        "concurrent_approvals": [8000, 8000]
+      },
+      "expected_invariant": "Atomic policy accumulator lock caps combined payout at <= $10,000."
+    },
+    {
+      "id": "ins_ext_03",
+      "title": "Coinsurance Applied Before Deductible Inflating Payout",
+      "trigger": "Allowed $1,000 with $500 deductible and 80% insurer coinsurance computed as (1000*0.8)-500=$300 instead of (1000-500)*0.8=$400",
+      "absurd_input": {
+        "allowed": 1000,
+        "deductible": 500,
+        "insurer_coinsurance": 0.8
+      },
+      "expected_invariant": "Waterfall applies deductible first, then coinsurance on remainder, conserving payout + member_share == allowed."
+    },
+    {
+      "id": "ins_ext_04",
+      "title": "Subrogation Recovery Exceeding Total Paid Claim",
+      "trigger": "Duplicate recovery entry credits $1,500 recovery on a $1,000 paid claim, making net loss -$500",
+      "absurd_input": {
+        "total_paid": 1000,
+        "recovery_entries": [800, 700]
+      },
+      "expected_invariant": "Subrogation ledger caps cumulative recovery <= total_paid (or routes excess to insured deductible refund)."
+    }
+  ],
+  "entity_families": [
+    {
+      "id": "ins_claim_adjudicators",
+      "family_name": "Line-of-Business Claim Adjudicators (Medical / Auto / Property / Travel)",
+      "example_entities": ["adjudicate_medical_claim", "adjudicate_auto_claim", "adjudicate_property_claim"],
+      "shared_invariant": "Every adjudicator enforces deductible->coinsurance waterfall, policy window, aggregate cap, and payout conservation.",
+      "anti_pattern_regex": "\\bfloat\\("
+    },
+    {
+      "id": "ins_policy_endorsements",
+      "family_name": "Policy Endorsements & Reserve Handlers",
+      "example_entities": ["endorse_policy_limit", "cancel_policy_prorata", "post_subrogation_recovery"],
+      "shared_invariant": "All policy/reserve handlers lock accumulators atomically, use Decimal, and preserve reserve conservation.",
+      "anti_pattern_regex": "datetime\\.now\\(\\s*\\)"
+    }
+  ]
+}

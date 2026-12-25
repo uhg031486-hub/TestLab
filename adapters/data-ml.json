@@ -1,0 +1,213 @@
+{
+  "id": "data-ml",
+  "display_name": "Data Engineering / ML / DL Pipelines",
+  "description": "Verification adapter for ETL pipelines, feature stores, model training, and inference serving preventing leakage, skew, and silent corruption.",
+  "detection_hints": [
+    "pandera",
+    "great_expectations",
+    "deepchecks",
+    "evidently",
+    "dbt_project.yml",
+    "sklearn",
+    "scikit-learn",
+    "torch",
+    "polars",
+    "pyspark"
+  ],
+  "default_commands": {
+    "fast": "python -m pytest tests/unit -q",
+    "regression": "python -m pytest tests/integration -q",
+    "stress": "builtin",
+    "lint": "ruff check . && mypy --strict src/"
+  },
+  "required_invariants": [
+    "Zero unexpected NaN/Inf values and zero duplicate primary keys (no Cartesian join fanout) after every ETL transform",
+    "Zero train-test or target leakage: scalers/encoders fit strictly on train split with zero row-hash overlap",
+    "Training-serving skew <= 1e-5 (float32) when executing identical raw samples through train and serving paths",
+    "100% boundary schema enforcement (types, value ranges, UTC timestamps, non-empty partitions unless explicitly allowed)",
+    "Reproducible training runs under fixed RNG seed and bounded PSI/KS drift alerts against baseline"
+  ],
+  "domain_hazards": [
+    "Silent pipeline failure exiting 0 while writing empty (0-row) or all-null partitions",
+    "Upstream schema, missing-value sentinel (-999/N/A), or timezone/DST drift corrupting features",
+    "Target/future leakage via fit_transform(full_df) before split or df.shift(-1)",
+    "Training-serving skew from duplicated preprocessing code between training and inference services",
+    "Constant feature column (std == 0) or unseen category producing NaN/crash in production inference"
+  ],
+  "optimization_signals": [
+    "Replace .iterrows() and .apply(..., axis=1) with vectorized Pandas/NumPy/Polars expressions",
+    "Switch CSV intermediates to columnar Parquet with predicate pushdown and strict dtypes",
+    "Batch inference requests and pin deterministic seed caching to cut redundant feature recomputation"
+  ],
+  "universal_checks": [
+    "metamorphic",
+    "conservation_round_trip",
+    "differential_oracle",
+    "chaos_fuzz",
+    "golden_master"
+  ],
+  "default_min_variants": 100000,
+  "terminology": [
+    {
+      "term": "training_serving_skew",
+      "canonical_class": "pipeline_parity",
+      "aliases": ["lệch huấn luyện phục vụ", "feature skew", "train-serve parity", "online-offline skew"],
+      "definition": "Discrepancy between feature values computed during offline training versus online/batch inference on identical raw inputs.",
+      "validation_rules": [
+        "abs(train_feat - serve_feat) <= 1e-5",
+        "shared_transform_or_golden_parity_test"
+      ],
+      "negative_examples": ["skewed histogram distribution", "camera perspective skew"]
+    },
+    {
+      "term": "train_test_leakage",
+      "canonical_class": "leakage_guard",
+      "aliases": ["rò rỉ dữ liệu", "target leakage", "fit before split", "lookahead bias"],
+      "definition": "Information from validation/test splits or future timestamps leaking into training features or scalers.",
+      "validation_rules": [
+        "fit_only_on_train_split",
+        "zero_row_hash_overlap_between_splits"
+      ],
+      "negative_examples": ["memory leak in C extension", "water pipe leakage"]
+    },
+    {
+      "term": "silent_empty_partition",
+      "canonical_class": "partition_completeness",
+      "aliases": ["phân vùng rỗng im lặng", "0-row exit 0", "all-null partition", "empty ETL output"],
+      "definition": "ETL job succeeding with exit code 0 while producing zero rows or 100% null feature columns.",
+      "validation_rules": [
+        "output_row_count > 0",
+        "non_null_ratio >= threshold"
+      ],
+      "negative_examples": ["empty unit test fixture", "disk partition table"]
+    },
+    {
+      "term": "join_fanout_explosion",
+      "canonical_class": "cardinality_invariant",
+      "aliases": ["bùng nổ phép nối", "many-to-many fanout", "duplicate key join", "cartesian blowup"],
+      "definition": "Unintended row multiplication caused by duplicate join keys turning 1:1 enrichment into N*M explosion.",
+      "validation_rules": [
+        "join_key_uniqueness_verified",
+        "output_rows <= expected_fanout_bound"
+      ],
+      "negative_examples": ["fan-out event bus pattern", "CPU cooling fan"]
+    },
+    {
+      "term": "covariate_shift_psi",
+      "canonical_class": "drift_monitoring",
+      "aliases": ["trôi phân phối dữ liệu", "PSI drift", "KS test drift", "out-of-distribution input"],
+      "definition": "Statistical divergence in input feature distributions between training baseline and production serving batches.",
+      "validation_rules": [
+        "psi < 0.25",
+        "unseen_categories_mapped_to_explicit_unknown"
+      ],
+      "negative_examples": ["keyboard shift key", "bit shift operator"]
+    }
+  ],
+  "horizontal_variants": [
+    {
+      "axis": "terminology",
+      "pattern_name": "feature_pipeline_parity_across_runtimes",
+      "base_input": "build_train_features(raw_df)",
+      "variants": [
+        "build_serving_features(raw_row)",
+        "build_batch_scoring_features(raw_df)",
+        "build_backfill_features(raw_df)"
+      ],
+      "expected_behavior": "All feature pipelines output identical normalized feature vectors (tolerance <= 1e-5) for identical raw samples."
+    },
+    {
+      "axis": "linguistic",
+      "pattern_name": "missing_and_timestamp_format_variants",
+      "base_input": "{\"amount\": 100.5, \"ts\": \"2026-03-08T01:30:00Z\", \"cat\": \"Hà Nội\"}",
+      "variants": [
+        "{\"amount\": \"N/A\", \"ts\": \"2026-03-08T08:30:00+07:00\", \"cat\": \"Ha Noi\"}",
+        "{\"amount\": -999, \"ts\": \"2026-03-08 02:30:00\", \"cat\": \"Hà Nội\"}",
+        "{\"amount\": null, \"ts\": null, \"cat\": \"\u200b\"}"
+      ],
+      "expected_behavior": "Parsers normalize Unicode/diacritics, enforce UTC timezone awareness, and map sentinel missing values consistently."
+    },
+    {
+      "axis": "boundary",
+      "pattern_name": "zero_std_and_float32_overflow",
+      "base_input": "{\"values\": [1.0, 2.0, 3.0]}",
+      "variants": [
+        "{\"values\": [5.0, 5.0, 5.0]}",
+        "{\"values\": [1e39, -1e39]}",
+        "{\"values\": []}"
+      ],
+      "expected_behavior": "Scaler guards std == 0 without producing NaN, prevents float32 Inf overflow, and fails loudly on empty partitions."
+    },
+    {
+      "axis": "state_order",
+      "pattern_name": "split_before_fit_ordering",
+      "base_input": "split_train_test -> fit_scaler(train) -> transform(test)",
+      "variants": [
+        "fit_transform(full_df) -> split_train_test",
+        "temporal_split_with_overlapping_timestamps",
+        "stratified_split_with_single_class"
+      ],
+      "expected_behavior": "Leakage guard detects pre-split fitting or overlapping entity/time keys and blocks pipeline promotion."
+    }
+  ],
+  "extreme_scenarios": [
+    {
+      "id": "ml_ext_01",
+      "title": "Silent 0-Row Partition Exiting 0",
+      "trigger": "Upstream date filter mismatch causes ETL output DataFrame to be empty while job exits 0",
+      "absurd_input": {
+        "partition_date": "2026-02-29",
+        "rows_written": 0,
+        "exit_code": 0
+      },
+      "expected_invariant": "Partition gate fails when row count == 0 or non-date does not match calendar invariants."
+    },
+    {
+      "id": "ml_ext_02",
+      "title": "Constant Feature Column Producing NaN Z-Score in Serving",
+      "trigger": "Training slice had constant feature (std=0.0) and serving divides (x - mean) / std",
+      "absurd_input": {
+        "train_std": 0.0,
+        "serving_x": 42.0
+      },
+      "expected_invariant": "Zero-variance columns clamp denominator or output 0.0 deterministically; zero NaN/Inf reaches model."
+    },
+    {
+      "id": "ml_ext_03",
+      "title": "Cartesian Join Fanout 1000x OOM",
+      "trigger": "Duplicate NULL/empty join keys in dimension table explode 10k rows into 10M rows",
+      "absurd_input": {
+        "left_rows": 10000,
+        "duplicate_null_keys": 1000,
+        "right_rows": 5000
+      },
+      "expected_invariant": "Join enforces unique key / null-key exclusion and bounded cardinality checks before materialization."
+    },
+    {
+      "id": "ml_ext_04",
+      "title": "Unseen Category + Float32 Overflow at Serving",
+      "trigger": "Inference receives unseen Vietnamese category and 1e39 numeric spike",
+      "absurd_input": {
+        "category": "Khách_VIP_Mới_2026",
+        "numeric_feature": 1e39
+      },
+      "expected_invariant": "Encoder maps unseen categories to explicit OOV bucket and numeric clipper rejects/clamps non-finite float32 casts."
+    }
+  ],
+  "entity_families": [
+    {
+      "id": "ml_feature_pipelines",
+      "family_name": "Feature Engineering Paths (Train / Batch / Online Serving)",
+      "example_entities": ["build_train_features", "build_serving_features", "build_batch_features"],
+      "shared_invariant": "Train, batch, and online serving feature pipelines produce identical finite outputs on identical raw inputs.",
+      "anti_pattern_regex": "\\.iterrows\\("
+    },
+    {
+      "id": "ml_split_scalers",
+      "family_name": "Dataset Splitters & Feature Scalers/Encoders",
+      "example_entities": ["StandardScalerPipeline", "TargetEncoderPipeline"],
+      "shared_invariant": "All transformers fit strictly on training data after temporal/group splitting.",
+      "anti_pattern_regex": "fit_transform\\([^)]*full"
+    }
+  ]
+}

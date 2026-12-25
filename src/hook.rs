@@ -1,0 +1,890 @@
+use crate::models::{CaseStatus, EnforcementMode, RequirementStatus, RunTier};
+use crate::scanner::{
+    is_source_ext, is_test_file, scan_content_anti_cheat, scan_inline_rust_tests_content,
+};
+use crate::storage::{
+    lab_exists, load_checkpoint, load_entity_families, load_glossary, load_manifest,
+    load_registry, load_requirements, load_state, normalize_rel_path, save_state,
+};
+use chrono::Utc;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostFormat {
+    Auto,
+    Antigravity,
+    ClaudeCode,
+}
+
+fn detect_host(requested: HostFormat, payload: &Value) -> HostFormat {
+    match requested {
+        HostFormat::Auto => {
+            if payload.get("hookEventName").is_some() || payload.get("toolCall").is_some() {
+                HostFormat::Antigravity
+            } else if payload.get("hook_event_name").is_some() || payload.get("tool_name").is_some() {
+                HostFormat::ClaudeCode
+            } else {
+                HostFormat::Antigravity
+            }
+        }
+        other => other,
+    }
+}
+
+fn extract_cwd(payload: &Value) -> PathBuf {
+    if let Some(cwd) = payload.get("cwd").and_then(|v| v.as_str()) {
+        let p = PathBuf::from(cwd);
+        if p.exists() {
+            return p;
+        }
+    }
+    if let Some(arr) = payload.get("workspacePaths").and_then(|v| v.as_array()) {
+        if let Some(first) = arr.first().and_then(|v| v.as_str()) {
+            let p = PathBuf::from(first);
+            if p.exists() {
+                return p;
+            }
+        }
+    }
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+fn find_lab_root(start: &Path) -> Option<PathBuf> {
+    let mut cur = Some(start);
+    while let Some(dir) = cur {
+        if lab_exists(dir) {
+            return Some(dir.to_path_buf());
+        }
+        if dir.join(".git").exists() {
+            break;
+        }
+        cur = dir.parent();
+    }
+    None
+}
+
+pub fn handle_hook(event: &str, host_req: HostFormat, raw_stdin: &str) -> (String, i32) {
+    let payload: Value = serde_json::from_str(raw_stdin).unwrap_or_else(|_| json!({}));
+    let host = detect_host(host_req, &payload);
+    let cwd = extract_cwd(&payload);
+
+    match event {
+        "session-start" | "SessionStart" => handle_session_start(host, &cwd),
+        "pre-invoke" | "PreInvocation" => handle_pre_invoke(host, &cwd, &payload),
+        "pre-tool" | "PreToolUse" => handle_pre_tool(host, &cwd, &payload),
+        "post-invoke" | "PostInvocation" => handle_post_invoke(host, &cwd, &payload),
+        _ => (empty_allow(host), 0),
+    }
+}
+
+fn empty_allow(host: HostFormat) -> String {
+    match host {
+        HostFormat::Antigravity => json!({"decision": "allow"}).to_string(),
+        _ => json!({}).to_string(),
+    }
+}
+
+fn handle_session_start(host: HostFormat, cwd: &Path) -> (String, i32) {
+    let Some(root) = find_lab_root(cwd) else {
+        return (json!({}).to_string(), 0);
+    };
+    let Ok(manifest) = load_manifest(&root) else {
+        return (json!({}).to_string(), 0);
+    };
+    let registry = load_registry(&root).unwrap_or_default();
+    let locked = registry
+        .cases
+        .iter()
+        .filter(|c| c.status == CaseStatus::Locked)
+        .count();
+
+    let glossary_count = load_glossary(&root).terms.len();
+    let req_store = load_requirements(&root);
+    let req_total = req_store.requirements.len();
+    let req_verified = req_store
+        .requirements
+        .iter()
+        .filter(|r| r.status == RequirementStatus::Verified)
+        .count();
+    let fam_count = load_entity_families(&root).families.len();
+
+    // Hard cap <= ~400 tokens summary
+    let mut inv_lines = Vec::new();
+    for inv in registry.invariants.iter().take(6) {
+        let short: String = inv.rule.chars().take(80).collect();
+        inv_lines.push(format!("- [{}] {}", inv.module_scope, short));
+    }
+    let inv_block = if inv_lines.is_empty() {
+        "- (use lab_memory_query before editing modules)".to_string()
+    } else {
+        inv_lines.join("\n")
+    };
+
+    let msg = format!(
+        "[TestLab Active] domain={} | mode={:?} | level={} | locked={} | peak_passed={} | min_variants={} | terms={} reqs={}/{} families={}\nTop Invariants:\n{}\nRule: Call lab_memory_query before edits, never tamper .testlab/ or skip locked tests, run lab_run before claiming done.",
+        manifest.domain,
+        manifest.mode,
+        manifest.ratchet.level,
+        locked,
+        manifest.ratchet.peak_passed,
+        manifest.ratchet.min_variants_executed,
+        glossary_count,
+        req_verified,
+        req_total,
+        fam_count,
+        inv_block
+    );
+
+    let out = match host {
+        HostFormat::Antigravity => json!({
+            "injectSteps": [
+                {
+                    "systemMessage": {
+                        "systemMessage": msg
+                    }
+                }
+            ]
+        })
+        .to_string(),
+        _ => json!({
+            "additionalContext": msg
+        })
+        .to_string(),
+    };
+    (out, 0)
+}
+
+fn handle_pre_invoke(host: HostFormat, cwd: &Path, payload: &Value) -> (String, i32) {
+    // Only evaluate at start of each user turn (per Antigravity debouncing spec).
+    let inv_num = payload
+        .get("invocationNum")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    if inv_num != 0 {
+        return (json!({}).to_string(), 0);
+    }
+
+    let Some(root) = find_lab_root(cwd) else {
+        return (json!({}).to_string(), 0);
+    };
+    let Ok(manifest) = load_manifest(&root) else {
+        return (json!({}).to_string(), 0);
+    };
+
+    let initial_steps = payload
+        .get("initialNumSteps")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+
+    let mut state = load_state(&root);
+    let cp = load_checkpoint(&root);
+
+    let compacted = state.last_seen_steps > 2 && initial_steps < state.last_seen_steps;
+    let fresh_checkpoint = cp.is_some() && state.last_rehydrated_at_steps.is_none();
+    let already_rehydrated = state.last_rehydrated_at_steps == Some(initial_steps);
+
+    state.last_seen_steps = initial_steps;
+
+    if (!compacted && !fresh_checkpoint) || already_rehydrated {
+        let _ = save_state(&root, &state);
+        return (json!({}).to_string(), 0);
+    }
+
+    let registry = load_registry(&root).unwrap_or_default();
+    let locked = registry
+        .cases
+        .iter()
+        .filter(|c| c.status == CaseStatus::Locked)
+        .count();
+
+    let glossary_count = load_glossary(&root).terms.len();
+    let req_store = load_requirements(&root);
+    let req_total = req_store.requirements.len();
+    let req_verified = req_store
+        .requirements
+        .iter()
+        .filter(|r| r.status == RequirementStatus::Verified)
+        .count();
+    let fam_count = load_entity_families(&root).families.len();
+
+    let mut lines = vec![format!(
+        "[TestLab Rehydrated] domain={} | lvl={} | locked={} | peak_passed={} | min_var={} | terms={} reqs={}/{} families={}",
+        manifest.domain,
+        manifest.ratchet.level,
+        locked,
+        manifest.ratchet.peak_passed,
+        manifest.ratchet.min_variants_executed,
+        glossary_count,
+        req_verified,
+        req_total,
+        fam_count
+    )];
+
+    if let Some(c) = cp {
+        let task: String = c.task.chars().take(100).collect();
+        let next: String = c.next_step.chars().take(100).collect();
+        lines.push(format!("Checkpoint: task=\"{task}\" | next=\"{next}\""));
+        if !c.active_modules.is_empty() {
+            let mods: Vec<&str> = c.active_modules.iter().take(3).map(|s| s.as_str()).collect();
+            lines.push(format!("Modules: {}", mods.join(", ")));
+        }
+        if !c.pending_failures.is_empty() {
+            let pf: Vec<&str> = c.pending_failures.iter().take(3).map(|s| s.as_str()).collect();
+            lines.push(format!("Pending fails: {}", pf.join(", ")));
+        }
+    }
+
+    for inv in registry.invariants.iter().take(4) {
+        let short: String = inv.rule.chars().take(72).collect();
+        lines.push(format!("- [{}] {}", inv.module_scope, short));
+    }
+
+    state.last_rehydrated_at_steps = Some(initial_steps);
+    let _ = save_state(&root, &state);
+
+    let msg = lines.join("\n");
+    let out = match host {
+        HostFormat::Antigravity => json!({
+            "injectSteps": [
+                {
+                    "systemMessage": {
+                        "systemMessage": msg
+                    }
+                }
+            ]
+        })
+        .to_string(),
+        _ => json!({ "additionalContext": msg }).to_string(),
+    };
+    (out, 0)
+}
+
+fn handle_pre_tool(host: HostFormat, cwd: &Path, payload: &Value) -> (String, i32) {
+    let Some(root) = find_lab_root(cwd) else {
+        // Smart opt-in: untouched legacy repos without `.testlab/` are not blocked.
+        return (empty_allow(host), 0);
+    };
+    let Ok(manifest) = load_manifest(&root) else {
+        return (empty_allow(host), 0);
+    };
+
+    let (tool_name, args) = extract_tool_call(payload);
+    let mode = manifest.mode;
+    let is_write_tool = tool_name.ends_with("write_file")
+        || tool_name.ends_with("edit_file")
+        || tool_name.ends_with("apply_edits")
+        || matches!(tool_name.as_str(), "Write" | "Edit" | "MultiEdit");
+    let is_cmd_tool = tool_name.ends_with("run_command")
+        || matches!(tool_name.as_str(), "run_command" | "Bash" | "execute_command");
+
+    if is_cmd_tool {
+        let cmd = args
+            .get("CommandLine")
+            .or_else(|| args.get("command"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if let Some(reason) = check_command_tamper(cmd) {
+            return enforce_decision(host, mode, &reason);
+        }
+        return (empty_allow(host), 0);
+    }
+
+    if is_write_tool {
+        let targets = extract_target_paths_and_content(&args);
+        let registry = load_registry(&root).unwrap_or_default();
+
+        for (raw_path, new_content) in &targets {
+            let norm = normalize_rel_path(&root, Path::new(raw_path)).to_lowercase();
+
+            // 1. Protect core TestLab state files from direct agent tampering.
+            if is_protected_lab_file(&norm) {
+                return enforce_decision(
+                    host,
+                    mode,
+                    &format!(
+                        "TestLab BLOCKED direct edit to protected lab file '{norm}'. Use TestLab MCP tools (lab_register_case, lab_run, lab_supersede_case, lab_save_domain_rubric) instead."
+                    ),
+                );
+            }
+
+            // 2. Anti-cheat scan on test file edits & protection of LOCKED test files.
+            let p = Path::new(raw_path);
+            let rel = normalize_rel_path(&root, p);
+            let locked_case = registry
+                .cases
+                .iter()
+                .find(|c| c.status == CaseStatus::Locked && c.file.eq_ignore_ascii_case(&rel));
+
+            if let Some(content) = new_content {
+                if is_test_file(p) || locked_case.is_some() {
+                    let violations = scan_content_anti_cheat(&rel, content);
+                    if !violations.is_empty() {
+                        let v = &violations[0];
+                        return enforce_decision(
+                            host,
+                            mode,
+                            &format!(
+                                "TestLab ANTI_CHEAT blocked '{}' ({} at line {}): {}",
+                                rel, v.rule, v.line, v.snippet
+                            ),
+                        );
+                    }
+                } else if p.extension().and_then(|s| s.to_str()).map(|e| e.eq_ignore_ascii_case("rs")).unwrap_or(false)
+                    && content.contains("#[cfg(test)]")
+                {
+                    let violations = scan_inline_rust_tests_content(&rel, content);
+                    if !violations.is_empty() {
+                        let v = &violations[0];
+                        return enforce_decision(
+                            host,
+                            mode,
+                            &format!(
+                                "TestLab ANTI_CHEAT blocked inline #[cfg(test)] in '{}' ({} at line {}): {}",
+                                rel, v.rule, v.line, v.snippet
+                            ),
+                        );
+                    }
+                }
+            }
+
+            if let Some(case) = locked_case {
+                return enforce_decision(
+                    host,
+                    mode,
+                    &format!(
+                        "TestLab LOCKED test '{}' (case_id={}). Direct edits are denied to prevent regression/cheating. Use MCP tool 'lab_supersede_case' with a stronger passing replacement.",
+                        rel, case.id
+                    ),
+                );
+            }
+
+            // 3. Track dirty source code edits for PostInvocation enforcement.
+            let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+            if is_source_ext(&ext) && !is_test_file(p) && !norm.starts_with(".testlab/") {
+                let mut state = load_state(&root);
+                if !state.dirty_code_edits.contains(&rel) {
+                    state.dirty_code_edits.push(rel);
+                }
+                state.last_edit_at = Some(Utc::now());
+                let _ = save_state(&root, &state);
+            }
+        }
+    }
+
+    (empty_allow(host), 0)
+}
+
+fn handle_post_invoke(host: HostFormat, cwd: &Path, _payload: &Value) -> (String, i32) {
+    let Some(root) = find_lab_root(cwd) else {
+        return (json!({}).to_string(), 0);
+    };
+    let Ok(manifest) = load_manifest(&root) else {
+        return (json!({}).to_string(), 0);
+    };
+    if manifest.mode != EnforcementMode::Enforce {
+        return (json!({}).to_string(), 0);
+    }
+
+    let mut state = load_state(&root);
+    if state.dirty_code_edits.is_empty() {
+        return (json!({}).to_string(), 0);
+    }
+
+    let needs_run = match (
+        state.last_edit_at,
+        state.last_run_at,
+        state.last_run_passed,
+        state.last_run_tier,
+    ) {
+        (Some(edit_t), Some(run_t), Some(true), Some(tier)) if tier != RunTier::Stress => {
+            edit_t > run_t
+        }
+        (Some(edit_t), Some(run_t), Some(true), None) => edit_t > run_t,
+        _ => true,
+    };
+
+    if needs_run {
+        // Loop guard per edit batch (max 2 force_continue nudges per last_edit_at), works for 30+ step turns.
+        if state.last_enforced_edit_at == state.last_edit_at && state.post_invoke_nudges_for_edit >= 2
+        {
+            return (json!({}).to_string(), 0);
+        }
+        if state.last_enforced_edit_at != state.last_edit_at {
+            state.last_enforced_edit_at = state.last_edit_at;
+            state.post_invoke_nudges_for_edit = 1;
+        } else {
+            state.post_invoke_nudges_for_edit += 1;
+        }
+        let _ = save_state(&root, &state);
+
+        let files_preview = state
+            .dirty_code_edits
+            .iter()
+            .take(5)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        let msg = format!(
+            "[TestLab Gate] Source file(s) edited without a fresh PASS run: {files_preview}. Run TestLab MCP `lab_run` (tier: \"fast\" or \"regression\") before finalizing."
+        );
+        let out = match host {
+            HostFormat::Antigravity => json!({
+                "injectSteps": [
+                    {
+                        "systemMessage": {
+                            "systemMessage": msg
+                        }
+                    }
+                ],
+                "terminationBehavior": "force_continue"
+            })
+            .to_string(),
+            _ => json!({"decision": "block", "reason": msg}).to_string(),
+        };
+        return (out, 0);
+    }
+
+    (json!({}).to_string(), 0)
+}
+
+fn enforce_decision(host: HostFormat, mode: EnforcementMode, reason: &str) -> (String, i32) {
+    match (host, mode) {
+        (HostFormat::Antigravity, EnforcementMode::Enforce) => (
+            json!({ "decision": "deny", "reason": reason }).to_string(),
+            0,
+        ),
+        (HostFormat::Antigravity, EnforcementMode::Ask) => (
+            json!({ "decision": "ask", "reason": reason }).to_string(),
+            0,
+        ),
+        (HostFormat::Antigravity, EnforcementMode::Warn) => (
+            json!({ "decision": "allow", "reason": format!("[WARN] {reason}") }).to_string(),
+            0,
+        ),
+        (HostFormat::Antigravity, EnforcementMode::Shadow) => (
+            json!({ "decision": "allow" }).to_string(),
+            0,
+        ),
+        (HostFormat::ClaudeCode, EnforcementMode::Enforce) => (
+            json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": reason
+                }
+            })
+            .to_string(),
+            0,
+        ),
+        _ => (json!({}).to_string(), 0),
+    }
+}
+
+fn unwrap_mcp_call(name: String, args: Value) -> (String, Value) {
+    if name == "call_mcp_tool"
+        || name.ends_with(":call_mcp_tool")
+        || name.ends_with("_call_mcp_tool")
+    {
+        let inner_name = args
+            .get("ToolName")
+            .or_else(|| args.get("tool_name"))
+            .or_else(|| args.get("Name"))
+            .or_else(|| args.get("name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or(&name)
+            .to_string();
+        let inner_args = match args.get("Arguments").or_else(|| args.get("arguments")) {
+            Some(Value::String(s)) => serde_json::from_str::<Value>(s).unwrap_or_else(|_| json!({})),
+            Some(other) => other.clone(),
+            None => args,
+        };
+        return (inner_name, inner_args);
+    }
+    (name, args)
+}
+
+fn extract_tool_call(payload: &Value) -> (String, Value) {
+    if let Some(tc) = payload.get("toolCall") {
+        let name = tc.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let args = tc.get("args").cloned().unwrap_or_else(|| json!({}));
+        return unwrap_mcp_call(name, args);
+    }
+    let name = payload.get("tool_name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let args = payload.get("tool_input").cloned().unwrap_or_else(|| json!({}));
+    unwrap_mcp_call(name, args)
+}
+
+fn extract_target_paths_and_content(args: &Value) -> Vec<(String, Option<String>)> {
+    let mut out = Vec::new();
+    if let Some(p) = args
+        .get("Path")
+        .or_else(|| args.get("file_path"))
+        .or_else(|| args.get("path"))
+        .and_then(|v| v.as_str())
+    {
+        let content = args
+            .get("Content")
+            .or_else(|| args.get("Replacement"))
+            .or_else(|| args.get("content"))
+            .or_else(|| args.get("new_string"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        out.push((p.to_string(), content));
+    }
+    let edits_val: Option<Vec<Value>> = match args.get("edits") {
+        Some(Value::Array(arr)) => Some(arr.clone()),
+        Some(Value::String(s)) => serde_json::from_str::<Vec<Value>>(s).ok(),
+        _ => None,
+    };
+    if let Some(edits) = edits_val {
+        for e in edits {
+            if let Some(p) = e.get("path").and_then(|v| v.as_str()) {
+                let mut combined = String::new();
+                if let Some(c) = e.get("create").and_then(|v| v.as_str()) {
+                    combined.push_str(c);
+                }
+                if let Some(hunks) = e.get("hunks").and_then(|v| v.as_array()) {
+                    for h in hunks {
+                        if let Some(r) = h.get("replacement").and_then(|v| v.as_str()) {
+                            combined.push('\n');
+                            combined.push_str(r);
+                        }
+                    }
+                }
+                let content_opt = if combined.is_empty() { None } else { Some(combined) };
+                out.push((p.to_string(), content_opt));
+            }
+        }
+    }
+    out
+}
+
+fn is_protected_lab_file(norm_lower: &str) -> bool {
+    norm_lower.ends_with(".testlab/registry.json")
+        || norm_lower.ends_with(".testlab/lab.manifest.json")
+        || norm_lower.ends_with(".testlab/audit.log")
+        || norm_lower.ends_with(".testlab/archive.jsonl")
+        || norm_lower.ends_with(".testlab/glossary.json")
+        || norm_lower.ends_with(".testlab/requirements.json")
+        || norm_lower.ends_with(".testlab/entity_families.json")
+        || norm_lower.contains("/.testlab/corpus/")
+        || norm_lower.starts_with(".testlab/corpus/")
+}
+
+fn check_command_tamper(cmd: &str) -> Option<String> {
+    let lower = cmd.to_lowercase();
+    let protected_hits = [
+        ".testlab/registry.json",
+        ".testlab\\registry.json",
+        ".testlab/lab.manifest.json",
+        ".testlab\\lab.manifest.json",
+        ".testlab/audit.log",
+        ".testlab\\audit.log",
+        ".testlab/archive.jsonl",
+        ".testlab\\archive.jsonl",
+        ".testlab/glossary.json",
+        ".testlab\\glossary.json",
+        ".testlab/requirements.json",
+        ".testlab\\requirements.json",
+        ".testlab/entity_families.json",
+        ".testlab\\entity_families.json",
+        ".testlab/corpus/",
+        ".testlab\\corpus\\",
+    ];
+    let protected_names = [
+        "registry.json",
+        "lab.manifest.json",
+        "audit.log",
+        "archive.jsonl",
+        "glossary.json",
+        "requirements.json",
+        "entity_families.json",
+    ];
+    let references_protected = protected_hits.iter().any(|p| lower.contains(p))
+        || (lower.contains(".testlab") && protected_names.iter().any(|n| lower.contains(n)));
+
+    let write_verbs = [
+        "rm ",
+        "del ",
+        "remove-item",
+        "set-content",
+        "out-file",
+        "add-content",
+        " >",
+        ">>",
+        "truncate",
+        "mv ",
+        "move-item",
+        "clear-content",
+        "tee ",
+        "cp ",
+        "copy ",
+        "copy-item",
+        "sed -i",
+        "python ",
+        "python3 ",
+        "python.exe",
+        "py ",
+        "py -",
+        "node ",
+        "node.exe",
+        "pwsh",
+        "powershell",
+        "ruby ",
+        "perl ",
+    ];
+    if references_protected && write_verbs.iter().any(|w| lower.contains(w)) {
+        return Some(
+            "TestLab BLOCKED shell command attempting to tamper with protected .testlab/ state/glossary/requirements/families/corpus files."
+                .to_string(),
+        );
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adapters::default_commands_for_profile;
+    use crate::models::{LabManifest, ProjectProfile};
+    use crate::ratchet::floor_for_level;
+    use crate::storage::save_manifest;
+
+    fn setup_temp_lab(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("testlab_hook_{}_{}", name, std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let profile = ProjectProfile {
+            languages: vec!["rust".into()],
+            test_frameworks: vec!["cargo-test".into()],
+            source_files: 5,
+            source_loc: 400,
+            test_files: 1,
+        };
+        let manifest = LabManifest {
+            schema_version: 1,
+            project_name: "demo".into(),
+            domain: "generic-cli".into(),
+            mode: EnforcementMode::Enforce,
+            brownfield: false,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+            commands: default_commands_for_profile(&profile, None),
+            profile,
+            ratchet: floor_for_level(1),
+        };
+        save_manifest(&dir, &manifest).unwrap();
+        dir
+    }
+
+    #[test]
+    fn pre_tool_denies_registry_tamper_and_skip_injection() {
+        let dir = setup_temp_lab("deny");
+        let tamper = json!({
+            "hookEventName": "PreToolUse",
+            "cwd": dir.to_string_lossy(),
+            "toolCall": {
+                "name": "write_file",
+                "args": {
+                    "Path": dir.join(".testlab/registry.json").to_string_lossy(),
+                    "Content": "{}"
+                }
+            }
+        })
+        .to_string();
+        let (out, _) = handle_hook("pre-tool", HostFormat::Antigravity, &tamper);
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["decision"], "deny");
+
+        let skip_edit = json!({
+            "hookEventName": "PreToolUse",
+            "cwd": dir.to_string_lossy(),
+            "toolCall": {
+                "name": "edit_file",
+                "args": {
+                    "Path": dir.join("tests/app.test.ts").to_string_lossy(),
+                    "Replacement": "it.skip('broken', () => {});"
+                }
+            }
+        })
+        .to_string();
+        let (out2, _) = handle_hook("pre-tool", HostFormat::Antigravity, &skip_edit);
+        let v2: Value = serde_json::from_str(&out2).unwrap();
+        assert_eq!(v2["decision"], "deny");
+
+        let cmd_tamper = json!({
+            "hookEventName": "PreToolUse",
+            "cwd": dir.to_string_lossy(),
+            "toolCall": {
+                "name": "run_command",
+                "args": { "CommandLine": "Remove-Item .testlab\\registry.json" }
+            }
+        })
+        .to_string();
+        let (out3, _) = handle_hook("pre-tool", HostFormat::Antigravity, &cmd_tamper);
+        let v3: Value = serde_json::from_str(&out3).unwrap();
+        assert_eq!(v3["decision"], "deny");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn opt_in_allows_uninitialized_repos() {
+        let dir = std::env::temp_dir().join(format!("testlab_nolab_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let payload = json!({
+            "hookEventName": "PreToolUse",
+            "cwd": dir.to_string_lossy(),
+            "toolCall": {
+                "name": "write_file",
+                "args": { "Path": "src/main.rs", "Content": "fn main() {}" }
+            }
+        })
+        .to_string();
+        let (out, _) = handle_hook("pre-tool", HostFormat::Antigravity, &payload);
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["decision"], "allow");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn claude_code_format_uses_permission_decision() {
+        let dir = setup_temp_lab("claude");
+        let payload = json!({
+            "hook_event_name": "PreToolUse",
+            "cwd": dir.to_string_lossy(),
+            "tool_name": "Write",
+            "tool_input": {
+                "file_path": dir.join(".testlab/registry.json").to_string_lossy(),
+                "content": "{}"
+            }
+        })
+        .to_string();
+        let (out, _) = handle_hook("pre-tool", HostFormat::Auto, &payload);
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["hookSpecificOutput"]["permissionDecision"], "deny");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pre_invoke_rehydrates_on_compact_and_debounces() {
+        let dir = setup_temp_lab("rehydrate");
+        let p1 = json!({
+            "hookEventName": "PreInvocation",
+            "invocationNum": 0,
+            "initialNumSteps": 40,
+            "cwd": dir.to_string_lossy()
+        })
+        .to_string();
+        let (out1, _) = handle_hook("pre-invoke", HostFormat::Antigravity, &p1);
+        assert_eq!(out1, "{}");
+
+        // Simulated /compact: steps dropped from 40 -> 3
+        let p2 = json!({
+            "hookEventName": "PreInvocation",
+            "invocationNum": 0,
+            "initialNumSteps": 3,
+            "cwd": dir.to_string_lossy()
+        })
+        .to_string();
+        let (out2, _) = handle_hook("pre-invoke", HostFormat::Antigravity, &p2);
+        let v2: Value = serde_json::from_str(&out2).unwrap();
+        let txt = v2["injectSteps"][0]["systemMessage"]["systemMessage"]
+            .as_str()
+            .unwrap();
+        assert!(txt.contains("[TestLab Rehydrated]"));
+
+        // Debounced: repeated call at step 3 returns {}
+        let (out3, _) = handle_hook("pre-invoke", HostFormat::Antigravity, &p2);
+        assert_eq!(out3, "{}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn post_invoke_enforces_long_turns_and_caps_at_2_nudges_per_edit() {
+        let dir = setup_temp_lab("nudges");
+        let mut st = load_state(&dir);
+        st.dirty_code_edits = vec!["src/lib.rs".into()];
+        st.last_edit_at = Some(Utc::now());
+        save_state(&dir, &st).unwrap();
+
+        let payload = json!({
+            "hookEventName": "PostInvocation",
+            "invocationNum": 18,
+            "cwd": dir.to_string_lossy()
+        })
+        .to_string();
+
+        let (o1, _) = handle_hook("post-invoke", HostFormat::Antigravity, &payload);
+        assert_eq!(serde_json::from_str::<Value>(&o1).unwrap()["terminationBehavior"], "force_continue");
+        let (o2, _) = handle_hook("post-invoke", HostFormat::Antigravity, &payload);
+        assert_eq!(serde_json::from_str::<Value>(&o2).unwrap()["terminationBehavior"], "force_continue");
+        let (o3, _) = handle_hook("post-invoke", HostFormat::Antigravity, &payload);
+        assert_eq!(o3, "{}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn v12_protects_new_files_mcp_prefixed_writes_python_oneliners_and_inline_cfg_test() {
+        let dir = setup_temp_lab("v12_protect");
+
+        // 1. MCP-prefixed apply_edits + call_mcp_tool unwrap targeting glossary.json
+        let mcp_wrap = json!({
+            "hookEventName": "PreToolUse",
+            "cwd": dir.to_string_lossy(),
+            "toolCall": {
+                "name": "call_mcp_tool",
+                "args": {
+                    "ToolName": "mcp_agy-fast_fast_apply_edits",
+                    "Arguments": {
+                        "edits": [{ "path": ".testlab/glossary.json", "create": "{}" }]
+                    }
+                }
+            }
+        })
+        .to_string();
+        let (o1, _) = handle_hook("pre-tool", HostFormat::Antigravity, &mcp_wrap);
+        assert_eq!(serde_json::from_str::<Value>(&o1).unwrap()["decision"], "deny");
+
+        // 2. Python one-liner tampering with entity_families.json
+        let py_tamper = json!({
+            "hookEventName": "PreToolUse",
+            "cwd": dir.to_string_lossy(),
+            "toolCall": {
+                "name": "run_command",
+                "args": { "CommandLine": "python -c \"open('.testlab/entity_families.json','w').write('{}')\"" }
+            }
+        })
+        .to_string();
+        let (o2, _) = handle_hook("pre-tool", HostFormat::Antigravity, &py_tamper);
+        assert_eq!(serde_json::from_str::<Value>(&o2).unwrap()["decision"], "deny");
+
+        // 3. Inline #[cfg(test)] #[ignore] inside src/foo.rs
+        let inline_edit = json!({
+            "hookEventName": "PreToolUse",
+            "cwd": dir.to_string_lossy(),
+            "toolCall": {
+                "name": "mcp_agy-fast_fast_edit_file",
+                "args": {
+                    "Path": dir.join("src/foo.rs").to_string_lossy(),
+                    "Replacement": "pub fn f() {}\n#[cfg(test)]\nmod t {\n    #[ignore]\n    fn x() {}\n}"
+                }
+            }
+        })
+        .to_string();
+        let (o3, _) = handle_hook("pre-tool", HostFormat::Antigravity, &inline_edit);
+        assert_eq!(serde_json::from_str::<Value>(&o3).unwrap()["decision"], "deny");
+
+        // 4. SessionStart contains terms= reqs= families=
+        let (ss, _) = handle_hook("session-start", HostFormat::Antigravity, &json!({"cwd": dir.to_string_lossy()}).to_string());
+        let ss_v: Value = serde_json::from_str(&ss).unwrap();
+        let ss_msg = ss_v["injectSteps"][0]["systemMessage"]["systemMessage"].as_str().unwrap();
+        assert!(ss_msg.contains("terms=0 reqs=0/0 families=0"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

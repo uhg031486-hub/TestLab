@@ -1,0 +1,214 @@
+{
+  "id": "mobile-android",
+  "display_name": "Mobile / Android / Android TV",
+  "description": "Optimized verification adapter for Kotlin/Java Android mobile and TV apps covering ANR, LeakCanary, Lifecycle, D-pad, and Roborazzi.",
+  "detection_hints": [
+    "build.gradle.kts",
+    "app/build.gradle.kts",
+    "settings.gradle.kts",
+    "libs.versions.toml",
+    "AndroidManifest.xml",
+    "roborazzi",
+    "detekt",
+    "Macrobenchmark",
+    "Compose",
+    "androidx.tv",
+    "composeApp"
+  ],
+  "default_commands": {
+    "fast": "gradlew testDebugUnitTest",
+    "regression": "gradlew connectedCheck",
+    "stress": "builtin",
+    "lint": "gradlew detekt lintDebug"
+  },
+  "required_invariants": [
+    "Zero disk/network/binder work on Main Thread (StrictMode clean; zero runBlocking/GlobalScope; prevents ANR >= 5s)",
+    "Zero Activity/Fragment/ViewModel memory leaks across rotation, process death (SavedStateHandle), and destroy cycles",
+    "All Flow collectors across all screens/ViewModels are lifecycle-bound via repeatOnLifecycle or flowWithLifecycle",
+    "D-pad & Compose TV focus navigation has zero focus traps (handles empty lists, KEYCODE_DPAD_CENTER vs KEYCODE_ENTER)",
+    "Version code/name sync across multi-app modules (mobile vs TV) and strict lint gates (NewApi, abortOnError=true) pass cleanly"
+  ],
+  "domain_hazards": [
+    "Blocking Main Thread >= 5s (readText/OkHttp.execute/runBlocking on Dispatchers.Main) triggering production ANRs",
+    "D-pad focus traps, missing focusRequester fallback on empty lists, or 2.0x font scale clipping on Android TV",
+    "lateinit/callback race conditions or lost UI state after process death / Activity destruction",
+    "Leaking Context/View references or uncancelled GlobalScope coroutines leading to OOM and DeadObjectException",
+    "Unit-test mocked repositories masking real threading, StrictMode, and SDK-level NewApi crashes"
+  ],
+  "optimization_signals": [
+    "Generate/update Baseline Profiles and move heavy JSON/DB/file IO off Dispatchers.Main to Dispatchers.IO",
+    "Minimize Compose recompositions with stable keys and derivedStateOf",
+    "Downsample bitmaps/images and cache network responses with strict OkHttp cache/timeout limits"
+  ],
+  "universal_checks": [
+    "metamorphic",
+    "conservation_round_trip",
+    "differential_oracle",
+    "chaos_fuzz",
+    "golden_master"
+  ],
+  "default_min_variants": 10000,
+  "terminology": [
+    {
+      "term": "repeat_on_lifecycle_collect",
+      "canonical_class": "lifecycle_flow_safety",
+      "aliases": ["thu thập Flow theo vòng đời", "repeatOnLifecycle", "flowWithLifecycle", "collectAsStateWithLifecycle"],
+      "definition": "Collecting Kotlin Flows strictly within STARTED/RESUMED lifecycle bounds so background updates do not leak or crash detached views.",
+      "validation_rules": [
+        "no_unbounded_lifecycleScope_launch_collect",
+        "use_repeatOnLifecycle_or_collectAsStateWithLifecycle"
+      ],
+      "negative_examples": ["Java Stream collect toList", "garbage collection GC"]
+    },
+    {
+      "term": "main_thread_strict_mode",
+      "canonical_class": "anr_prevention",
+      "aliases": ["chống đơ luồng chính ANR", "StrictMode clean", "Dispatchers.IO offload", "no Main Thread IO"],
+      "definition": "Keeping disk reads, SQLite queries, and network calls off Dispatchers.Main to prevent >= 5s Application Not Responding kills.",
+      "validation_rules": [
+        "disk_and_network_on_Dispatchers_IO",
+        "no_runBlocking_on_ui_or_viewmodel"
+      ],
+      "negative_examples": ["CLI main function", "email main thread"]
+    },
+    {
+      "term": "saved_state_process_death",
+      "canonical_class": "state_restoration",
+      "aliases": ["khôi phục khi bị hệ điều hành tắt", "SavedStateHandle", "process death survival", "config change state"],
+      "definition": "Persisting critical navigation/playback/form IDs in SavedStateHandle or Parcelable bundles so OS background kill restores cleanly.",
+      "validation_rules": [
+        "critical_keys_stored_in_SavedStateHandle",
+        "no_uninitialized_lateinit_on_restore"
+      ],
+      "negative_examples": ["browser sessionStorage", "saved game file"]
+    },
+    {
+      "term": "tv_dpad_focus_navigation",
+      "canonical_class": "tv_accessibility_focus",
+      "aliases": ["điều hướng D-pad Android TV", "focusRequester", "KEYCODE_DPAD_CENTER", "no focus trap"],
+      "definition": "Deterministic D-pad focus routing on Android TV / Leanback / Compose TV including empty-row fallbacks and OK/Enter key parity.",
+      "validation_rules": [
+        "handle_both_DPAD_CENTER_and_ENTER",
+        "fallback_focus_target_when_lazy_list_empty"
+      ],
+      "negative_examples": ["touchscreen swipe gesture", "CSS focus outline"]
+    },
+    {
+      "term": "multi_app_version_sync",
+      "canonical_class": "release_version_parity",
+      "aliases": ["đồng bộ phiên bản Mobile và TV", "versionCode sync", "versionName bump", "APK artifact tag"],
+      "definition": "Keeping versionCode and versionName synchronized across mobile and TV Gradle modules before release tagging.",
+      "validation_rules": [
+        "mobile_versionCode == tv_versionCode",
+        "versionCode_strictly_monotonically_increasing"
+      ],
+      "negative_examples": ["API v1/v2 URL path", "Kotlin compiler version"]
+    }
+  ],
+  "horizontal_variants": [
+    {
+      "axis": "terminology",
+      "pattern_name": "all_viewmodels_lifecycle_and_io_parity",
+      "base_input": "MovieDetailViewModel",
+      "variants": [
+        "SeriesDetailViewModel",
+        "LiveTvPlayerViewModel",
+        "SearchCatalogViewModel"
+      ],
+      "expected_behavior": "Every ViewModel offloads cache/file IO to Dispatchers.IO, avoids GlobalScope, and binds collectors to lifecycle."
+    },
+    {
+      "axis": "boundary",
+      "pattern_name": "font_scale_and_empty_tv_rows",
+      "base_input": "{\"fontScale\": 1.0, \"items\": 20, \"rtl\": false}",
+      "variants": [
+        "{\"fontScale\": 2.0, \"items\": 0, \"rtl\": true}",
+        "{\"fontScale\": 1.5, \"items\": 1, \"rtl\": false}",
+        "{\"fontScale\": 0.85, \"items\": 10000, \"rtl\": false}"
+      ],
+      "expected_behavior": "Empty LazyRow moves D-pad focus safely; 2.0x font scale and RTL layouts never clip primary action buttons."
+    },
+    {
+      "axis": "state_order",
+      "pattern_name": "process_death_and_rotation_lifecycle",
+      "base_input": "onCreate -> onStart -> collectFlow -> onStop",
+      "variants": [
+        "onCreate -> asyncFetch -> ProcessDeathKill -> RecreateFromSavedState",
+        "onResume -> RapidRotate5x -> onDestroy",
+        "DpadCenterKeyDown -> ActivityFinishing -> BinderCallback"
+      ],
+      "expected_behavior": "Restored ViewModel resumes without lateinit crashes, leaks, or DeadObjectException."
+    },
+    {
+      "axis": "linguistic",
+      "pattern_name": "vietnamese_titles_and_tv_remote_events",
+      "base_input": "{\"title\": \"Phim Hành Động Mới\", \"key\": \"KEYCODE_DPAD_CENTER\"}",
+      "variants": [
+        "{\"title\": \"Phim Hanh Dong Moi\", \"key\": \"KEYCODE_ENTER\"}",
+        "{\"title\": \"Phim\u200b Tập 10\", \"key\": \"KEYCODE_DPAD_DOWN\"}",
+        "{\"title\": \"\", \"key\": \"KEYCODE_BACK\"}"
+      ],
+      "expected_behavior": "Search/player handles Vietnamese diacritics, empty titles, and both DPAD_CENTER and ENTER keys symmetrically."
+    }
+  ],
+  "extreme_scenarios": [
+    {
+      "id": "and_ext_01",
+      "title": "Background Process Death Wiping Selected Episode ID",
+      "trigger": "User pauses playback to answer a call; Android OS kills app process and recreates Activity",
+      "absurd_input": {
+        "process_killed": true,
+        "saved_state_keys": [],
+        "lateinit_media_id": null
+      },
+      "expected_invariant": "ViewModel restores episode/media ID from SavedStateHandle without UninitializedPropertyAccessException."
+    },
+    {
+      "id": "and_ext_02",
+      "title": "Empty TV Leanback/Compose Row Trapping D-Pad Focus",
+      "trigger": "Filter returns 0 items and focusRequester targets non-existent item[0]",
+      "absurd_input": {
+        "platform": "android-tv",
+        "items_count": 0,
+        "dpad_event": "KEYCODE_DPAD_DOWN"
+      },
+      "expected_invariant": "Focus manager falls back to filter bar / empty-state button so user is never trapped."
+    },
+    {
+      "id": "and_ext_03",
+      "title": "Main-Thread File Read + runBlocking Triggering 5s ANR",
+      "trigger": "Large JSON cache read synchronously via File.readText() on Dispatchers.Main during cold launch",
+      "absurd_input": {
+        "cache_size_mb": 24,
+        "dispatcher": "Dispatchers.Main"
+      },
+      "expected_invariant": "StrictMode/dispatcher audit enforces Dispatchers.IO for all file and network operations."
+    },
+    {
+      "id": "and_ext_04",
+      "title": "Binder DeadObjectException When Service Unbinds Mid-Callback",
+      "trigger": "MediaBrowser/ExoPlayer service callback fires after Activity unbinds",
+      "absurd_input": {
+        "binder_alive": false,
+        "pending_callback": "onMediaReady"
+      },
+      "expected_invariant": "IPC wrapper catches DeadObjectException cleanly and unregisters callbacks in onStop/onDestroy."
+    }
+  ],
+  "entity_families": [
+    {
+      "id": "and_viewmodels",
+      "family_name": "Feature ViewModels (Movie / Series / LiveTV / Search)",
+      "example_entities": ["MovieDetailViewModel", "SeriesDetailViewModel", "LiveTvViewModel"],
+      "shared_invariant": "Every ViewModel keeps IO off Dispatchers.Main, avoids GlobalScope, and supports SavedStateHandle restoration.",
+      "anti_pattern_regex": "GlobalScope\\.launch|runBlocking\\("
+    },
+    {
+      "id": "and_tv_screens",
+      "family_name": "Android TV Focusable Screens & Carousels",
+      "example_entities": ["HomeTvScreen", "CategoryTvRow", "PlayerOverlayTv"],
+      "shared_invariant": "All TV screens handle empty lists without focus traps, support DPAD_CENTER/ENTER, and respect 2.0x font scale.",
+      "anti_pattern_regex": "android:usesCleartextTraffic=\"true\""
+    }
+  ]
+}

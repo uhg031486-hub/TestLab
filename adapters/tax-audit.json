@@ -1,0 +1,215 @@
+{
+  "id": "tax-audit",
+  "display_name": "Tax / VAT / E-Invoicing / Statutory Audit",
+  "description": "Verification adapter for VAT/GST/withholding tax engines, progressive tax brackets, e-invoice XML signing, and statutory audit trails.",
+  "detection_hints": [
+    "vat",
+    "withholding_tax",
+    "e_invoice",
+    "hoa_don_dien_tu",
+    "tax_bracket",
+    "audit_trail",
+    "xbrl",
+    "saf_t",
+    "nexus_tax"
+  ],
+  "default_commands": {
+    "fast": "python -m pytest -x -q",
+    "regression": "python -m pytest -q",
+    "stress": "builtin",
+    "lint": "ruff check ."
+  },
+  "required_invariants": [
+    "Tax rounding conservation: invoice header tax_total == sum(line_taxes) within statutory rule (line-sum vs invoice-level) with 0 float drift",
+    "Progressive tax bracket continuity & monotonicity: higher taxable income never produces lower net take-home or negative marginal rate",
+    "Historical rate effective-date pinning: credit notes / backdated invoices use the tax rate effective on original_invoice_date",
+    "E-invoice XML/JSON numbering is gapless & monotonic per (serial, template_code) with valid digital signature",
+    "Immutable audit log: finalized tax filings and issued e-invoices never allow in-place UPDATE/DELETE (reversal via credit/adjustment note only)"
+  ],
+  "domain_hazards": [
+    "Line-level rounding vs header-level VAT calculation mismatch causing 1-cent/1-dong invoice rejection by tax authority",
+    "Using today's VAT rate (e.g., 10% vs 8% stimulus rate) when issuing a credit note for an invoice from a prior rate period",
+    "Negative tax base, exempt-vs-zero-rated VAT confusion (0% vs KCT), or binary float arithmetic breaking audit reconciliation",
+    "Gap in sequential e-invoice numbers caused by rolled-back transactions holding sequence values",
+    "Progressive PIT bracket boundary off-by-one (< vs <=) creating cliff discontinuities"
+  ],
+  "optimization_signals": [
+    "Pre-compile jurisdiction tax-rate interval trees indexed by (jurisdiction, tax_code, effective_from)",
+    "Verify tax sums in integer minor units / Decimal rather than slow per-row ORM queries during monthly close",
+    "Stream SAF-T/e-invoice XML exports instead of building multi-hundred-MB DOM trees in RAM"
+  ],
+  "universal_checks": [
+    "metamorphic",
+    "conservation_round_trip",
+    "differential_oracle",
+    "chaos_fuzz",
+    "golden_master"
+  ],
+  "default_min_variants": 1000000,
+  "terminology": [
+    {
+      "term": "vat_line_vs_header_reconciliation",
+      "canonical_class": "tax_rounding_conservation",
+      "aliases": ["đối soát thuế GTGT dòng và tổng", "line vs header VAT", "invoice tax conservation", "rounding delta"],
+      "definition": "Ensuring sum of rounded line-item tax amounts equals invoice header tax total under the configured statutory rounding mode.",
+      "validation_rules": [
+        "abs(sum(line_tax) - header_tax) == 0",
+        "use_decimal_or_int_minor_units_only"
+      ],
+      "negative_examples": ["CSS table header row", "VAT analytics chart tooltip"]
+    },
+    {
+      "term": "effective_date_rate_pinning",
+      "canonical_class": "temporal_tax_rate",
+      "aliases": ["áp thuế suất theo ngày hóa đơn gốc", "historical VAT rate", "credit note tax date", "8% vs 10% VAT"],
+      "definition": "Looking up tax rates by original transaction/invoice effective date rather than current wall-clock date when issuing credit/debit notes.",
+      "validation_rules": [
+        "rate_lookup_uses_original_invoice_date",
+        "credit_note_rate_matches_parent_invoice"
+      ],
+      "negative_examples": ["exchange rate cache", "CPU clock rate"]
+    },
+    {
+      "term": "progressive_bracket_monotonicity",
+      "canonical_class": "income_tax_continuity",
+      "aliases": ["biểu thuế lũy tiến từng phần", "marginal bracket continuity", "PIT bracket boundary", "no tax cliff"],
+      "definition": "Progressive marginal brackets where tax(x) is continuous and non-decreasing, and net_income(x + eps) >= net_income(x).",
+      "validation_rules": [
+        "tax_monotonic_non_decreasing",
+        "bracket_boundary_continuous"
+      ],
+      "negative_examples": ["JSON square bracket", "tournament bracket"]
+    },
+    {
+      "term": "gapless_einvoice_sequence",
+      "canonical_class": "statutory_numbering",
+      "aliases": ["số hóa đơn điện tử liên tục không nhảy cóc", "gapless invoice serial", "no rollback gap", "monotonic serial"],
+      "definition": "Allocating sequential e-invoice numbers only upon final commit/signing so aborted drafts never leave gaps in statutory numbering.",
+      "validation_rules": [
+        "sequence_strictly_plus_1_per_serial",
+        "issued_invoice_immutable"
+      ],
+      "negative_examples": ["UI pagination number", "random UUID order ref"]
+    },
+    {
+      "term": "zero_rated_vs_exempt_vat",
+      "canonical_class": "vat_classification",
+      "aliases": ["thuế suất 0% và không chịu thuế", "0% vs KCT exempt", "input VAT credit eligibility", "tax code distinction"],
+      "definition": "Distinguishing 0%-rated taxable supplies (eligible for input VAT deduction) from tax-exempt (KCT) supplies in statutory reporting.",
+      "validation_rules": [
+        "explicit_tax_category_enum",
+        "exempt_not_collapsed_into_zero_rate"
+      ],
+      "negative_examples": ["zero-padded invoice string", "tax free airport duty UI label"]
+    }
+  ],
+  "horizontal_variants": [
+    {
+      "axis": "terminology",
+      "pattern_name": "all_tax_documents_conservation_parity",
+      "base_input": "SalesInvoiceTax(lines, rate=0.08)",
+      "variants": [
+        "CreditNoteTax(lines, parent_date='2024-06-01')",
+        "DebitAdjustmentTax(lines, rate=0.10)",
+        "WithholdingTaxStatement(gross, rate=0.10)"
+      ],
+      "expected_behavior": "Every tax document enforces Decimal/integer arithmetic, header==sum(lines) conservation, and historical rate pinning."
+    },
+    {
+      "axis": "boundary",
+      "pattern_name": "pit_bracket_edges_and_half_up_rounding",
+      "base_input": "{\"taxable_vnd\": 5000000, \"lines\": [100, 100], \"rate\": \"0.08\"}",
+      "variants": [
+        "{\"taxable_vnd\": 5000001, \"lines\": [15, 15, 15], \"rate\": \"0.05\"}",
+        "{\"taxable_vnd\": 0, \"lines\": [], \"rate\": \"0.00\"}",
+        "{\"taxable_vnd\": -1000, \"lines\": [100], \"rate\": \"NaN\"}"
+      ],
+      "expected_behavior": "Exact bracket transitions at 5,000,000 / 5,000,001 are continuous; negative income or NaN rate is rejected."
+    },
+    {
+      "axis": "state_order",
+      "pattern_name": "backdated_credit_note_and_sequence_rollback",
+      "base_input": "issue(2024-06, 8%) -> close_period -> credit_note(2024-07, parent=2024-06)",
+      "variants": [
+        "issue(2024-06, 8%) -> rate_change(2024-07, 10%) -> credit_note_uses_10pct_bug",
+        "allocate_serial(100) -> tx_rollback -> allocate_serial(101)",
+        "finalize_invoice -> attempt_in_place_update"
+      ],
+      "expected_behavior": "Credit note inherits original 8% rate; rolled-back tx leaves no serial gap; finalized invoices forbid mutation."
+    },
+    {
+      "axis": "linguistic",
+      "pattern_name": "vietnamese_tax_codes_and_currency_formats",
+      "base_input": "Hóa đơn GTGT Không chịu thuế (KCT)",
+      "variants": [
+        "Hoa don GTGT Khong chiu thue (KCT)",
+        "Thuế\u200b GTGT\u00a08% hóa\u0301 đơn điê\u0323n tư\u0309",
+        "ｔａｘ＿ｅｘｅｍｐｔ＿ＫＣＴ"
+      ],
+      "expected_behavior": "Classifier distinguishes KCT/exempt from 0% across diacritic, NFD, zero-width, and fullwidth variants."
+    }
+  ],
+  "extreme_scenarios": [
+    {
+      "id": "tax_ext_01",
+      "title": "100 Lines of 15 VND @ 5% VAT Causing 50 VND Header vs Line Sum Mismatch",
+      "trigger": "100 line items of 15 VND * 0.05 = 0.75 -> rounds to 1 VND each (sum=100) vs header 1500*0.05=75",
+      "absurd_input": {
+        "line_count": 100,
+        "line_net": 15,
+        "vat_rate": "0.05",
+        "currency": "VND"
+      },
+      "expected_invariant": "Tax engine applies single consistent statutory rounding mode so header tax == sum(allocated line taxes)."
+    },
+    {
+      "id": "tax_ext_02",
+      "title": "Credit Note Applying New 10% VAT to Old 8% Invoice",
+      "trigger": "Invoice issued at 8% temporary VAT reduction; full credit note issued after rate reverted to 10%",
+      "absurd_input": {
+        "parent_invoice_date": "2024-06-25",
+        "parent_vat_rate": "0.08",
+        "credit_note_date": "2025-01-10",
+        "current_vat_rate": "0.10"
+      },
+      "expected_invariant": "Credit note pins tax rate from parent invoice effective date so full refund nets tax balance to 0."
+    },
+    {
+      "id": "tax_ext_03",
+      "title": "Gap in E-Invoice Serial Numbers After Database Rollback",
+      "trigger": "Postgres sequence increments to #000105 before XML signing fails and transaction rolls back",
+      "absurd_input": {
+        "serial_prefix": "1C26TYY",
+        "committed_numbers": [103, 104, 106],
+        "missing_number": 105
+      },
+      "expected_invariant": "Gapless serial allocator assigns invoice number inside serialized commit lock after validation passes."
+    },
+    {
+      "id": "tax_ext_04",
+      "title": "In-Place Edit Attempt on Submitted Tax Filing",
+      "trigger": "API caller sends PATCH to adjust tax_amount on an already signed/transmitted e-invoice",
+      "absurd_input": {
+        "invoice_status": "transmitted_to_tax_authority",
+        "mutation": "PATCH /invoices/104 {tax_amount: 0}"
+      },
+      "expected_invariant": "Immutable ledger rejects in-place edits with 409 Conflict and requires an adjustment/credit document."
+    }
+  ],
+  "entity_families": [
+    {
+      "id": "tax_invoice_calculators",
+      "family_name": "Taxable Document Calculators (Invoice / CreditNote / DebitNote / WHT)",
+      "example_entities": ["calc_sales_invoice_tax", "calc_credit_note_tax", "calc_withholding_tax"],
+      "shared_invariant": "Every tax calculator uses Decimal/int only, conserves header == sum(lines), and pins historical rates.",
+      "anti_pattern_regex": "\\bfloat\\(|round\\([^)]*\\*"
+    },
+    {
+      "id": "tax_einvoice_issuers",
+      "family_name": "E-Invoice Signing & Audit Exporters",
+      "example_entities": ["issue_einvoice_xml", "cancel_einvoice", "export_saft_ledger"],
+      "shared_invariant": "All issuers enforce gapless monotonic serials, immutable audit trails, and explicit KCT vs 0% codes.",
+      "anti_pattern_regex": "DELETE\\s+FROM\\s+.*invoice|UPDATE\\s+.*signed_invoice"
+    }
+  ]
+}

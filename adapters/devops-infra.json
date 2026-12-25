@@ -1,0 +1,215 @@
+{
+  "id": "devops-infra",
+  "display_name": "DevOps / IaC / Kubernetes / Docker / CI",
+  "description": "Infrastructure verification adapter for Terraform, Kubernetes, Helm, Dockerfiles, and OPA/Conftest policy-as-code gates.",
+  "detection_hints": [
+    "*.tf",
+    "*.tftest.hcl",
+    "terragrunt.hcl",
+    "terratest",
+    "Dockerfile",
+    "Chart.yaml",
+    "kustomization.yaml",
+    "conftest",
+    "*.rego",
+    "kyverno",
+    "trivy",
+    "Pulumi.yaml"
+  ],
+  "default_commands": {
+    "fast": "kubeconform -strict k8s/",
+    "regression": "go test -v ./test/...",
+    "stress": "builtin",
+    "lint": "tflint --recursive && hadolint Dockerfile"
+  },
+  "required_invariants": [
+    "terraform plan on a clean state is idempotent (zero unexpected destroy/replace diffs; moved {} blocks used on refactors)",
+    "100% Kubernetes workloads define resources.requests/limits, PodDisruptionBudget, and liveness/readiness probes",
+    "Zero containers run privileged: true, root UID, or unpinned :latest image tags (enforced as exit-1 OPA/Conftest hard gate)",
+    "Stateful infrastructure resources (DB, VPC, S3 buckets, critical SGs) enforce prevent_destroy = true across all modules",
+    "Pod DNS configs bound ndots (<= 2) or use FQDN trailing dots and NetworkPolicy restricts egress/ingress by default"
+  ],
+  "domain_hazards": [
+    "Console state drift or missing moved {} blocks causing terraform apply to silently destroy production state",
+    "Missing memory limits or cgroup tuning causing cascading Exit 137 OOMKilled storms",
+    "Default ndots:5 multiplying CoreDNS queries and triggering 5s latency spikes / 502 timeouts",
+    "YAML Norway problem (NO: 80 -> false: 80) or Windows CRLF in Linux entrypoint .sh scripts causing exec format errors",
+    "Leaving kubeconform/OPA policy checks in warn-only mode or missing terminationGracePeriodSeconds > preStop sleep"
+  ],
+  "optimization_signals": [
+    "Order Dockerfile layers for cache hit rate (deps before source) and switch to multi-stage slim/distroless images",
+    "Enable parallel CI test sharding and remote artifact/build caching to slash pipeline duration",
+    "Right-size K8s CPU/memory requests from p95 metrics to cut cloud spend without throttling"
+  ],
+  "universal_checks": [
+    "metamorphic",
+    "conservation_round_trip",
+    "differential_oracle",
+    "chaos_fuzz",
+    "golden_master"
+  ],
+  "default_min_variants": 10000,
+  "terminology": [
+    {
+      "term": "prevent_destroy_lifecycle",
+      "canonical_class": "stateful_resource_protection",
+      "aliases": ["chống xóa nhầm hạ tầng", "prevent_destroy", "deletion_protection", "stateful resource guard"],
+      "definition": "Terraform/IaC lifecycle guard preventing accidental replacement or destruction of databases, buckets, KMS keys, and VPCs.",
+      "validation_rules": [
+        "prevent_destroy_equals_true_on_stateful_resources",
+        "moved_block_present_on_module_rename"
+      ],
+      "negative_examples": ["ephemeral CI runner VM", "destroy temporary local docker container"]
+    },
+    {
+      "term": "opa_rego_hard_gate",
+      "canonical_class": "policy_as_code",
+      "aliases": ["chính sách kiểm soát OPA", "Conftest gate", "Kyverno deny", "exit-1 policy check"],
+      "definition": "Policy-as-code enforcement blocking privileged containers, root UIDs, and missing resource limits with non-zero exit codes.",
+      "validation_rules": [
+        "privileged_false",
+        "runAsNonRoot_true",
+        "resources_limits_present"
+      ],
+      "negative_examples": ["advisory lint warning only", "company HR policy PDF"]
+    },
+    {
+      "term": "ndots_coredns_bound",
+      "canonical_class": "cluster_dns_hygiene",
+      "aliases": ["giới hạn ndots DNS", "CoreDNS amplification", "FQDN trailing dot", "ndots <= 2"],
+      "definition": "Bounding Kubernetes resolv.conf ndots to <= 2 to avoid 4-8x extra UDP DNS lookups per external service call.",
+      "validation_rules": [
+        "dnsConfig_ndots <= 2",
+        "external_hosts_use_fqdn_or_bounded_ndots"
+      ],
+      "negative_examples": ["DNS UI breadcrumb dot", "IPv4 dotted quad notation"]
+    },
+    {
+      "term": "graceful_shutdown_window",
+      "canonical_class": "rollout_zero_downtime",
+      "aliases": ["tắt pod không rớt kết nối", "preStop hook", "terminationGracePeriodSeconds", "drain window"],
+      "definition": "Coordinating preStop sleep and terminationGracePeriodSeconds so load balancers deregister endpoints before SIGTERM kills workers.",
+      "validation_rules": [
+        "terminationGracePeriodSeconds > preStop_sleep_seconds + 5"
+      ],
+      "negative_examples": ["graceful UI toast fadeout", "Windows OS shutdown dialog"]
+    },
+    {
+      "term": "container_pin_and_line_ending",
+      "canonical_class": "container_supply_chain",
+      "aliases": ["ghim digest container", "non-root USER", "LF entrypoint", "no latest tag"],
+      "definition": "Pinning container base images by immutable version/digest, running non-root USER, and guaranteeing LF line endings on scripts.",
+      "validation_rules": [
+        "image_tag_not_latest",
+        "dockerfile_has_non_root_user",
+        "entrypoint_scripts_lf_only"
+      ],
+      "negative_examples": ["latest blog post tag", "git branch latest"]
+    }
+  ],
+  "horizontal_variants": [
+    {
+      "axis": "terminology",
+      "pattern_name": "all_stateful_resources_protected",
+      "base_input": "aws_db_instance.primary",
+      "variants": [
+        "aws_s3_bucket.audit_logs",
+        "google_sql_database_instance.ledger",
+        "azurerm_postgresql_flexible_server.core"
+      ],
+      "expected_behavior": "Every stateful Terraform resource carries prevent_destroy=true / deletion_protection=true symmetrically."
+    },
+    {
+      "axis": "structural",
+      "pattern_name": "yaml_norway_and_crlf_entrypoint",
+      "base_input": "ports: [{country: \"NO\", port: 80}]",
+      "variants": [
+        "ports:\n  NO: 80",
+        "#!/bin/sh\\r\\necho start\\r\\n",
+        "image: nginx:latest\nsecurityContext:\n  privileged: true"
+      ],
+      "expected_behavior": "YAML 1.2 strict parser avoids boolean coercion on 'NO'; linter rejects CRLF shell scripts, :latest, and privileged pods."
+    },
+    {
+      "axis": "boundary",
+      "pattern_name": "helm_env_drift_and_shutdown_timing",
+      "base_input": "{\"env\": \"prod\", \"replicas\": 3, \"ndots\": 2, \"preStop\": 10, \"grace\": 30}",
+      "variants": [
+        "{\"env\": \"prod\", \"replicas\": 0, \"ndots\": 5, \"preStop\": 40, \"grace\": 30}",
+        "{\"env\": \"staging\", \"memory_limit\": null, \"cpu_limit\": null}",
+        "{\"for_each_keys\": [\"b\", \"a\"]}"
+      ],
+      "expected_behavior": "Reject prod replicas==0, ndots>2, preStop >= terminationGracePeriodSeconds, and missing memory limits."
+    },
+    {
+      "axis": "linguistic",
+      "pattern_name": "iac_policy_bilingual_labels",
+      "base_input": "kiểm tra chính sách chống xóa nhầm cơ sở dữ liệu",
+      "variants": [
+        "kiem tra chinh sach chong xoa nham co so du lieu",
+        "verify prevent_destroy\u200b on stateful RDS",
+        "ｃｈｅｃｋ　ＯＰＡ　ｐｏｌｉｃｙ　ｇａｔｅ"
+      ],
+      "expected_behavior": "Glossary normalizer maps Vietnamese, ASCII-folded, zero-width, and fullwidth queries to identical IaC policy classes."
+    }
+  ],
+  "extreme_scenarios": [
+    {
+      "id": "infra_ext_01",
+      "title": "Terraform Refactor Without moved {} Destroys Prod DB",
+      "trigger": "Renaming module.db to module.database_v2 without a moved {} block",
+      "absurd_input": {
+        "plan_actions": ["destroy aws_db_instance.prod", "create aws_db_instance.prod_v2"],
+        "moved_blocks": 0
+      },
+      "expected_invariant": "CI plan policy gate aborts with exit != 0 on any unplanned destroy of stateful resources."
+    },
+    {
+      "id": "infra_ext_02",
+      "title": "CRLF Windows Entrypoint Breaks Linux Container at Runtime",
+      "trigger": "docker/entrypoint.sh saved on Windows with \\r\\n causes /bin/sh^M bad interpreter crash",
+      "absurd_input": {
+        "file": "docker/entrypoint.sh",
+        "line_ending": "CRLF",
+        "shebang": "#!/bin/sh\r\n"
+      },
+      "expected_invariant": "Pre-build check rejects CRLF in executable container scripts and enforces LF."
+    },
+    {
+      "id": "infra_ext_03",
+      "title": "preStop Sleep Exceeds terminationGracePeriodSeconds",
+      "trigger": "Pod sleeps 45s in preStop while K8s sends SIGKILL at 30s, dropping in-flight HTTP requests",
+      "absurd_input": {
+        "preStop_sleep_s": 45,
+        "terminationGracePeriodSeconds": 30
+      },
+      "expected_invariant": "Manifest validator enforces terminationGracePeriodSeconds >= preStop_sleep_s + drain_buffer."
+    },
+    {
+      "id": "infra_ext_04",
+      "title": "YAML 1.1 'NO' Parsed as Boolean False + Secret Leak in Plan JSON",
+      "trigger": "Unquoted NO country code turns into false while sensitive DB password is exposed in non-sensitive output",
+      "absurd_input": {
+        "country_code_raw": "NO",
+        "terraform_output_sensitive": false
+      },
+      "expected_invariant": "Strict YAML schema rejects non-string country codes and marks credential outputs sensitive = true."
+    }
+  ],
+  "entity_families": [
+    {
+      "id": "infra_stateful_resources",
+      "family_name": "Stateful Infrastructure Resources (RDS / S3 / EBS / KMS)",
+      "example_entities": ["aws_db_instance", "aws_s3_bucket", "azurerm_sql_database"],
+      "shared_invariant": "All stateful resources require prevent_destroy/deletion_protection and encrypted storage.",
+      "anti_pattern_regex": "prevent_destroy\\s*=\\s*false"
+    },
+    {
+      "id": "infra_k8s_workloads",
+      "family_name": "Kubernetes Workloads (Deployment / StatefulSet / DaemonSet)",
+      "example_entities": ["api_deployment", "worker_deployment", "ingress_proxy"],
+      "shared_invariant": "All workloads enforce non-root securityContext, memory/CPU limits, probes, and bounded ndots.",
+      "anti_pattern_regex": "privileged:\\s*true"
+    }
+  ]
+}

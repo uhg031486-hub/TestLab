@@ -1,0 +1,215 @@
+{
+  "id": "agri-manufacturing",
+  "display_name": "AgriTech / Manufacturing / MES / Supply Chain",
+  "description": "Verification adapter for MES work orders, BOM yield & scrap conservation, lot traceability, FEFO cold-chain telemetry, and OEE metrics.",
+  "detection_hints": [
+    "bom",
+    "bill_of_materials",
+    "mes",
+    "lot_traceability",
+    "fefo",
+    "scada",
+    "oee",
+    "cold_chain",
+    "yield_loss"
+  ],
+  "default_commands": {
+    "fast": "python -m pytest -x -q",
+    "regression": "python -m pytest -q",
+    "stress": "builtin",
+    "lint": "ruff check ."
+  },
+  "required_invariants": [
+    "Mass & material balance conservation: input_raw_qty == good_output_qty + scrap_qty + rework_qty + verified_moisture_loss within tol",
+    "Forward/backward lot traceability DAG is acyclic (zero circular lot-genealogy parent->child cycles) with 100% recall reachability",
+    "FEFO/FIFO perishable dispatch invariant: expired or quarantined/recalled lots can never be allocated to outbound shipments",
+    "Cold-chain & sensor excursion alerts evaluate monotonic timestamps and catch out-of-range temperature/humidity spikes",
+    "BOM explosion rejects cyclic sub-assemblies and enforces positive finite unit conversions (kg/g/L/mL/pcs)"
+  ],
+  "domain_hazards": [
+    "Cyclic Bill-of-Materials (Part A contains Part B contains Part A) causing infinite recursion / stack overflow",
+    "Mass-balance violation creating inventory out of thin air when scrap/yield loss is negative or unrecorded",
+    "Dispatching quarantined, recalled, or expired agricultural/food lots due to FEFO query ignoring hold status",
+    "Sensor unit mixups (Fahrenheit vs Celsius, grams vs kg) masking cold-chain spoilage excursions",
+    "OEE (Availability * Performance * Quality) exceeding 100% or dividing by zero during planned downtime"
+  ],
+  "optimization_signals": [
+    "Memoize multi-level BOM cost/quantity rollups with topological sort instead of repeated recursive SQL queries",
+    "Use time-series window compression/chunked streaming for high-frequency SCADA/cold-chain telemetry",
+    "Pre-index lot-genealogy edges for sub-second food/recall trace queries"
+  ],
+  "universal_checks": [
+    "metamorphic",
+    "conservation_round_trip",
+    "differential_oracle",
+    "chaos_fuzz",
+    "golden_master"
+  ],
+  "default_min_variants": 100000,
+  "terminology": [
+    {
+      "term": "mass_balance_conservation",
+      "canonical_class": "yield_mass_conservation",
+      "aliases": ["bảo toàn khối lượng sản xuất", "input equals output plus scrap", "material balance", "yield conservation"],
+      "definition": "Production batch invariant requiring consumed raw material mass to equal good output plus scrap, rework, and bounded process loss.",
+      "validation_rules": [
+        "good_qty >= 0 and scrap_qty >= 0",
+        "abs(input_qty - (good_qty + scrap_qty + loss_qty)) <= tol"
+      ],
+      "negative_examples": ["electrical load balance", "bank account balance"]
+    },
+    {
+      "term": "lot_genealogy_acyclic",
+      "canonical_class": "traceability_dag",
+      "aliases": ["truy xuất nguồn gốc lô hàng", "lot genealogy DAG", "forward backward recall", "no cyclic lot"],
+      "definition": "Directed acyclic graph linking raw harvest/supplier lots through work-order blends to finished SKUs for rapid recall.",
+      "validation_rules": [
+        "lot_parent_child_graph_is_acyclic",
+        "every_finished_lot_traces_to_origin_lots"
+      ],
+      "negative_examples": ["family tree UI widget", "parking lot map"]
+    },
+    {
+      "term": "fefo_quarantine_guard",
+      "canonical_class": "perishable_dispatch_safety",
+      "aliases": ["xuất kho theo hạn sử dụng FEFO", "blocked quarantine lot", "expired lot lock", "cold chain hold"],
+      "definition": "First-Expired-First-Out allocation excluding lots in QA quarantine, recall hold, or past shelf-life cutoff.",
+      "validation_rules": [
+        "lot_status == released",
+        "lot_expiry_date > dispatch_date + min_shelf_life"
+      ],
+      "negative_examples": ["FIFO CPU queue", "email archive expiry"]
+    },
+    {
+      "term": "bom_cycle_detection",
+      "canonical_class": "bom_explosion_safety",
+      "aliases": ["phát hiện vòng lặp định mức nguyên vật liệu", "cyclic BOM", "recursive explosion guard", "multi-level BOM"],
+      "definition": "Detecting self-referential or cyclic sub-assembly edges in Bills of Materials before explosion or costing.",
+      "validation_rules": [
+        "bom_graph_has_zero_cycles",
+        "component_qty_per_parent > 0 and finite"
+      ],
+      "negative_examples": ["UTF-8 Byte Order Mark BOM", "bicycle wheel cycle"]
+    },
+    {
+      "term": "oee_bounded_metrics",
+      "canonical_class": "equipment_kpi_bounds",
+      "aliases": ["chỉ số hiệu suất thiết bị OEE", "Availability Performance Quality", "0 to 1 OEE clamp", "zero planned time"],
+      "definition": "Computing Overall Equipment Effectiveness bounded in [0, 1] while safely handling zero planned runtime or micro-stoppages.",
+      "validation_rules": [
+        "0 <= oee <= 1.0",
+        "planned_runtime_sec == 0 returns 0.0 without div_by_zero"
+      ],
+      "negative_examples": ["audio equalizer EQ", "battery percentage"]
+    }
+  ],
+  "horizontal_variants": [
+    {
+      "axis": "terminology",
+      "pattern_name": "all_production_stages_mass_balance",
+      "base_input": "record_milling_batch(in_kg, out_kg, scrap_kg)",
+      "variants": [
+        "record_roasting_batch(in_kg, out_kg, loss_kg)",
+        "record_packaging_batch(in_kg, out_kg, reject_kg)",
+        "record_blending_batch(in_kg, out_kg, residue_kg)"
+      ],
+      "expected_behavior": "Every production stage enforces non-negative finite quantities and mass-balance conservation within process tolerance."
+    },
+    {
+      "axis": "boundary",
+      "pattern_name": "oee_downtime_and_negative_scrap",
+      "base_input": "{\"planned_min\": 480, \"run_min\": 420, \"good\": 950, \"total\": 1000}",
+      "variants": [
+        "{\"planned_min\": 0, \"run_min\": 0, \"good\": 0, \"total\": 0}",
+        "{\"planned_min\": 480, \"run_min\": 520, \"good\": 1100, \"total\": 1000}",
+        "{\"planned_min\": 480, \"run_min\": -10, \"good\": -5, \"total\": \"NaN\"}"
+      ],
+      "expected_behavior": "Zero planned time avoids ZeroDivisionError; good > total or negative inputs fail validation rather than reporting OEE > 100%."
+    },
+    {
+      "axis": "state_order",
+      "pattern_name": "quarantine_hold_and_cyclic_bom",
+      "base_input": "receive_lot -> qa_pass -> fefo_allocate -> ship",
+      "variants": [
+        "receive_lot -> qa_hold_quarantine -> attempt_fefo_allocate",
+        "bom_add(A->B) -> bom_add(B->A) -> explode_bom(A)",
+        "lot(L1)->blend(L2)->attempt_blend_parent(L2->L1)"
+      ],
+      "expected_behavior": "Quarantined lots cannot allocate; cyclic BOM and cyclic lot-genealogy insertions fail immediately."
+    },
+    {
+      "axis": "linguistic",
+      "pattern_name": "vietnamese_agri_lot_and_unit_labels",
+      "base_input": "Lô Cà Phê Robusta Đắk Lắk — Hạn dùng 2027-05-01",
+      "variants": [
+        "Lo Ca Phe Robusta Dak Lak - Han dung 2027-05-01",
+        "Lô\u200b Hạt Điều\u00a0Bình Phước",
+        "ＬＯＴ－ＡＧＲＩ－００１"
+      ],
+      "expected_behavior": "Lot traceability search resolves Vietnamese diacritics, NFD, and fullwidth codes cleanly during recall queries."
+    }
+  ],
+  "extreme_scenarios": [
+    {
+      "id": "agri_ext_01",
+      "title": "Cyclic Sub-Assembly BOM Causing Stack Overflow",
+      "trigger": "Engineer links SubAssembly_X as child of SubAssembly_Y while Y is already a child of X",
+      "absurd_input": {
+        "bom_edges": [["X", "Y"], ["Y", "Z"], ["Z", "X"]],
+        "qty": 1
+      },
+      "expected_invariant": "BOM graph validator detects cycle in O(V+E) before saving or exploding."
+    },
+    {
+      "id": "agri_ext_02",
+      "title": "Quarantined Salmonella/Pesticide Lot Shipped by FEFO",
+      "trigger": "Lot has earliest expiry date so FEFO sorter picks it first despite status='QA_HOLD'",
+      "absurd_input": {
+        "lot_id": "LOT-HOLD-09",
+        "expiry": "2026-02-01",
+        "status": "QA_HOLD"
+      },
+      "expected_invariant": "FEFO allocator filters strictly to status=='RELEASED' before sorting by expiry."
+    },
+    {
+      "id": "agri_ext_03",
+      "title": "Fahrenheit Sensor Reading Treated as Celsius in Cold-Chain",
+      "trigger": "Reefer truck sensor emits 38.0 (deg F = 3.3 deg C) into parser expecting deg C (triggers false spoilage or vice versa)",
+      "absurd_input": {
+        "temp_value": 38.0,
+        "sensor_unit": "F",
+        "expected_unit": "C",
+        "threshold_max_c": 4.0
+      },
+      "expected_invariant": "Telemetry ingestion requires explicit unit tag and converts to SI Celsius before threshold evaluation."
+    },
+    {
+      "id": "agri_ext_04",
+      "title": "Negative Scrap Creating Phantom Inventory Mass",
+      "trigger": "Operator enters output_kg=1200 from input_kg=1000, producing scrap_kg=-200",
+      "absurd_input": {
+        "entity": "record_milling_batch",
+        "input_kg": 1000,
+        "good_kg": 1200,
+        "scrap_kg": -200
+      },
+      "expected_invariant": "Mass-balance check rejects negative scrap and output > input."
+    }
+  ],
+  "entity_families": [
+    {
+      "id": "agri_batch_processors",
+      "family_name": "Manufacturing Batch Processors (Milling / Roasting / Packaging / Blending)",
+      "example_entities": ["record_milling_batch", "record_roasting_batch", "record_packaging_batch"],
+      "shared_invariant": "Every batch processor enforces non-negative quantities, mass-balance conservation, and acyclic lot links.",
+      "anti_pattern_regex": "scrap\\s*<\\s*0|recursion_limit"
+    },
+    {
+      "id": "agri_coldchain_dispatchers",
+      "family_name": "FEFO Warehouse Allocators & Cold-Chain Monitors",
+      "example_entities": ["fefo_allocate_lots", "evaluate_cold_chain_excursion"],
+      "shared_invariant": "All dispatchers block quarantined/expired lots and convert sensor temperatures to explicit SI Celsius.",
+      "anti_pattern_regex": "ORDER BY expiry"
+    }
+  ]
+}

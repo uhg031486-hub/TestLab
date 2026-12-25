@@ -1,0 +1,2109 @@
+use crate::adapters::{default_commands_for_project, load_adapter, validate_and_save_rubric};
+use crate::families::{
+    seed_entity_families_from_adapter, verify_entity_families,
+};
+use crate::glossary::{
+    classify_text, compute_requirement_coverage, normalize_for_match, seed_glossary_from_adapter,
+};
+use crate::models::{
+    CaseStatus, DomainRubric, EnforcementMode, EntityPayloadCase, Facet, GlossaryTerm,
+    InvariantEntry, LabCheckpoint, LabManifest, PayloadAssertion, RequirementRecord,
+    RequirementStatus, ResearchSource, RunTier, TestCaseRecord, TestKind,
+};
+use crate::ratchet::{escalate_ratchet, floor_for_level, level_for_loc, validate_new_case, validate_supersede};
+use crate::research::search_web_hybrid;
+use crate::runner::{
+    execute_run, format_delta_json, parse_test_output, require_lab, resolve_python_pytest_cmd,
+};
+use crate::scanner::{
+    detect_domain, detect_project_profile, discover_test_files, infer_scope, is_ignored_dir,
+    scan_inline_rust_tests_content, scan_test_file,
+};
+use crate::storage::{
+    append_archive_case, append_audit, clear_checkpoint, lab_exists, load_checkpoint,
+    load_entity_families, load_glossary, load_manifest, load_registry, load_requirements,
+    load_state, normalize_rel_path, save_checkpoint, save_entity_families, save_glossary,
+    save_manifest, save_registry, save_requirements, save_state, write_invariants_md,
+};
+use crate::stress::{run_builtin_stress, run_external_stress, run_shell};
+use crate::variants::{
+    fuzz_corpus_stream, generate_corpus_jsonl, inspect_corpus_jsonl, CorpusConfig,
+};
+use anyhow::{bail, Result};
+use chrono::Utc;
+use serde_json::{json, Value};
+use std::fs;
+use std::io::{self, BufRead, Write};
+use std::path::{Path, PathBuf};
+use walkdir::WalkDir;
+
+pub fn run_mcp_stdio() -> Result<()> {
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut out = io::BufWriter::new(stdout.lock());
+
+    for line in stdin.lock().lines() {
+        let line = match line {
+            Ok(l) => l,
+            Err(_) => break,
+        };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let req: Value = match serde_json::from_str(&line) {
+            Ok(v) => v,
+            Err(e) => {
+                let err = json!({
+                    "jsonrpc": "2.0",
+                    "id": Value::Null,
+                    "error": { "code": -32700, "message": format!("Parse error: {e}") }
+                });
+                writeln!(out, "{err}")?;
+                out.flush()?;
+                continue;
+            }
+        };
+
+        let id = req.get("id").cloned();
+        let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
+        let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
+
+        // Notifications have no `id`; do not reply.
+        if id.is_none() {
+            continue;
+        }
+
+        let resp = match method {
+            "initialize" => json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": { "tools": {} },
+                    "serverInfo": {
+                        "name": "testlab",
+                        "version": env!("CARGO_PKG_VERSION")
+                    }
+                }
+            }),
+            "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
+            "tools/list" => json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": { "tools": tool_definitions() }
+            }),
+            "tools/call" => {
+                let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+                match dispatch_tool(name, &args) {
+                    Ok(text) => json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }],
+                            "isError": false
+                        }
+                    }),
+                    Err(e) => json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "content": [{ "type": "text", "text": format!("ERROR: {e}") }],
+                            "isError": true
+                        }
+                    }),
+                }
+            }
+            _ => json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": { "code": -32601, "message": format!("Method not found: {method}") }
+            }),
+        };
+
+        writeln!(out, "{resp}")?;
+        out.flush()?;
+    }
+    Ok(())
+}
+
+pub fn tool_definitions() -> Value {
+    json!([
+        {
+            "name": "lab_init",
+            "description": "Initialize TestLab (.testlab/) in a project (greenfield or brownfield baseline). Auto-detects language, framework, LOC, domain adapter, and locks existing tests as baseline SHA-256 ratchet.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Project root path (default: cwd)" },
+                    "domain": { "type": "string", "description": "Domain id (web-app, python-core, quant-trading, mobile-android, mobile-ios, embedded-gateway, generic-cli, ai-agent-llm, data-ml, backend-api, desktop-windows, game-dev, 3d-cad-blender, fintech-accounting, healthcare-clinical, devops-infra, cybersecurity, robotics-control, legal-contracts, ecommerce-logistics, edtech-lms, tax-audit, insurance-claims, agri-manufacturing, biotech-pharma, media-content, or custom)" },
+                    "brownfield": { "type": "boolean", "description": "If true, snapshots existing tests as baseline without rejecting legacy shallow tests" },
+                    "mode": { "type": "string", "enum": ["enforce", "ask", "warn", "shadow"] }
+                }
+            }
+        },
+        {
+            "name": "lab_memory_query",
+            "description": "Query scoped invariants, locked tests, and ratchet level for specific files/modules to prevent forgetting old requirements (ultra-low-token brief mode by default).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" },
+                    "module_scope": { "type": "string", "description": "Optional prefix filter like src/auth" },
+                    "target_files": { "type": "array", "items": { "type": "string" }, "description": "Optional list of files about to be edited" },
+                    "brief": { "type": "boolean", "description": "Compact token-saving output (default: true)" }
+                }
+            }
+        },
+        {
+            "name": "lab_register_case",
+            "description": "Register a new test case before or after writing code. Runs Anti-Cheat Scanner and Multi-Faceted Variant Matrix check; rejects shallow or skipping tests.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["id", "file", "module_scope", "summary"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "id": { "type": "string" },
+                    "file": { "type": "string", "description": "Relative or absolute path to test file" },
+                    "module_scope": { "type": "string" },
+                    "kind": { "type": "string", "enum": ["contract", "internal"] },
+                    "facets": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "enum": ["happy", "boundary", "negative", "state_order", "domain_hazard", "invariant"]
+                        }
+                    },
+                    "summary": { "type": "string" },
+                    "lock": { "type": "boolean", "description": "If true, locks SHA-256 hash immediately" },
+                    "requirement_ids": { "type": "array", "items": { "type": "string" }, "description": "Optional requirement IDs covered by this case (must already exist unless auto_create_requirement=true)" },
+                    "auto_create_requirement": { "type": "boolean", "description": "If true, creates stub Active requirements for unknown requirement_ids" },
+                    "entity_family": { "type": "string", "description": "Optional entity family ID linked to this case" },
+                    "glossary_terms": { "type": "array", "items": { "type": "string" }, "description": "Optional glossary terms exercised by this case" }
+                }
+            }
+        },
+        {
+            "name": "lab_run",
+            "description": "Run tests by tier (fast, regression, stress, failed_only) with BLAKE3 cache skipping and Delta-Only compact JSON output (~30 tokens on PASS).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" },
+                    "tier": { "type": "string", "enum": ["fast", "regression", "stress", "failed_only"] },
+                    "module_filter": { "type": "string" },
+                    "variants": { "type": "integer" }
+                }
+            }
+        },
+        {
+            "name": "lab_stress",
+            "description": "Run TestLab's high-speed parallel variant/property/fuzz engine (100,000 to 10,000,000+ variants) with deterministic seed, corpus replay, and auto-freezing of failures.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" },
+                    "target": { "type": "string", "description": "core_invariants, ratchet_monotonic, prng_determinism, or external command" },
+                    "variants": { "type": "integer", "description": "Number of variants to execute (default: 100000)" },
+                    "seed": { "type": "integer" },
+                    "command": { "type": "string", "description": "Optional external stress command emitting TESTLAB_METRICS:{...}" }
+                }
+            }
+        },
+        {
+            "name": "lab_audit_integrity",
+            "description": "Verify SHA-256 hashes of all LOCKED tests and scan all test files for anti-cheat violations (.skip, .only, commented asserts, empty tests).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "lab_supersede_case",
+            "description": "Autonomous Ratchet Gate to replace an obsolete LOCKED test. Auto-approves ONLY when reason>=20 chars, replacement passes Anti-Cheat + Multi-Facet checks, replacement passes execution, and assertion/variant counts do not regress.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["old_case_id", "new_case_id", "new_file", "reason"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "old_case_id": { "type": "string" },
+                    "new_case_id": { "type": "string" },
+                    "new_file": { "type": "string" },
+                    "module_scope": { "type": "string" },
+                    "facets": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "enum": ["happy", "boundary", "negative", "state_order", "domain_hazard", "invariant"]
+                        }
+                    },
+                    "reason": { "type": "string" },
+                    "summary": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "lab_save_domain_rubric",
+            "description": "Save a custom domain verification rubric (Evidence-Gated: >=3 invariants, >=3 domain hazards, oracle_command, min_variants>=1000, and >=2 research_sources unless proprietary_offline=true).",
+            "inputSchema": {
+                "type": "object",
+                "required": ["domain", "display_name", "invariants", "domain_hazards", "oracle_command", "min_variants"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "domain": { "type": "string" },
+                    "display_name": { "type": "string" },
+                    "invariants": { "type": "array", "items": { "type": "string" } },
+                    "domain_hazards": { "type": "array", "items": { "type": "string" } },
+                    "oracle_command": { "type": "string" },
+                    "min_variants": { "type": "integer" },
+                    "proprietary_offline": { "type": "boolean" },
+                    "research_sources": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "title": { "type": "string" },
+                                "url": { "type": "string" },
+                                "finding": { "type": "string" }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "lab_research",
+            "description": "Built-in hybrid web/GitHub search engine for discovering standards, edge cases, and test tools in unfamiliar domains (SearXNG/Tavily/Brave -> zero-key DuckDuckGo Lite + GitHub API fallback + local cache).",
+            "inputSchema": {
+                "type": "object",
+                "required": ["query"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "query": { "type": "string" },
+                    "max_results": { "type": "integer" },
+                    "no_cache": { "type": "boolean" }
+                }
+            }
+        },
+        {
+            "name": "lab_checkpoint",
+            "description": "Save, load, or clear a compact working-state handoff (~150-200 tokens) in .testlab/checkpoint.json so context stays sharp across /compact and long sessions.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["action"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "action": { "type": "string", "enum": ["save", "load", "clear"] },
+                    "task": { "type": "string" },
+                    "active_modules": { "type": "array", "items": { "type": "string" } },
+                    "pending_failures": { "type": "array", "items": { "type": "string" } },
+                    "next_step": { "type": "string" },
+                    "notes": { "type": "array", "items": { "type": "string" } }
+                }
+            }
+        },
+        {
+            "name": "lab_glossary",
+            "description": "Manage domain terminology glossary (.testlab/glossary.json): register canonical terms/aliases/negative traps, query, classify text (with Vietnamese/NFD/homoglyph normalization), seed from domain adapter, or delete terms.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["action"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "action": { "type": "string", "enum": ["register", "query", "classify", "seed_from_adapter", "delete"] },
+                    "term": { "type": "string" },
+                    "canonical_class": { "type": "string" },
+                    "definition": { "type": "string" },
+                    "aliases": { "type": "array", "items": { "type": "string" } },
+                    "validation_rules": { "type": "array", "items": { "type": "string" } },
+                    "negative_examples": { "type": "array", "items": { "type": "string" } },
+                    "domain": { "type": "string" },
+                    "query": { "type": "string" },
+                    "brief": { "type": "boolean" },
+                    "text": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "lab_requirement",
+            "description": "Manage requirement traceability (.testlab/requirements.json): register requirements, link cases/families/terms, inspect coverage status, and verify that all Active 'must' requirements have locked tests or passing entity families.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["action"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "action": { "type": "string", "enum": ["register", "link", "status", "verify"] },
+                    "id": { "type": "string" },
+                    "title": { "type": "string" },
+                    "description": { "type": "string" },
+                    "module_scopes": { "type": "array", "items": { "type": "string" } },
+                    "linked_terms": { "type": "array", "items": { "type": "string" } },
+                    "priority": { "type": "string", "enum": ["must", "should", "edge"] },
+                    "case_id": { "type": "string" },
+                    "family_id": { "type": "string" },
+                    "term": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "lab_entity_family",
+            "description": "Prevent cross-entity regression (.testlab/entity_families.json): record bug pattern on Entity A, add sibling Entity B, verify payload assertions & source anti-patterns across explicit and glossary-inherited siblings, seed from adapter, or list rules.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["action"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "action": { "type": "string", "enum": ["record_bug", "add_entity", "verify", "seed_from_adapter", "list"] },
+                    "id": { "type": "string" },
+                    "family_name": { "type": "string" },
+                    "origin_entity": { "type": "string" },
+                    "covered_entities": { "type": "array", "items": { "type": "string" } },
+                    "bug_pattern": { "type": "string" },
+                    "invariant_rule": { "type": "string" },
+                    "glossary_class": { "type": "string" },
+                    "module_scope": { "type": "string" },
+                    "forbidden_source_regex": { "type": "string" },
+                    "require_all_entities_in_tests": { "type": "boolean" },
+                    "payload_assertions": { "type": "array", "items": { "type": "object" } },
+                    "sample_payloads": { "type": "array", "items": { "type": "object" } },
+                    "requirement_ids": { "type": "array", "items": { "type": "string" } },
+                    "entity": { "type": "string" },
+                    "sample_payload": { "type": "object" },
+                    "payloads": { "type": "array", "items": { "type": "object" } },
+                    "domain": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "lab_corpus",
+            "description": "Generate, stream-fuzz, or inspect bounded-resource 6-axis horizontal variant corpora (.testlab/corpus/*.jsonl) with built-in 3-layer oracle or external command protocol.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["action"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "action": { "type": "string", "enum": ["generate", "fuzz", "inspect"] },
+                    "name": { "type": "string" },
+                    "domain": { "type": "string" },
+                    "file": { "type": "string" },
+                    "target": { "type": "string" },
+                    "count": { "type": "integer" },
+                    "seed": { "type": "integer" },
+                    "max_memory_mb": { "type": "integer" },
+                    "timeout_ms": { "type": "integer" },
+                    "max_file_bytes": { "type": "integer" },
+                    "command": { "type": "string" }
+                }
+            }
+        }
+    ])
+}
+
+pub fn dispatch_tool(name: &str, args: &Value) -> Result<String> {
+    let root = args
+        .get("path")
+        .and_then(|v| v.as_str())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+
+    match name {
+        "lab_init" => {
+            let domain = args.get("domain").and_then(|v| v.as_str());
+            let brownfield = args.get("brownfield").and_then(|v| v.as_bool()).unwrap_or(false);
+            let mode = match args.get("mode").and_then(|v| v.as_str()) {
+                Some("ask") => EnforcementMode::Ask,
+                Some("warn") => EnforcementMode::Warn,
+                Some("shadow") => EnforcementMode::Shadow,
+                _ => EnforcementMode::Enforce,
+            };
+            let res = init_lab(&root, domain, brownfield, mode)?;
+            Ok(serde_json::to_string(&res)?)
+        }
+        "lab_memory_query" => {
+            require_lab(&root)?;
+            let scope = args.get("module_scope").and_then(|v| v.as_str()).unwrap_or("");
+            let target_files = string_vec(args.get("target_files"));
+            let brief = args.get("brief").and_then(|v| v.as_bool()).unwrap_or(true);
+            let manifest = load_manifest(&root)?;
+            let registry = load_registry(&root)?;
+            let cp = load_checkpoint(&root);
+
+            let matches_filter = |item_scope: &str, item_file: Option<&str>| -> bool {
+                if scope.is_empty() && target_files.is_empty() {
+                    return true;
+                }
+                let clean_item = item_scope.trim_end_matches('/');
+                let is_wild = item_scope == "*" || clean_item == "tests" || clean_item == "test";
+                if !scope.is_empty()
+                    && (is_wild
+                        || item_scope.starts_with(scope)
+                        || scope.starts_with(clean_item)
+                        || item_file.map(|f| f.starts_with(scope)).unwrap_or(false))
+                {
+                    return true;
+                }
+                for tf in &target_files {
+                    let norm_tf = tf.replace('\\', "/");
+                    if is_wild
+                        || norm_tf.starts_with(clean_item)
+                        || item_file.map(|f| f == norm_tf || norm_tf.contains(f)).unwrap_or(false)
+                    {
+                        return true;
+                    }
+                }
+                false
+            };
+
+            let cases: Vec<Value> = registry
+                .cases
+                .iter()
+                .filter(|c| c.status == CaseStatus::Locked)
+                .filter(|c| matches_filter(&c.module_scope, Some(&c.file)))
+                .take(if brief { 10 } else { 20 })
+                .map(|c| {
+                    if brief {
+                        let s: String = c.summary.chars().take(80).collect();
+                        json!({ "id": c.id, "file": c.file, "summary": s })
+                    } else {
+                        json!({
+                            "id": c.id,
+                            "file": c.file,
+                            "scope": c.module_scope,
+                            "facets": c.facets,
+                            "variants": c.variant_count,
+                            "assertions": c.assertion_count,
+                            "summary": c.summary,
+                            "requirement_ids": c.requirement_ids,
+                            "entity_family": c.entity_family
+                        })
+                    }
+                })
+                .collect();
+
+            let invariants: Vec<Value> = registry
+                .invariants
+                .iter()
+                .filter(|i| matches_filter(&i.module_scope, None))
+                .take(if brief { 8 } else { 20 })
+                .map(|i| {
+                    if brief {
+                        let r: String = i.rule.chars().take(90).collect();
+                        json!(format!("{}: {r}", i.id))
+                    } else {
+                        json!({ "id": i.id, "scope": i.module_scope, "rule": i.rule })
+                    }
+                })
+                .collect();
+
+            let glossary_store = load_glossary(&root);
+            let glossary_terms: Vec<Value> = glossary_store
+                .terms
+                .iter()
+                .take(if brief { 8 } else { 30 })
+                .map(|t| {
+                    if brief {
+                        json!(format!("{} -> {}", t.term, t.canonical_class))
+                    } else {
+                        json!({
+                            "term": t.term,
+                            "canonical_class": t.canonical_class,
+                            "aliases": t.aliases,
+                            "validation_rules": t.validation_rules
+                        })
+                    }
+                })
+                .collect();
+
+            let req_store = load_requirements(&root);
+            let fam_store = load_entity_families(&root);
+            let req_cov = compute_requirement_coverage(&req_store, &registry, &fam_store, None);
+            let uncovered_requirements: Vec<Value> = req_store
+                .requirements
+                .iter()
+                .filter(|r| req_cov.uncovered_must.contains(&r.id))
+                .take(if brief { 6 } else { 20 })
+                .map(|r| {
+                    if brief {
+                        let t: String = r.title.chars().take(70).collect();
+                        json!(format!("{}: {t}", r.id))
+                    } else {
+                        json!({ "id": r.id, "title": r.title, "priority": r.priority, "status": r.status })
+                    }
+                })
+                .collect();
+
+            let mut out = if brief {
+                json!({
+                    "domain": manifest.domain,
+                    "level": manifest.ratchet.level,
+                    "peak_passed": manifest.ratchet.peak_passed,
+                    "min_variants": manifest.ratchet.min_variants_executed,
+                    "cases": cases,
+                    "invariants": invariants,
+                    "glossary_terms": glossary_terms,
+                    "uncovered_requirements": uncovered_requirements
+                })
+            } else {
+                json!({
+                    "domain": manifest.domain,
+                    "ratchet": manifest.ratchet,
+                    "matched_cases": cases,
+                    "matched_invariants": invariants,
+                    "glossary_terms": glossary_terms,
+                    "uncovered_requirements": uncovered_requirements
+                })
+            };
+            if let Some(c) = cp {
+                out["checkpoint"] = json!({ "task": c.task, "next_step": c.next_step, "active_modules": c.active_modules });
+            }
+            Ok(out.to_string())
+        }
+        "lab_register_case" => {
+            require_lab(&root)?;
+            let manifest = load_manifest(&root)?;
+            let mut registry = load_registry(&root)?;
+            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let file_arg = args.get("file").and_then(|v| v.as_str()).unwrap_or("");
+            let scope = args.get("module_scope").and_then(|v| v.as_str()).unwrap_or("");
+            let summary = args.get("summary").and_then(|v| v.as_str()).unwrap_or("");
+            let lock = args.get("lock").and_then(|v| v.as_bool()).unwrap_or(false);
+            let kind = if args.get("kind").and_then(|v| v.as_str()) == Some("internal") {
+                TestKind::Internal
+            } else {
+                TestKind::Contract
+            };
+            let requirement_ids = string_vec(args.get("requirement_ids"));
+            let auto_create_req = args
+                .get("auto_create_requirement")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let entity_family = args
+                .get("entity_family")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .filter(|s| !s.trim().is_empty());
+            let glossary_terms = string_vec(args.get("glossary_terms"));
+
+            let mut req_store = load_requirements(&root);
+            for rid in &requirement_ids {
+                if !req_store.requirements.iter().any(|r| r.id == *rid) {
+                    if auto_create_req {
+                        req_store.requirements.push(RequirementRecord {
+                            id: rid.clone(),
+                            title: rid.clone(),
+                            description: summary.to_string(),
+                            module_scopes: if scope.is_empty() {
+                                vec![]
+                            } else {
+                                vec![scope.to_string()]
+                            },
+                            linked_terms: glossary_terms.clone(),
+                            linked_case_ids: vec![],
+                            linked_family_ids: entity_family.iter().cloned().collect(),
+                            status: RequirementStatus::Active,
+                            priority: "must".to_string(),
+                            created_at: Utc::now(),
+                            updated_at: Utc::now(),
+                        });
+                    } else {
+                        bail!("CASE_REJECTED: UNKNOWN_REQUIREMENT_ID: {rid}");
+                    }
+                }
+            }
+
+            let (declared_facets, unknown_facets) = parse_facets_checked(args.get("facets"));
+            if !unknown_facets.is_empty() {
+                bail!(
+                    "CASE_REJECTED: UNKNOWN_FACET(S): {} (valid facets: happy, boundary, negative, state_order, domain_hazard, invariant)",
+                    unknown_facets.join(", ")
+                );
+            }
+            let abs = resolve_path(&root, file_arg);
+            let scan = scan_test_file(&root, &abs)?;
+            if let Err(errs) = validate_new_case(&manifest.ratchet, &declared_facets, &scan, false) {
+                bail!("CASE_REJECTED: {}", errs.join(" | "));
+            }
+            let mut all_facets = declared_facets;
+            for f in &scan.facets_detected {
+                if !all_facets.contains(f) {
+                    all_facets.push(*f);
+                }
+            }
+            registry.cases.retain(|c| c.id != id);
+            registry.cases.push(TestCaseRecord {
+                id: id.to_string(),
+                file: scan.file.clone(),
+                module_scope: scope.to_string(),
+                kind,
+                status: if lock { CaseStatus::Locked } else { CaseStatus::Red },
+                sha256: scan.sha256,
+                facets: all_facets,
+                variant_count: scan.variants,
+                assertion_count: scan.assertions,
+                summary: summary.to_string(),
+                registered_at: Utc::now(),
+                locked_at: if lock { Some(Utc::now()) } else { None },
+                superseded_by: None,
+                supersede_reason: None,
+                requirement_ids: requirement_ids.clone(),
+                entity_family: entity_family.clone(),
+                glossary_terms: glossary_terms.clone(),
+            });
+            save_registry(&root, &registry)?;
+
+            // Link case_id to requirements (NEVER promotes Active -> Verified here)
+            if !requirement_ids.is_empty() {
+                for req in &mut req_store.requirements {
+                    if requirement_ids.contains(&req.id) && !req.linked_case_ids.contains(&id.to_string()) {
+                        req.linked_case_ids.push(id.to_string());
+                        req.updated_at = Utc::now();
+                    }
+                }
+                if req_store.schema_version == 0 {
+                    req_store.schema_version = 1;
+                }
+                save_requirements(&root, &req_store)?;
+            }
+
+            append_audit(
+                &root,
+                if lock { "CASE_LOCKED" } else { "CASE_REGISTERED_RED" },
+                Some(id),
+                &format!("file={} variants={} assertions={}", scan.file, scan.variants, scan.assertions),
+                "mcp",
+            )?;
+            Ok(json!({
+                "status": if lock { "LOCKED" } else { "RED" },
+                "id": id,
+                "file": scan.file,
+                "variants": scan.variants,
+                "assertions": scan.assertions,
+                "requirement_ids": requirement_ids,
+                "entity_family": entity_family,
+                "glossary_terms": glossary_terms
+            })
+            .to_string())
+        }
+        "lab_run" => {
+            require_lab(&root)?;
+            let tier = match args.get("tier").and_then(|v| v.as_str()) {
+                Some("regression") => RunTier::Regression,
+                Some("stress") => RunTier::Stress,
+                Some("failed_only") => RunTier::FailedOnly,
+                _ => RunTier::Fast,
+            };
+            let filter = args.get("module_filter").and_then(|v| v.as_str());
+            let variants = args.get("variants").and_then(|v| v.as_u64());
+            let summary = execute_run(&root, tier, filter, variants)?;
+            Ok(format_delta_json(&summary))
+        }
+        "lab_stress" => {
+            let target = args
+                .get("target")
+                .and_then(|v| v.as_str())
+                .unwrap_or("core_invariants");
+            let variants = args.get("variants").and_then(|v| v.as_u64()).unwrap_or(100_000);
+            let seed = args
+                .get("seed")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0x517cc1b727220a95);
+            let summary = if let Some(cmd) = args.get("command").and_then(|v| v.as_str()) {
+                run_external_stress(&root, cmd, target, variants, seed)?
+            } else {
+                run_builtin_stress(&root, target, variants, seed)
+            };
+            if lab_exists(&root) && summary.status == "PASS" {
+                let st = load_state(&root);
+                if st.dirty_code_edits.is_empty() && st.last_run_passed != Some(false) {
+                    let mut m = load_manifest(&root)?;
+                    let reg = load_registry(&root)?;
+                    let locked = reg.cases.iter().filter(|c| c.status == CaseStatus::Locked).count();
+                    let asserts: usize = reg
+                        .cases
+                        .iter()
+                        .filter(|c| c.status == CaseStatus::Locked)
+                        .map(|c| c.assertion_count)
+                        .sum();
+                    let profile = detect_project_profile(&root);
+                    m.ratchet = escalate_ratchet(&m.ratchet, profile.source_loc, m.ratchet.peak_passed, asserts, summary.variants_executed, locked);
+                    m.updated_at = Utc::now();
+                    let _ = save_manifest(&root, &m);
+                }
+            }
+            Ok(serde_json::to_string(&summary)?)
+        }
+        "lab_audit_integrity" => {
+            require_lab(&root)?;
+            let res = audit_integrity(&root)?;
+            Ok(serde_json::to_string(&res)?)
+        }
+        "lab_supersede_case" => {
+            require_lab(&root)?;
+            let manifest = load_manifest(&root)?;
+            let mut registry = load_registry(&root)?;
+            let old_id = args.get("old_case_id").and_then(|v| v.as_str()).unwrap_or("");
+            let new_id = args.get("new_case_id").and_then(|v| v.as_str()).unwrap_or("");
+            let new_file = args.get("new_file").and_then(|v| v.as_str()).unwrap_or("");
+            let reason = args.get("reason").and_then(|v| v.as_str()).unwrap_or("");
+            let summary = args.get("summary").and_then(|v| v.as_str()).unwrap_or(reason);
+            let scope = args.get("module_scope").and_then(|v| v.as_str()).unwrap_or("");
+            let (facets, unknown_facets) = parse_facets_checked(args.get("facets"));
+            if !unknown_facets.is_empty() {
+                bail!(
+                    "SUPERSEDE_DENIED: UNKNOWN_FACET(S): {} (valid facets: happy, boundary, negative, state_order, domain_hazard, invariant)",
+                    unknown_facets.join(", ")
+                );
+            }
+
+            let abs = resolve_path(&root, new_file);
+            let scan = scan_test_file(&root, &abs)?;
+            let replacement_passed = verify_replacement_execution(&root, &manifest, &scan.file)?;
+            let decision = validate_supersede(
+                &manifest.ratchet,
+                &registry,
+                old_id,
+                reason,
+                &scan,
+                &facets,
+                replacement_passed,
+            );
+            if !decision.approved {
+                bail!("SUPERSEDE_DENIED: {}", decision.reasons.join(" | "));
+            }
+            if let Some(pos) = registry.cases.iter().position(|c| c.id == old_id) {
+                let mut archived = registry.cases.remove(pos);
+                archived.status = CaseStatus::Superseded;
+                archived.superseded_by = Some(new_id.to_string());
+                archived.supersede_reason = Some(reason.to_string());
+                append_archive_case(&root, &archived)?;
+            }
+            let mut combined_facets = facets;
+            for f in &scan.facets_detected {
+                if !combined_facets.contains(f) {
+                    combined_facets.push(*f);
+                }
+            }
+            registry.cases.push(TestCaseRecord {
+                id: new_id.to_string(),
+                file: scan.file.clone(),
+                module_scope: scope.to_string(),
+                kind: TestKind::Contract,
+                status: CaseStatus::Locked,
+                sha256: scan.sha256,
+                facets: combined_facets,
+                variant_count: scan.variants,
+                assertion_count: scan.assertions,
+                summary: summary.to_string(),
+                registered_at: Utc::now(),
+                locked_at: Some(Utc::now()),
+                superseded_by: None,
+                supersede_reason: None,
+                ..Default::default()
+            });
+            save_registry(&root, &registry)?;
+            append_audit(
+                &root,
+                "CASE_SUPERSEDED",
+                Some(old_id),
+                &format!("replaced_by={new_id} reason={reason}"),
+                "autonomous-ratchet-gate",
+            )?;
+            Ok(json!({
+                "status": "APPROVED_AND_LOCKED",
+                "superseded": old_id,
+                "new_case_id": new_id,
+                "variants": scan.variants,
+                "assertions": scan.assertions
+            })
+            .to_string())
+        }
+        "lab_save_domain_rubric" => {
+            require_lab(&root)?;
+            let rubric = DomainRubric {
+                domain: args.get("domain").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                display_name: args.get("display_name").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                invariants: string_vec(args.get("invariants")),
+                domain_hazards: string_vec(args.get("domain_hazards")),
+                oracle_command: args.get("oracle_command").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                min_variants: args.get("min_variants").and_then(|v| v.as_u64()).unwrap_or(0),
+                proprietary_offline: args.get("proprietary_offline").and_then(|v| v.as_bool()).unwrap_or(false),
+                research_sources: args
+                    .get("research_sources")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .map(|o| ResearchSource {
+                                title: o.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                                url: o.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                                finding: o.get("finding").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                updated_at: Utc::now(),
+            };
+            validate_and_save_rubric(&root, &rubric)?;
+            Ok(json!({"status": "SAVED", "domain": rubric.domain, "min_variants": rubric.min_variants}).to_string())
+        }
+        "lab_research" => {
+            let query = args.get("query").and_then(|v| v.as_str()).unwrap_or("");
+            if query.trim().is_empty() {
+                bail!("query cannot be empty");
+            }
+            let max_results = args.get("max_results").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
+            let use_cache = !args.get("no_cache").and_then(|v| v.as_bool()).unwrap_or(false);
+            let res = search_web_hybrid(Some(&root), query, max_results, use_cache);
+            Ok(serde_json::to_string(&res)?)
+        }
+        "lab_checkpoint" => {
+            require_lab(&root)?;
+            let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
+            match action {
+                "save" => {
+                    let task: String = args
+                        .get("task")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .chars()
+                        .take(180)
+                        .collect();
+                    let next_step: String = args
+                        .get("next_step")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .chars()
+                        .take(180)
+                        .collect();
+                    if task.trim().is_empty() || next_step.trim().is_empty() {
+                        bail!("checkpoint save requires non-empty 'task' and 'next_step'");
+                    }
+                    let cp = LabCheckpoint {
+                        task,
+                        active_modules: string_vec(args.get("active_modules"))
+                            .into_iter()
+                            .take(6)
+                            .collect(),
+                        pending_failures: string_vec(args.get("pending_failures"))
+                            .into_iter()
+                            .take(5)
+                            .collect(),
+                        next_step,
+                        notes: string_vec(args.get("notes"))
+                            .into_iter()
+                            .take(4)
+                            .map(|s| s.chars().take(120).collect())
+                            .collect(),
+                        updated_at: Utc::now(),
+                    };
+                    save_checkpoint(&root, &cp)?;
+                    let mut st = load_state(&root);
+                    st.last_rehydrated_at_steps = None;
+                    let _ = save_state(&root, &st);
+                    append_audit(&root, "CHECKPOINT_SAVED", None, &cp.task, "mcp")?;
+                    Ok(json!({ "status": "SAVED", "task": cp.task, "next_step": cp.next_step }).to_string())
+                }
+                "load" => match load_checkpoint(&root) {
+                    Some(cp) => Ok(serde_json::to_string(&cp)?),
+                    None => Ok(json!({ "status": "EMPTY" }).to_string()),
+                },
+                "clear" => {
+                    clear_checkpoint(&root)?;
+                    let mut st = load_state(&root);
+                    st.last_rehydrated_at_steps = None;
+                    let _ = save_state(&root, &st);
+                    append_audit(&root, "CHECKPOINT_CLEARED", None, "cleared checkpoint", "mcp")?;
+                    Ok(json!({ "status": "CLEARED" }).to_string())
+                }
+                _ => bail!("invalid checkpoint action '{action}' (expected save, load, clear)"),
+            }
+        }
+        "lab_glossary" => handle_glossary_tool(&root, args),
+        "lab_requirement" => handle_requirement_tool(&root, args),
+        "lab_entity_family" => handle_entity_family_tool(&root, args),
+        "lab_corpus" => handle_corpus_tool(&root, args),
+        _ => bail!("Unknown tool: {name}"),
+    }
+}
+
+fn verify_replacement_execution(
+    project_root: &Path,
+    manifest: &LabManifest,
+    rel_file: &str,
+) -> Result<bool> {
+    let norm = rel_file.replace('\\', "/");
+    let fast_low = manifest.commands.fast.to_lowercase();
+
+    if norm.ends_with(".rs")
+        && norm.starts_with("tests/")
+        && project_root.join("Cargo.toml").is_file()
+        && fast_low.contains("cargo test")
+    {
+        if let Some(stem) = Path::new(&norm).file_stem().and_then(|s| s.to_str()) {
+            let cmd = format!("cargo test --test {stem}");
+            let out = run_shell(project_root, &cmd, &[])?;
+            let combined = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let (passed, failed, _, _, _) = parse_test_output(&combined);
+            return Ok(out.status.success() && passed > 0 && failed == 0);
+        }
+    }
+    if norm.ends_with(".py") && fast_low.contains("pytest") {
+        let cmd = resolve_python_pytest_cmd(project_root, &format!("pytest {norm} -q"));
+        let out = run_shell(project_root, &cmd, &[("PYTHONPATH", ".".to_string())])?;
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let (passed, failed, _, _, _) = parse_test_output(&combined);
+        return Ok(out.status.success() && passed > 0 && failed == 0);
+    }
+    if (norm.ends_with(".ts") || norm.ends_with(".tsx") || norm.ends_with(".js") || norm.ends_with(".jsx"))
+        && (fast_low.contains("vitest") || fast_low.contains("jest"))
+    {
+        let cmd = if fast_low.contains("vitest") {
+            format!("npx vitest run {norm}")
+        } else {
+            format!("npx jest {norm}")
+        };
+        let out = run_shell(project_root, &cmd, &[])?;
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let (passed, failed, _, _, _) = parse_test_output(&combined);
+        return Ok(out.status.success() && passed > 0 && failed == 0);
+    }
+
+    let run = execute_run(project_root, RunTier::Fast, None, None)?;
+    Ok(run.status == "PASS")
+}
+
+fn handle_glossary_tool(root: &Path, args: &Value) -> Result<String> {
+    let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
+    match action {
+        "register" => {
+            require_lab(root)?;
+            let term = args.get("term").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let canonical_class = args
+                .get("canonical_class")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            let definition = args
+                .get("definition")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if term.is_empty() || canonical_class.is_empty() || definition.is_empty() {
+                bail!("glossary register requires non-empty 'term', 'canonical_class', and 'definition'");
+            }
+            let aliases = string_vec(args.get("aliases"));
+            let validation_rules = string_vec(args.get("validation_rules"));
+            let negative_examples = string_vec(args.get("negative_examples"));
+            let domain = args
+                .get("domain")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| {
+                    load_manifest(root)
+                        .map(|m| m.domain)
+                        .unwrap_or_else(|_| "*".to_string())
+                });
+
+            let mut store = load_glossary(root);
+            if store.schema_version == 0 {
+                store.schema_version = 1;
+            }
+            let key_norm = normalize_for_match(term).ascii_folded;
+            if let Some(existing) = store.terms.iter_mut().find(|t| {
+                t.term.eq_ignore_ascii_case(term)
+                    || normalize_for_match(&t.term).ascii_folded == key_norm
+            }) {
+                existing.term = term.to_string();
+                existing.canonical_class = canonical_class.to_string();
+                existing.aliases = aliases;
+                existing.definition = definition.to_string();
+                existing.validation_rules = validation_rules;
+                existing.negative_examples = negative_examples;
+                existing.domain = domain;
+                existing.source = "user".to_string();
+                existing.updated_at = Utc::now();
+            } else {
+                store.terms.push(GlossaryTerm {
+                    term: term.to_string(),
+                    canonical_class: canonical_class.to_string(),
+                    aliases,
+                    definition: definition.to_string(),
+                    validation_rules,
+                    negative_examples,
+                    domain,
+                    source: "user".to_string(),
+                    created_at: Utc::now(),
+                    updated_at: Utc::now(),
+                });
+            }
+            save_glossary(root, &store)?;
+            append_audit(
+                root,
+                "GLOSSARY_REGISTERED",
+                None,
+                &format!("term={term} class={canonical_class}"),
+                "mcp",
+            )?;
+            Ok(json!({
+                "status": "SAVED",
+                "term": term,
+                "canonical_class": canonical_class,
+                "total_terms": store.terms.len()
+            })
+            .to_string())
+        }
+        "query" => {
+            require_lab(root)?;
+            let query = args.get("query").and_then(|v| v.as_str()).unwrap_or("");
+            let class_filter = args
+                .get("canonical_class")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let brief = args.get("brief").and_then(|v| v.as_bool()).unwrap_or(true);
+            let store = load_glossary(root);
+            let q_norm = normalize_for_match(query).ascii_folded;
+
+            let matched: Vec<Value> = store
+                .terms
+                .iter()
+                .filter(|t| {
+                    if !class_filter.is_empty()
+                        && !t.canonical_class.eq_ignore_ascii_case(class_filter)
+                    {
+                        return false;
+                    }
+                    if q_norm.is_empty() {
+                        return true;
+                    }
+                    let term_norm = normalize_for_match(&t.term).ascii_folded;
+                    let def_norm = normalize_for_match(&t.definition).ascii_folded;
+                    let cls_norm = normalize_for_match(&t.canonical_class).ascii_folded;
+                    term_norm.contains(&q_norm)
+                        || def_norm.contains(&q_norm)
+                        || cls_norm.contains(&q_norm)
+                        || t.aliases
+                            .iter()
+                            .any(|a| normalize_for_match(a).ascii_folded.contains(&q_norm))
+                })
+                .map(|t| {
+                    if brief {
+                        json!({
+                            "term": t.term,
+                            "canonical_class": t.canonical_class,
+                            "aliases": t.aliases,
+                            "source": t.source
+                        })
+                    } else {
+                        serde_json::to_value(t).unwrap_or(Value::Null)
+                    }
+                })
+                .collect();
+            Ok(json!({ "total": matched.len(), "terms": matched }).to_string())
+        }
+        "classify" => {
+            require_lab(root)?;
+            let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            if text.is_empty() {
+                bail!("glossary classify requires non-empty 'text'");
+            }
+            let store = load_glossary(root);
+            let res = classify_text(&store, text);
+            Ok(serde_json::to_string(&res)?)
+        }
+        "seed_from_adapter" => {
+            require_lab(root)?;
+            let domain = args
+                .get("domain")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| {
+                    load_manifest(root)
+                        .map(|m| m.domain)
+                        .unwrap_or_else(|_| "generic-cli".to_string())
+                });
+            let Some(adapter) = load_adapter(Some(root), &domain) else {
+                bail!("Adapter not found for domain '{domain}'");
+            };
+            let res = seed_glossary_from_adapter(root, &adapter)?;
+            append_audit(
+                root,
+                "GLOSSARY_SEEDED",
+                None,
+                &format!("domain={domain} added={} updated={} preserved_user={}", res.added, res.updated, res.preserved_user),
+                "mcp",
+            )?;
+            Ok(serde_json::to_string(&res)?)
+        }
+        "delete" => {
+            require_lab(root)?;
+            let term = args.get("term").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if term.is_empty() {
+                bail!("glossary delete requires 'term'");
+            }
+            let mut store = load_glossary(root);
+            let before = store.terms.len();
+            let key_norm = normalize_for_match(term).ascii_folded;
+            store.terms.retain(|t| {
+                !t.term.eq_ignore_ascii_case(term)
+                    && normalize_for_match(&t.term).ascii_folded != key_norm
+            });
+            let removed = before.saturating_sub(store.terms.len());
+            save_glossary(root, &store)?;
+            append_audit(
+                root,
+                "GLOSSARY_DELETED",
+                None,
+                &format!("term={term} removed={removed}"),
+                "mcp",
+            )?;
+            Ok(json!({ "status": "DELETED", "term": term, "removed": removed, "total_terms": store.terms.len() }).to_string())
+        }
+        _ => bail!("invalid lab_glossary action '{action}'"),
+    }
+}
+
+fn handle_requirement_tool(root: &Path, args: &Value) -> Result<String> {
+    require_lab(root)?;
+    let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
+    match action {
+        "register" => {
+            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let title = args.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let description = args
+                .get("description")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if id.is_empty() || title.is_empty() || description.is_empty() {
+                bail!("requirement register requires non-empty 'id', 'title', and 'description'");
+            }
+            let module_scopes = string_vec(args.get("module_scopes"));
+            let linked_terms = string_vec(args.get("linked_terms"));
+            let priority = args
+                .get("priority")
+                .and_then(|v| v.as_str())
+                .unwrap_or("must")
+                .to_string();
+
+            let mut store = load_requirements(root);
+            if store.schema_version == 0 {
+                store.schema_version = 1;
+            }
+            if let Some(existing) = store.requirements.iter_mut().find(|r| r.id == id) {
+                existing.title = title.to_string();
+                existing.description = description.to_string();
+                if !module_scopes.is_empty() {
+                    existing.module_scopes = module_scopes;
+                }
+                for tm in linked_terms {
+                    if !existing.linked_terms.contains(&tm) {
+                        existing.linked_terms.push(tm);
+                    }
+                }
+                existing.priority = priority;
+                existing.updated_at = Utc::now();
+            } else {
+                store.requirements.push(RequirementRecord {
+                    id: id.to_string(),
+                    title: title.to_string(),
+                    description: description.to_string(),
+                    module_scopes,
+                    linked_terms,
+                    linked_case_ids: vec![],
+                    linked_family_ids: vec![],
+                    status: RequirementStatus::Active,
+                    priority,
+                    created_at: Utc::now(),
+                    updated_at: Utc::now(),
+                });
+            }
+            save_requirements(root, &store)?;
+            append_audit(
+                root,
+                "REQUIREMENT_REGISTERED",
+                None,
+                &format!("id={id} title={title}"),
+                "mcp",
+            )?;
+            Ok(json!({ "status": "ACTIVE", "id": id, "total": store.requirements.len() }).to_string())
+        }
+        "link" => {
+            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if id.is_empty() {
+                bail!("requirement link requires 'id'");
+            }
+            let case_id = args.get("case_id").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty());
+            let family_id = args.get("family_id").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty());
+            let term = args.get("term").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty());
+
+            let mut store = load_requirements(root);
+            let Some(req) = store.requirements.iter_mut().find(|r| r.id == id) else {
+                bail!("UNKNOWN_REQUIREMENT_ID: {id}");
+            };
+            if let Some(cid) = case_id {
+                if !req.linked_case_ids.contains(&cid.to_string()) {
+                    req.linked_case_ids.push(cid.to_string());
+                }
+                if let Ok(mut reg) = load_registry(root) {
+                    if let Some(c) = reg.cases.iter_mut().find(|c| c.id == cid) {
+                        if !c.requirement_ids.contains(&id.to_string()) {
+                            c.requirement_ids.push(id.to_string());
+                            let _ = save_registry(root, &reg);
+                        }
+                    }
+                }
+            }
+            if let Some(fid) = family_id {
+                if !req.linked_family_ids.contains(&fid.to_string()) {
+                    req.linked_family_ids.push(fid.to_string());
+                }
+                let mut fams = load_entity_families(root);
+                if let Some(f) = fams.families.iter_mut().find(|f| f.id == fid) {
+                    if !f.requirement_ids.contains(&id.to_string()) {
+                        f.requirement_ids.push(id.to_string());
+                        let _ = save_entity_families(root, &fams);
+                    }
+                }
+            }
+            if let Some(tm) = term {
+                if !req.linked_terms.contains(&tm.to_string()) {
+                    req.linked_terms.push(tm.to_string());
+                }
+            }
+            req.updated_at = Utc::now();
+            save_requirements(root, &store)?;
+            append_audit(root, "REQUIREMENT_LINKED", None, &format!("id={id}"), "mcp")?;
+            Ok(json!({ "status": "LINKED", "id": id }).to_string())
+        }
+        "status" | "verify" => {
+            let req_store = load_requirements(root);
+            let registry = load_registry(root)?;
+            let fam_store = load_entity_families(root);
+            let fam_report = if !fam_store.families.is_empty() {
+                Some(verify_entity_families(root, &[], None))
+            } else {
+                None
+            };
+            let rep = compute_requirement_coverage(
+                &req_store,
+                &registry,
+                &fam_store,
+                fam_report.as_ref(),
+            );
+            let ok = rep.uncovered_must.is_empty()
+                && rep.unverified_must.is_empty()
+                && fam_report
+                    .as_ref()
+                    .map(|f| f.status == "PASS")
+                    .unwrap_or(true);
+            let mut val = serde_json::to_value(&rep)?;
+            if action == "verify" {
+                val["status"] = json!(if ok { "PASS" } else { "FAIL" });
+            }
+            Ok(val.to_string())
+        }
+        _ => bail!("invalid lab_requirement action '{action}'"),
+    }
+}
+
+fn parse_entity_payload_value(v: &Value) -> Option<EntityPayloadCase> {
+    if v.get("entity").is_some() && v.get("payload").is_some() {
+        let ep = serde_json::from_value::<EntityPayloadCase>(v.clone()).ok()?;
+        if ep.entity.trim().is_empty() {
+            return None;
+        }
+        Some(ep)
+    } else if let Some(ent) = v.get("entity").and_then(|x| x.as_str()) {
+        if ent.trim().is_empty() {
+            return None;
+        }
+        Some(EntityPayloadCase {
+            entity: ent.to_string(),
+            payload: v.clone(),
+        })
+    } else {
+        None
+    }
+}
+
+fn handle_entity_family_tool(root: &Path, args: &Value) -> Result<String> {
+    require_lab(root)?;
+    let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
+    match action {
+        "record_bug" => {
+            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let family_name = args
+                .get("family_name")
+                .or_else(|| args.get("name"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            let origin_entity = args
+                .get("origin_entity")
+                .or_else(|| args.get("origin"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            let bug_pattern = args
+                .get("bug_pattern")
+                .or_else(|| args.get("bug"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            let invariant_rule = args
+                .get("invariant_rule")
+                .or_else(|| args.get("invariant"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+
+            if id.is_empty() || family_name.is_empty() || origin_entity.is_empty() || invariant_rule.is_empty() {
+                bail!("entity_family record_bug requires 'id', 'family_name', 'origin_entity', and 'invariant_rule'");
+            }
+
+            let covered_entities = string_vec(args.get("covered_entities"));
+            let glossary_class = args
+                .get("glossary_class")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .filter(|s| !s.trim().is_empty());
+            let module_scope = args
+                .get("module_scope")
+                .and_then(|v| v.as_str())
+                .unwrap_or("*")
+                .to_string();
+            let forbidden_source_regex = args
+                .get("forbidden_source_regex")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .filter(|s| !s.trim().is_empty());
+            let require_all_entities_in_tests = args
+                .get("require_all_entities_in_tests")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let mut payload_assertions: Vec<PayloadAssertion> = Vec::new();
+            if let Some(val) = args.get("payload_assertions").filter(|v| !v.is_null()) {
+                let Some(arr) = val.as_array() else {
+                    bail!("INVALID_PAYLOAD_ASSERTION: 'payload_assertions' must be a JSON array");
+                };
+                for (idx, x) in arr.iter().enumerate() {
+                    match serde_json::from_value::<PayloadAssertion>(x.clone()) {
+                        Ok(a) => payload_assertions.push(a),
+                        Err(err) => bail!(
+                            "INVALID_PAYLOAD_ASSERTION[{}]: {} — expected tagged JSON with \"op\": \"non_negative|positive|required_field|forbidden_regex|sum_equals|max_length|min_length|range|monotonic_non_decreasing\"",
+                            idx,
+                            err
+                        ),
+                    }
+                }
+            }
+            let mut sample_payloads: Vec<EntityPayloadCase> = Vec::new();
+            if let Some(val) = args.get("sample_payloads").filter(|v| !v.is_null()) {
+                let Some(arr) = val.as_array() else {
+                    bail!("INVALID_SAMPLE_PAYLOAD: 'sample_payloads' must be a JSON array");
+                };
+                for (idx, x) in arr.iter().enumerate() {
+                    match parse_entity_payload_value(x) {
+                        Some(sp) => sample_payloads.push(sp),
+                        None => bail!(
+                            "INVALID_SAMPLE_PAYLOAD[{}]: expected object with non-empty string 'entity' (and optional 'payload')",
+                            idx
+                        ),
+                    }
+                }
+            }
+            let requirement_ids = string_vec(args.get("requirement_ids"));
+
+            let mut store = load_entity_families(root);
+            if store.schema_version == 0 {
+                store.schema_version = 1;
+            }
+            let rule = crate::models::EntityFamilyRule {
+                id: id.to_string(),
+                family_name: family_name.to_string(),
+                origin_entity: origin_entity.to_string(),
+                covered_entities,
+                bug_pattern: if bug_pattern.is_empty() {
+                    invariant_rule.to_string()
+                } else {
+                    bug_pattern.to_string()
+                },
+                invariant_rule: invariant_rule.to_string(),
+                glossary_class,
+                module_scope,
+                forbidden_source_regex,
+                require_all_entities_in_tests,
+                payload_assertions,
+                sample_payloads,
+                requirement_ids: requirement_ids.clone(),
+                created_at: Utc::now(),
+                updated_at: Utc::now(),
+            };
+            store.families.retain(|f| f.id != id);
+            store.families.push(rule);
+            save_entity_families(root, &store)?;
+
+            if !requirement_ids.is_empty() {
+                let mut req_store = load_requirements(root);
+                let mut changed = false;
+                for req in &mut req_store.requirements {
+                    if requirement_ids.contains(&req.id)
+                        && !req.linked_family_ids.contains(&id.to_string())
+                    {
+                        req.linked_family_ids.push(id.to_string());
+                        req.updated_at = Utc::now();
+                        changed = true;
+                    }
+                }
+                if changed {
+                    let _ = save_requirements(root, &req_store);
+                }
+            }
+
+            append_audit(
+                root,
+                "ENTITY_FAMILY_RECORDED",
+                None,
+                &format!("id={id} origin={origin_entity}"),
+                "mcp",
+            )?;
+            Ok(json!({ "status": "RECORDED", "id": id, "origin_entity": origin_entity, "total_families": store.families.len() }).to_string())
+        }
+        "add_entity" => {
+            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let entity = args.get("entity").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if id.is_empty() || entity.is_empty() {
+                bail!("entity_family add_entity requires 'id' and 'entity'");
+            }
+            let mut store = load_entity_families(root);
+            let Some(rule) = store.families.iter_mut().find(|f| f.id == id) else {
+                bail!("EntityFamilyRule not found: {id}");
+            };
+            if !rule
+                .covered_entities
+                .iter()
+                .any(|e| e.eq_ignore_ascii_case(entity))
+            {
+                rule.covered_entities.push(entity.to_string());
+            }
+            if let Some(sample) = args.get("sample_payload") {
+                if !sample.is_null() {
+                    rule.sample_payloads.push(EntityPayloadCase {
+                        entity: entity.to_string(),
+                        payload: sample.clone(),
+                    });
+                }
+            }
+            rule.updated_at = Utc::now();
+            save_entity_families(root, &store)?;
+            append_audit(
+                root,
+                "ENTITY_FAMILY_ADD_ENTITY",
+                None,
+                &format!("id={id} entity={entity}"),
+                "mcp",
+            )?;
+            Ok(json!({ "status": "ADDED", "id": id, "entity": entity }).to_string())
+        }
+        "verify" => {
+            let filter = args.get("id").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty());
+            let mut extra_payloads: Vec<EntityPayloadCase> = Vec::new();
+            if let Some(val) = args.get("payloads").filter(|v| !v.is_null()) {
+                let Some(arr) = val.as_array() else {
+                    bail!("INVALID_PAYLOAD: 'payloads' must be a JSON array");
+                };
+                for (idx, x) in arr.iter().enumerate() {
+                    match parse_entity_payload_value(x) {
+                        Some(p) => extra_payloads.push(p),
+                        None => bail!(
+                            "INVALID_PAYLOAD[{}]: expected object with non-empty string 'entity' (and optional 'payload')",
+                            idx
+                        ),
+                    }
+                }
+            }
+            let rep = verify_entity_families(root, &extra_payloads, filter);
+            Ok(serde_json::to_string(&rep)?)
+        }
+        "seed_from_adapter" => {
+            let domain = args
+                .get("domain")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| {
+                    load_manifest(root)
+                        .map(|m| m.domain)
+                        .unwrap_or_else(|_| "generic-cli".to_string())
+                });
+            let Some(adapter) = load_adapter(Some(root), &domain) else {
+                bail!("Adapter not found for domain '{domain}'");
+            };
+            let added = seed_entity_families_from_adapter(root, &adapter, false)?;
+            Ok(json!({ "status": "SEEDED", "domain": domain, "added": added }).to_string())
+        }
+        "list" => {
+            let store = load_entity_families(root);
+            Ok(serde_json::to_string(&store)?)
+        }
+        _ => bail!("invalid lab_entity_family action '{action}'"),
+    }
+}
+
+fn handle_corpus_tool(root: &Path, args: &Value) -> Result<String> {
+    let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
+    let default_cfg = CorpusConfig::default();
+    let cfg = CorpusConfig {
+        count: args.get("count").and_then(|v| v.as_u64()).unwrap_or(default_cfg.count),
+        seed: args.get("seed").and_then(|v| v.as_u64()).unwrap_or(default_cfg.seed),
+        max_memory_mb: args
+            .get("max_memory_mb")
+            .and_then(|v| v.as_u64())
+            .map(|x| x as usize)
+            .unwrap_or(default_cfg.max_memory_mb),
+        timeout_ms: args
+            .get("timeout_ms")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(default_cfg.timeout_ms),
+        max_file_bytes: args
+            .get("max_file_bytes")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(default_cfg.max_file_bytes),
+    };
+    match action {
+        "generate" => {
+            let name = args.get("name").and_then(|v| v.as_str()).unwrap_or("corpus");
+            let domain = args
+                .get("domain")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .or_else(|| load_manifest(root).ok().map(|m| m.domain));
+            let res = generate_corpus_jsonl(root, domain.as_deref(), name, &cfg)?;
+            Ok(serde_json::to_string(&res)?)
+        }
+        "fuzz" => {
+            let file = args.get("file").and_then(|v| v.as_str()).unwrap_or("");
+            if file.trim().is_empty() {
+                bail!("corpus fuzz requires 'file'");
+            }
+            let target = args
+                .get("target")
+                .and_then(|v| v.as_str())
+                .unwrap_or("corpus_fuzz");
+            let cmd = args.get("command").and_then(|v| v.as_str());
+            let res = fuzz_corpus_stream(root, file, target, &cfg, cmd)?;
+            Ok(serde_json::to_string(&res)?)
+        }
+        "inspect" => {
+            let file = args.get("file").and_then(|v| v.as_str()).unwrap_or("");
+            if file.trim().is_empty() {
+                bail!("corpus inspect requires 'file'");
+            }
+            let res = inspect_corpus_jsonl(root, file)?;
+            Ok(serde_json::to_string(&res)?)
+        }
+        _ => bail!("invalid lab_corpus action '{action}'"),
+    }
+}
+
+pub fn init_lab(
+    project_root: &Path,
+    domain_override: Option<&str>,
+    brownfield: bool,
+    mode: EnforcementMode,
+) -> Result<Value> {
+    let prev_domain = load_manifest(project_root).ok().map(|m| m.domain);
+    let profile = detect_project_profile(project_root);
+    let domain = domain_override
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| detect_domain(project_root, &profile));
+    let adapter = load_adapter(Some(project_root), &domain);
+    let commands = default_commands_for_project(project_root, &profile, adapter.as_ref());
+    let level = level_for_loc(profile.source_loc);
+    let mut floor = floor_for_level(level);
+    if let Some(a) = &adapter {
+        floor.min_variants_executed = floor.min_variants_executed.max(a.default_min_variants);
+    }
+
+    let mut registry = load_registry(project_root).unwrap_or_default();
+    let mut locked_count = 0usize;
+    let mut total_assertions = 0usize;
+
+    // Baseline snapshot for existing tests in brownfield projects (or any already present tests).
+    let existing_tests = discover_test_files(project_root);
+    for (i, tf) in existing_tests.iter().enumerate() {
+        if let Ok(scan) = scan_test_file(project_root, tf) {
+            if scan.violations.is_empty() && scan.assertions > 0 {
+                let id = format!("baseline_{:03}", i + 1);
+                if !registry.cases.iter().any(|c| c.file == scan.file) {
+                    registry.cases.push(TestCaseRecord {
+                        id,
+                        file: scan.file.clone(),
+                        module_scope: infer_scope(project_root, &scan.file),
+                        kind: TestKind::Contract,
+                        status: CaseStatus::Locked,
+                        sha256: scan.sha256,
+                        facets: scan.facets_detected,
+                        variant_count: scan.variants,
+                        assertion_count: scan.assertions,
+                        summary: "Baseline locked test captured during lab_init".into(),
+                        registered_at: Utc::now(),
+                        locked_at: Some(Utc::now()),
+                        superseded_by: None,
+                        supersede_reason: None,
+                        ..Default::default()
+                    });
+                    locked_count += 1;
+                    total_assertions += scan.assertions;
+                }
+            }
+        }
+    }
+
+    // Refresh adapter:* invariants when initializing or switching domains (preserving user invariants).
+    if let Some(a) = &adapter {
+        registry
+            .invariants
+            .retain(|inv| !inv.source.starts_with("adapter:"));
+        for (idx, rule) in a.required_invariants.iter().enumerate() {
+            registry.invariants.push(InvariantEntry {
+                id: format!("inv_{:02}", idx + 1),
+                module_scope: "*".into(),
+                rule: rule.clone(),
+                source: format!("adapter:{}", a.id),
+                created_at: Utc::now(),
+            });
+        }
+    }
+
+    let mut seeded_glossary_terms = 0usize;
+    let mut seeded_entity_families = 0usize;
+    if let Some(a) = &adapter {
+        // Replace stale adapter:* glossary terms while preserving source == "user" terms.
+        let mut gstore = load_glossary(project_root);
+        if gstore.terms.iter().any(|t| t.source.starts_with("adapter:")) {
+            gstore.terms.retain(|t| !t.source.starts_with("adapter:"));
+            let _ = save_glossary(project_root, &gstore);
+        }
+        if let Ok(gres) = seed_glossary_from_adapter(project_root, a) {
+            seeded_glossary_terms = gres.added + gres.updated;
+        }
+
+        // Replace stale unedited adapter:* entity families when switching domains.
+        if let Some(prev) = &prev_domain {
+            if prev != &domain {
+                if let Some(prev_ad) = load_adapter(Some(project_root), prev) {
+                    let prev_ids: Vec<&str> = prev_ad
+                        .entity_families
+                        .iter()
+                        .map(|f| f.id.as_str())
+                        .collect();
+                    let mut fstore = load_entity_families(project_root);
+                    let before = fstore.families.len();
+                    fstore.families.retain(|f| {
+                        let is_prev_seed = prev_ids.contains(&f.id.as_str())
+                            && f.payload_assertions.is_empty()
+                            && f.sample_payloads.is_empty()
+                            && f.requirement_ids.is_empty()
+                            && f.forbidden_source_regex.is_none()
+                            && !f.require_all_entities_in_tests;
+                        !is_prev_seed
+                    });
+                    if fstore.families.len() != before {
+                        let _ = save_entity_families(project_root, &fstore);
+                    }
+                }
+            }
+        }
+        if let Ok(fadd) = seed_entity_families_from_adapter(project_root, a, false) {
+            seeded_entity_families = fadd;
+        }
+    }
+
+    floor.min_locked_cases = floor.min_locked_cases.max(locked_count);
+    floor.min_assertions_total = floor.min_assertions_total.max(total_assertions);
+
+    let canonical_root = fs::canonicalize(project_root).unwrap_or_else(|_| project_root.to_path_buf());
+    let project_name = canonical_root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("project")
+        .to_string();
+
+    let manifest = LabManifest {
+        schema_version: 1,
+        project_name: project_name.clone(),
+        domain: domain.clone(),
+        mode,
+        brownfield: brownfield || !existing_tests.is_empty(),
+        created_at: Utc::now(),
+        updated_at: Utc::now(),
+        profile: profile.clone(),
+        commands,
+        ratchet: floor.clone(),
+    };
+
+    save_manifest(project_root, &manifest)?;
+    save_registry(project_root, &registry)?;
+
+    let mut inv_md = format!("# TestLab Invariants — {project_name}\n\nDomain: `{domain}` | Level: `{}`\n\n", floor.level);
+    for inv in &registry.invariants {
+        inv_md.push_str(&format!("- `{}` [{}]: {}\n", inv.id, inv.module_scope, inv.rule));
+    }
+    write_invariants_md(project_root, &inv_md)?;
+    append_audit(
+        project_root,
+        "LAB_INIT",
+        None,
+        &format!("domain={domain} brownfield={} locked={locked_count} loc={}", manifest.brownfield, profile.source_loc),
+        "cli/mcp",
+    )?;
+
+    Ok(json!({
+        "status": "INITIALIZED",
+        "project": project_name,
+        "domain": domain,
+        "mode": mode,
+        "level": floor.level,
+        "source_loc": profile.source_loc,
+        "baseline_locked_tests": locked_count,
+        "min_variants_executed": floor.min_variants_executed,
+        "seeded_glossary_terms": seeded_glossary_terms,
+        "seeded_entity_families": seeded_entity_families,
+        "lab_dir": ".testlab"
+    }))
+}
+
+pub fn audit_integrity(project_root: &Path) -> Result<Value> {
+    let registry = load_registry(project_root)?;
+    let mut hash_mismatches = Vec::new();
+    let mut missing_files = Vec::new();
+    let mut anti_cheat_violations = Vec::new();
+
+    for c in registry.cases.iter().filter(|c| c.status == CaseStatus::Locked) {
+        let p = project_root.join(&c.file);
+        if !p.is_file() {
+            missing_files.push(json!({ "case_id": c.id, "file": c.file }));
+            continue;
+        }
+        if let Ok(scan) = scan_test_file(project_root, &p) {
+            if scan.sha256 != c.sha256 {
+                hash_mismatches.push(json!({
+                    "case_id": c.id,
+                    "file": c.file,
+                    "expected_sha256": c.sha256,
+                    "actual_sha256": scan.sha256
+                }));
+            }
+            for v in scan.violations {
+                anti_cheat_violations.push(v);
+            }
+        }
+    }
+
+    for tf in discover_test_files(project_root) {
+        let rel = normalize_rel_path(project_root, &tf);
+        if let Ok(scan) = scan_test_file(project_root, &tf) {
+            for v in scan.violations {
+                if !anti_cheat_violations.iter().any(|x| x.file == rel && x.line == v.line && x.rule == v.rule) {
+                    anti_cheat_violations.push(v);
+                }
+            }
+        }
+    }
+
+    // Also scan inline #[cfg(test)] blocks inside src/*.rs
+    let src_dir = project_root.join("src");
+    if src_dir.is_dir() {
+        for entry in WalkDir::new(&src_dir)
+            .into_iter()
+            .filter_entry(|e| {
+                let name = e.file_name().to_string_lossy();
+                !(e.file_type().is_dir() && is_ignored_dir(&name))
+            })
+            .flatten()
+        {
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let p = entry.path();
+            if p.extension().and_then(|s| s.to_str()).map(|e| e.eq_ignore_ascii_case("rs")).unwrap_or(false) {
+                let rel = normalize_rel_path(project_root, p);
+                if let Ok(content) = fs::read_to_string(p) {
+                    for v in scan_inline_rust_tests_content(&rel, &content) {
+                        if !anti_cheat_violations.iter().any(|x| x.file == rel && x.line == v.line && x.rule == v.rule) {
+                            anti_cheat_violations.push(v);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let ok = hash_mismatches.is_empty() && missing_files.is_empty() && anti_cheat_violations.is_empty();
+    Ok(json!({
+        "status": if ok { "CLEAN" } else { "VIOLATION" },
+        "locked_cases": registry.cases.iter().filter(|c| c.status == CaseStatus::Locked).count(),
+        "hash_mismatches": hash_mismatches,
+        "missing_files": missing_files,
+        "anti_cheat_violations": anti_cheat_violations
+    }))
+}
+
+fn resolve_path(root: &Path, raw: &str) -> PathBuf {
+    let p = PathBuf::from(raw);
+    if p.is_absolute() {
+        p
+    } else {
+        root.join(p)
+    }
+}
+
+fn parse_facets_checked(val: Option<&Value>) -> (Vec<Facet>, Vec<String>) {
+    let mut out = Vec::new();
+    let mut unknown = Vec::new();
+    if let Some(arr) = val.and_then(|v| v.as_array()) {
+        for s in arr.iter().filter_map(|v| v.as_str()) {
+            let f = match s.to_lowercase().as_str() {
+                "happy" => Some(Facet::Happy),
+                "boundary" => Some(Facet::Boundary),
+                "negative" => Some(Facet::Negative),
+                "state_order" | "state" | "order" => Some(Facet::StateOrder),
+                "domain_hazard" | "hazard" => Some(Facet::DomainHazard),
+                "invariant" => Some(Facet::Invariant),
+                _ => None,
+            };
+            if let Some(facet) = f {
+                if !out.contains(&facet) {
+                    out.push(facet);
+                }
+            } else {
+                unknown.push(s.to_string());
+            }
+        }
+    }
+    (out, unknown)
+}
+
+fn string_vec(val: Option<&Value>) -> Vec<String> {
+    val.and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str())
+                .map(|s| s.to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mcp_defines_14_tools_and_enforces_requirement_lifecycle_and_scope() {
+        let defs = tool_definitions();
+        let arr = defs.as_array().unwrap();
+        assert_eq!(arr.len(), 14);
+        let names: Vec<&str> = arr.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        for req_tool in ["lab_glossary", "lab_requirement", "lab_entity_family", "lab_corpus"] {
+            assert!(names.contains(&req_tool), "missing {req_tool}");
+        }
+
+        let dir = std::env::temp_dir().join(format!("testlab_mcp_v12_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::create_dir_all(dir.join("tests")).unwrap();
+        fs::write(dir.join("src/auth.rs"), "pub fn login() -> bool { true }\n").unwrap();
+        fs::write(
+            dir.join("tests/test_auth.rs"),
+            "#[test]\nfn valid_auth_check() { assert_eq!(1, 1); }\n",
+        )
+        .unwrap();
+
+        let root = dir.to_string_lossy().to_string();
+        dispatch_tool("lab_init", &json!({ "path": root, "domain": "backend-api" })).unwrap();
+
+        // Set fast command to echo ok so lab_run exercises requirement promotion
+        let mut m = load_manifest(&dir).unwrap();
+        m.commands.fast = "echo ok".into();
+        save_manifest(&dir, &m).unwrap();
+
+        // Add user invariant then switch domain -> user invariant preserved, adapter:* replaced
+        let mut reg = load_registry(&dir).unwrap();
+        reg.invariants.push(InvariantEntry {
+            id: "user_1".into(),
+            module_scope: "*".into(),
+            rule: "User custom invariant".into(),
+            source: "user".into(),
+            created_at: Utc::now(),
+        });
+        save_registry(&dir, &reg).unwrap();
+        dispatch_tool("lab_init", &json!({ "path": root, "domain": "web-app" })).unwrap();
+        let reg2 = load_registry(&dir).unwrap();
+        assert!(reg2.invariants.iter().any(|i| i.id == "user_1"));
+        assert!(reg2.invariants.iter().all(|i| i.source == "user" || i.source == "adapter:web-app"));
+
+        // Memory query for src/ surfaces baseline test in tests/test_auth.rs (not trapped as "tests")
+        let mem = dispatch_tool("lab_memory_query", &json!({ "path": root, "module_scope": "src/" })).unwrap();
+        let mem_v: Value = serde_json::from_str(&mem).unwrap();
+        assert!(!mem_v["cases"].as_array().unwrap().is_empty());
+
+        // Unknown requirement rejected unless auto_create_requirement=true
+        let case_file = dir.join("tests/req_case_test.rs");
+        fs::write(
+            &case_file,
+            "#[test]\nfn happy_boundary_negative_invariant() {\n let xs = [\n  (1, 1),\n  (0, 0),\n  (-1, -1),\n  (2, 2),\n ];\n for (a, b) in xs {\n  assert_eq!(a, b);\n  assert_ne!(a, 99);\n }\n assert_eq!(1, 1);\n}\n",
+        )
+        .unwrap();
+        let rej = dispatch_tool(
+            "lab_register_case",
+            &json!({
+                "path": root,
+                "id": "c_req",
+                "file": "tests/req_case_test.rs",
+                "module_scope": "src/",
+                "facets": ["happy", "boundary", "negative", "invariant"],
+                "summary": "req test",
+                "lock": true,
+                "requirement_ids": ["REQ-MISSING"]
+            }),
+        );
+        assert!(rej.is_err());
+
+        dispatch_tool(
+            "lab_requirement",
+            &json!({
+                "path": root,
+                "action": "register",
+                "id": "REQ-1",
+                "title": "Validate input",
+                "description": "Must validate",
+                "priority": "must"
+            }),
+        )
+        .unwrap();
+
+        // Unknown facet name is rejected with valid facets list
+        let bad_facet = dispatch_tool(
+            "lab_register_case",
+            &json!({
+                "path": root,
+                "id": "c_bad_facet",
+                "file": "tests/req_case_test.rs",
+                "module_scope": "src/",
+                "facets": ["happy", "bogus_facet"],
+                "summary": "bad facet"
+            }),
+        );
+        assert!(bad_facet.is_err());
+        assert!(bad_facet.unwrap_err().to_string().contains("UNKNOWN_FACET"));
+
+        // Registering & locking does NOT promote Active -> Verified; verify MUST FAIL until real run passes
+        dispatch_tool(
+            "lab_register_case",
+            &json!({
+                "path": root,
+                "id": "c_req",
+                "file": "tests/req_case_test.rs",
+                "module_scope": "src/",
+                "facets": ["happy", "boundary", "negative", "invariant"],
+                "summary": "req test",
+                "lock": true,
+                "requirement_ids": ["REQ-1"]
+            }),
+        )
+        .unwrap();
+        let rs1 = load_requirements(&dir);
+        assert_eq!(rs1.requirements[0].status, RequirementStatus::Active);
+
+        let verify_before: Value = serde_json::from_str(
+            &dispatch_tool("lab_requirement", &json!({ "path": root, "action": "verify" })).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(verify_before["status"], "FAIL");
+        assert!(verify_before["unverified_must"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x == "REQ-1"));
+
+        // Real lab_run PASS promotes Active -> Verified and verify passes
+        let mut m2 = load_manifest(&dir).unwrap();
+        m2.commands.fast = "echo ok".into();
+        save_manifest(&dir, &m2).unwrap();
+        dispatch_tool("lab_run", &json!({ "path": root, "tier": "fast" })).unwrap();
+        let rs2 = load_requirements(&dir);
+        assert_eq!(rs2.requirements[0].status, RequirementStatus::Verified);
+
+        let verify_after: Value = serde_json::from_str(
+            &dispatch_tool("lab_requirement", &json!({ "path": root, "action": "verify" })).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(verify_after["status"], "PASS");
+
+        // Malformed payload_assertions / sample_payloads / verify payloads must fail explicitly instead of silently dropping
+        let bad_pa = dispatch_tool(
+            "lab_entity_family",
+            &json!({
+                "path": root,
+                "action": "record_bug",
+                "id": "fam_bad",
+                "family_name": "BadAssertion",
+                "origin_entity": "ItemA",
+                "bug_pattern": "neg",
+                "invariant_rule": "value >= 0",
+                "payload_assertions": [{ "type": "NonNegative", "field": "value" }]
+            }),
+        );
+        assert!(bad_pa.is_err());
+        assert!(bad_pa
+            .unwrap_err()
+            .to_string()
+            .contains("INVALID_PAYLOAD_ASSERTION"));
+
+        let bad_sp = dispatch_tool(
+            "lab_entity_family",
+            &json!({
+                "path": root,
+                "action": "record_bug",
+                "id": "fam_bad_sp",
+                "family_name": "BadSample",
+                "origin_entity": "ItemA",
+                "bug_pattern": "neg",
+                "invariant_rule": "value >= 0",
+                "sample_payloads": [{ "value": 10 }]
+            }),
+        );
+        assert!(bad_sp.is_err());
+        assert!(bad_sp
+            .unwrap_err()
+            .to_string()
+            .contains("INVALID_SAMPLE_PAYLOAD"));
+
+        let bad_vp = dispatch_tool(
+            "lab_entity_family",
+            &json!({
+                "path": root,
+                "action": "verify",
+                "payloads": [{ "missing_entity": true }]
+            }),
+        );
+        assert!(bad_vp.is_err());
+        assert!(bad_vp.unwrap_err().to_string().contains("INVALID_PAYLOAD"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

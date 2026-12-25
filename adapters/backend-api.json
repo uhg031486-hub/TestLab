@@ -1,0 +1,213 @@
+{
+  "id": "backend-api",
+  "display_name": "Backend API / Microservices / Distributed DB",
+  "description": "Verification adapter for REST/GraphQL/gRPC APIs, DB migrations, queues, and distributed services with OpenAPI fuzzing and idempotency checks.",
+  "detection_hints": [
+    "openapi.yaml",
+    "openapi.json",
+    "alembic.ini",
+    "prisma",
+    "schemathesis",
+    "testcontainers",
+    "fastapi",
+    "express",
+    "nestjs"
+  ],
+  "default_commands": {
+    "fast": "python -m pytest tests/unit -q",
+    "regression": "python -m pytest tests/integration -q",
+    "stress": "builtin",
+    "lint": "ruff check ."
+  },
+  "required_invariants": [
+    "Zero HTTP 5xx responses and 100% payload conformance to OpenAPI/GraphQL/gRPC spec under fuzzing",
+    "100% idempotency: concurrent duplicate Idempotency-Key requests or queue deliveries commit exactly once (conflict on body mismatch)",
+    "Backward-compatible migrations (expand/contract): N-1 app code passes against schema N with no table locks > 1s",
+    "Poison-pill messages move to DLQ after <= 3 retries without blocking consumers or causing retry storms",
+    "Exponential backoff with jitter and singleflight/mutex cache guards prevent thundering herds"
+  ],
+  "domain_hazards": [
+    "ALTER TABLE ... ADD COLUMN ... NOT NULL or non-concurrent CREATE INDEX locking production tables",
+    "Rolling deploy version skew between N-1 code and N database schema",
+    "Poison-pill message retry loops pinning consumers at 100% CPU",
+    "Duplicate queue delivery or sibling mutating endpoint missing Idempotency-Key causing double charges/refunds",
+    "Cache stampede / thundering herd and NUL byte (\\x00) payloads crashing PostgreSQL TEXT columns"
+  ],
+  "optimization_signals": [
+    "Eliminate SELECT * and N+1 query patterns with column projection, eager joins, and verified indexes",
+    "Batch sequential awaits with Promise.all()/asyncio.gather() and tune DB connection pool limits",
+    "Add keyset/cursor pagination and bounded streaming instead of unbounded .fetchall()/.all() queries"
+  ],
+  "universal_checks": [
+    "metamorphic",
+    "conservation_round_trip",
+    "differential_oracle",
+    "chaos_fuzz",
+    "golden_master"
+  ],
+  "default_min_variants": 100000,
+  "terminology": [
+    {
+      "term": "idempotency_key",
+      "canonical_class": "mutating_idempotency",
+      "aliases": ["khóa chống trùng", "khóa lũy đẳng", "request dedup key", "idempotent retry"],
+      "definition": "Client-supplied key ensuring repeated mutating requests execute side effects at most once and reject mismatched payload reuse.",
+      "validation_rules": [
+        "unique_constraint_on_(endpoint, idempotency_key)",
+        "payload_hash_mismatch_returns_409_or_422"
+      ],
+      "negative_examples": ["primary key in read-only GET", "RSA encryption key"]
+    },
+    {
+      "term": "expand_contract_migration",
+      "canonical_class": "zero_downtime_schema",
+      "aliases": ["di trú không khóa bảng", "online DDL", "backward compatible schema", "N-1 migration"],
+      "definition": "Multi-phase schema migration avoiding table-wide locks and preserving compatibility with N-1 application instances.",
+      "validation_rules": [
+        "no_not_null_without_default_in_single_step",
+        "create_index_concurrently"
+      ],
+      "negative_examples": ["bird seasonal migration", "UI accordion expand"]
+    },
+    {
+      "term": "dead_letter_queue",
+      "canonical_class": "queue_resilience",
+      "aliases": ["hàng đợi thư chết", "DLQ", "poison pill routing", "failed message sink"],
+      "definition": "Quarantine queue receiving unprocessable messages after bounded retries so consumer pipelines do not stall.",
+      "validation_rules": [
+        "max_retries <= 3",
+        "poison_message_moved_with_error_metadata"
+      ],
+      "negative_examples": ["dead code elimination", "letter font styling"]
+    },
+    {
+      "term": "cursor_pagination",
+      "canonical_class": "bounded_query",
+      "aliases": ["phân trang con trỏ", "keyset pagination", "seek pagination", "bounded slice"],
+      "definition": "Stable O(1)-seek pagination using opaque sort cursors and explicit page-size caps instead of unbounded OFFSET scans.",
+      "validation_rules": [
+        "limit <= max_page_size",
+        "deterministic_tiebreaker_order_by_id"
+      ],
+      "negative_examples": ["mouse cursor CSS", "database cursor inside stored proc without limit"]
+    },
+    {
+      "term": "outbox_pattern",
+      "canonical_class": "transactional_messaging",
+      "aliases": ["mẫu hộp thư đi", "transactional outbox", "CDC relay", "atomic DB event"],
+      "definition": "Persisting domain events in the same ACID database transaction as state updates before asynchronous broker publication.",
+      "validation_rules": [
+        "domain_write_and_outbox_share_transaction",
+        "relay_is_idempotent"
+      ],
+      "negative_examples": ["email client outbox UI folder", "shipping box dimensions"]
+    }
+  ],
+  "horizontal_variants": [
+    {
+      "axis": "terminology",
+      "pattern_name": "mutating_endpoints_idempotency_parity",
+      "base_input": "POST /orders with Idempotency-Key",
+      "variants": [
+        "POST /refunds with Idempotency-Key",
+        "POST /payouts with Idempotency-Key",
+        "POST /adjustments with Idempotency-Key"
+      ],
+      "expected_behavior": "Every mutating endpoint enforces identical Idempotency-Key deduplication, payload-hash conflict check, and authz."
+    },
+    {
+      "axis": "linguistic",
+      "pattern_name": "http_header_and_utf8_normalization",
+      "base_input": "{\"note\": \"Đơn hàng #101\", \"Idempotency-Key\": \"abc-123\"}",
+      "variants": [
+        "{\"note\": \"Don hang #101\", \"idempotency-key\": \"abc-123\"}",
+        "{\"note\": \"Đơn\\u0000hàng\", \"IDEMPOTENCY-KEY\": \"abc-123\"}",
+        "{\"note\": \"Đơn\\u200b hàng\", \"Idempotency-Key\": \"abc-123 \"}"
+      ],
+      "expected_behavior": "Headers match case-insensitively with trimmed whitespace; NUL bytes are rejected cleanly with HTTP 400/422 instead of 500."
+    },
+    {
+      "axis": "boundary",
+      "pattern_name": "pagination_and_payload_limits",
+      "base_input": "GET /items?limit=20&cursor=eyJpZCI6MTB9",
+      "variants": [
+        "GET /items?limit=0",
+        "GET /items?limit=-5",
+        "GET /items?limit=1000000&cursor=invalid_base64"
+      ],
+      "expected_behavior": "Invalid limits/cursors return deterministic 400/422 validation errors and never trigger unbounded table scans or 500s."
+    },
+    {
+      "axis": "state_order",
+      "pattern_name": "concurrent_idempotency_race_and_body_mismatch",
+      "base_input": "POST /orders key=K1 amount=100 then retry POST /orders key=K1 amount=100",
+      "variants": [
+        "20 concurrent threads POST /orders key=K1 amount=100 within 1ms",
+        "POST /orders key=K1 amount=100 then POST /orders key=K1 amount=999",
+        "DELETE /orders/1 then PATCH /orders/1"
+      ],
+      "expected_behavior": "Concurrent identical retries commit once; mismatched body reuses return 409/422; state transitions after terminal state fail cleanly."
+    }
+  ],
+  "extreme_scenarios": [
+    {
+      "id": "api_ext_01",
+      "title": "PostgreSQL NUL-Byte Crash in Valid UTF-8 JSON",
+      "trigger": "Client sends valid JSON containing \\u0000 inside a string field persisted to Postgres TEXT",
+      "absurd_input": {
+        "endpoint": "/orders",
+        "note": "valid_prefix\u0000evil_suffix",
+        "amount": 150000
+      },
+      "expected_invariant": "Request validator rejects or strips NUL bytes at API boundary with 400/422 rather than leaking DB 500 exception."
+    },
+    {
+      "id": "api_ext_02",
+      "title": "Idempotency Key Reused with Mutated Amount",
+      "trigger": "Client retries same Idempotency-Key after modifying amount from 100 to 999999",
+      "absurd_input": {
+        "idempotency_key": "idem-race-001",
+        "first_amount": 100,
+        "second_amount": 999999
+      },
+      "expected_invariant": "Server stores request fingerprint and returns 409/422 conflict instead of silently replaying or overwriting."
+    },
+    {
+      "id": "api_ext_03",
+      "title": "Backwards NTP Clock Jump During Cursor/TTL Check",
+      "trigger": "System wall clock steps backward 60s between token/cursor creation and validation",
+      "absurd_input": {
+        "created_at_epoch_ms": 1735000100000,
+        "server_now_epoch_ms": 1735000040000,
+        "ttl_ms": 30000
+      },
+      "expected_invariant": "Monotonic clock / explicit skew tolerance prevents negative elapsed duration from granting infinite TTL or skipping cursors."
+    },
+    {
+      "id": "api_ext_04",
+      "title": "Unbounded Nested GraphQL / JSON Bomb",
+      "trigger": "32-level deeply nested JSON or cyclic GraphQL query sent without depth/size limits",
+      "absurd_input": {
+        "payload_size_bytes": 10485760,
+        "nesting_depth": 64
+      },
+      "expected_invariant": "Body size cap and parser depth guard reject oversized/deep payloads before deserialization OOM."
+    }
+  ],
+  "entity_families": [
+    {
+      "id": "api_mutating_endpoints",
+      "family_name": "Mutating Financial/Resource Endpoints (Order/Refund/Payout/Adjustment)",
+      "example_entities": ["create_order", "create_refund", "create_payout", "create_adjustment"],
+      "shared_invariant": "Every mutating endpoint enforces Idempotency-Key deduplication, authz checks, and strict input validation.",
+      "anti_pattern_regex": "SELECT \\* FROM"
+    },
+    {
+      "id": "api_schema_migrations",
+      "family_name": "Database Schema Migrations (SQL / Alembic / Prisma)",
+      "example_entities": ["001_init.sql", "002_add_column.sql"],
+      "shared_invariant": "Migrations must avoid blocking table locks (no single-step NOT NULL without default; concurrent indexes only).",
+      "anti_pattern_regex": "ADD COLUMN .* NOT NULL"
+    }
+  ]
+}

@@ -1,0 +1,218 @@
+{
+  "id": "embedded-gateway",
+  "display_name": "Embedded / IoT / Industrial Protocol",
+  "description": "Optimized verification adapter for firmware, Modbus/MQTT/CAN gateways with CRC-aware fuzzing, WDT monitoring, and soak stability.",
+  "detection_hints": [
+    "modbus",
+    "mqtt",
+    "socketcan",
+    "crc16",
+    "boofuzz",
+    "watchdog",
+    "platformio.ini",
+    "sdkconfig",
+    "prj.conf",
+    "unity.h",
+    "gtest",
+    "can-fd",
+    "rs485"
+  ],
+  "default_commands": {
+    "fast": "python -m pytest -x -q tests/",
+    "regression": "python -m pytest -q tests/",
+    "stress": "builtin",
+    "lint": "cppcheck --enable=all ."
+  },
+  "required_invariants": [
+    "Protocol frame encode/decode round-trips with recalculated valid CRC-16/CAN CRC so fuzzing penetrates past the link layer",
+    "Zero unexpected hardware WDT resets or HardFaults verified via UART/heartbeat monitoring",
+    "Malformed DLC (CAN-FD 0..64B), MBAP/ByteCount (ByteCount == 0 or odd), or reserved function codes drop safely with zero OOB reads",
+    "Heap usage stays flat across long soak tests (no dynamic malloc/String fragmentation in ISR or Modbus-to-MQTT paths)",
+    "State machine handles 32-bit millis()/tick wrap-around (49.7 days), partial UART DMA chunks, and out-of-order MQTT PUBACKs cleanly"
+  ],
+  "domain_hazards": [
+    "Dumb fuzzers failing to recalculate CRC so 99% of frames drop at link layer (0% deep coverage)",
+    "Silent watchdog reboots or brownout flash corruption during NVS/OTA config writes",
+    "Integer overflow/OOB from spoofed MBAP length, ByteCount == 0, or CAN-FD DLC=15 into 8-byte buffer",
+    "Heap exhaustion from flooding embedded MQTT clients with malformed UTF-8 or wildcard topics",
+    "32-bit tick counter (UINT32_MAX) wrap-around at 49.7 days freezing timers or RS-485 DE/RE turnaround"
+  ],
+  "optimization_signals": [
+    "Use static/ring buffers instead of dynamic malloc/String concatenation inside protocol handlers",
+    "Keep ISR handlers minimal and defer frame parsing/CRC work to bounded lock-free queues",
+    "Profile wire serialization latency and coalesce redundant telemetry polls to cut bus saturation"
+  ],
+  "universal_checks": [
+    "metamorphic",
+    "conservation_round_trip",
+    "differential_oracle",
+    "chaos_fuzz",
+    "golden_master"
+  ],
+  "default_min_variants": 100000,
+  "terminology": [
+    {
+      "term": "crc16_modbus_frame",
+      "canonical_class": "wire_frame_integrity",
+      "aliases": ["mã kiểm tra CRC16", "Modbus RTU CRC", "checksum framing", "CRC recalculation"],
+      "definition": "16-bit cyclic redundancy check (poly 0xA001, little-endian) appended to Modbus RTU frames; fuzzers must recompute valid CRC to test parser logic.",
+      "validation_rules": [
+        "frame_len >= 4",
+        "crc16_le_matches_payload",
+        "byte_count > 0 and byte_count == 2 * quantity"
+      ],
+      "negative_examples": ["HTTP ETag hash", "CRC marketing acronym"]
+    },
+    {
+      "term": "endian_word_swap",
+      "canonical_class": "register_byte_order",
+      "aliases": ["đảo thứ tự byte thanh ghi", "ABCD vs CDAB", "big-endian word swap", "32-bit float register"],
+      "definition": "Explicit endianness and 16-bit word-order decoding when mapping dual Modbus registers to IEEE-754 float32 or int32 values.",
+      "validation_rules": [
+        "explicit_byte_order_tag",
+        "decoded_float_is_finite"
+      ],
+      "negative_examples": ["UI text alignment swap", "git branch swap"]
+    },
+    {
+      "term": "tick_wraparound_safe",
+      "canonical_class": "monotonic_timing",
+      "aliases": ["tràn bộ đếm mili-giây", "millis() overflow", "UINT32_MAX wrap", "49.7 day rollover"],
+      "definition": "Unsigned modular subtraction (uint32_t)(now - start) >= timeout so timers never stall when 32-bit tick counters wrap.",
+      "validation_rules": [
+        "use_unsigned_delta_subtraction",
+        "never_compare_now_ge_start_plus_timeout"
+      ],
+      "negative_examples": ["CSS text wrapping", "gift wrap SKU"]
+    },
+    {
+      "term": "can_fd_dlc_bounds",
+      "canonical_class": "can_bus_safety",
+      "aliases": ["giới hạn khung CAN-FD", "DLC 9..15 length", "CAN bus-off recovery", "socketcan frame"],
+      "definition": "Mapping CAN-FD Data Length Code (DLC 0..15 -> 0..64 bytes) against allocated payload buffer capacity before memcpy.",
+      "validation_rules": [
+        "dlc_to_bytes(dlc) <= sizeof(rx_buffer)",
+        "bus_off_auto_recovery_bounded"
+      ],
+      "negative_examples": ["video game downloadable content DLC", "airline flight code"]
+    },
+    {
+      "term": "atomic_nvs_ota_commit",
+      "canonical_class": "power_loss_persistence",
+      "aliases": ["chống mất điện khi ghi flash", "dual-bank OTA", "brownout safe write", "NVS wear leveling"],
+      "definition": "Double-buffered CRC-protected flash/NVS config commit with automatic rollback on brownout during firmware or parameter updates.",
+      "validation_rules": [
+        "crc_verified_before_active_slot_flip",
+        "rollback_on_boot_wdt_timeout"
+      ],
+      "negative_examples": ["web browser localStorage", "cloud S3 object overwrite"]
+    }
+  ],
+  "horizontal_variants": [
+    {
+      "axis": "terminology",
+      "pattern_name": "protocol_parsers_bounds_parity",
+      "base_input": "parse_modbus_rtu(frame)",
+      "variants": [
+        "parse_modbus_tcp_mbap(packet)",
+        "parse_can_fd_frame(can_frame)",
+        "parse_mqtt_publish(packet)"
+      ],
+      "expected_behavior": "Every protocol parser rejects zero/overflow lengths, validates framing headers before memcpy, and allocates zero heap memory."
+    },
+    {
+      "axis": "boundary",
+      "pattern_name": "modbus_bytecount_and_quantity_limits",
+      "base_input": "{\"fc\": 3, \"qty\": 10, \"byte_count\": 20}",
+      "variants": [
+        "{\"fc\": 3, \"qty\": 0, \"byte_count\": 0}",
+        "{\"fc\": 3, \"qty\": 126, \"byte_count\": 252}",
+        "{\"fc\": 3, \"qty\": 2, \"byte_count\": 3}"
+      ],
+      "expected_behavior": "Reject qty==0, qty>125, ByteCount==0, or odd ByteCount with Modbus exception 0x03 without OOB memory access."
+    },
+    {
+      "axis": "state_order",
+      "pattern_name": "uart_dma_partial_chunks_and_tick_rollover",
+      "base_input": "recv_full_frame -> verify_crc -> reply",
+      "variants": [
+        "recv_1_byte_chunks_with_3_5_char_gap_jitter",
+        "tick_before=4294967290, tick_after=15, timeout=20",
+        "mqtt_puback_before_publish_on_reconnect"
+      ],
+      "expected_behavior": "DMA state machine reassembles split frames cleanly, unsigned tick arithmetic survives rollover, and stale PUBACK drops safely."
+    },
+    {
+      "axis": "linguistic",
+      "pattern_name": "mqtt_topic_utf8_and_bilingual_logs",
+      "base_input": "sensors/nhiệt_độ/tầng_1",
+      "variants": [
+        "sensors/nhiet_do/tang_1",
+        "sensors/#\u0000/inject",
+        "sensors/tầng_1/\u200b/status"
+      ],
+      "expected_behavior": "MQTT topic parser rejects NUL bytes and illegal wildcard positions while keeping UTF-8 telemetry intact."
+    }
+  ],
+  "extreme_scenarios": [
+    {
+      "id": "emb_ext_01",
+      "title": "Modbus RTU ByteCount == 0 with Valid CRC",
+      "trigger": "Attacker sends valid CRC frame [0x01, 0x03, 0x00, crc_lo, crc_hi] bypassing naive length check",
+      "absurd_input": {
+        "frame_hex": "01030021f0",
+        "crc_valid": true,
+        "byte_count": 0
+      },
+      "expected_invariant": "Parser rejects ByteCount == 0 or mismatch with expected register count without reading past buffer end."
+    },
+    {
+      "id": "emb_ext_02",
+      "title": "32-Bit Millis Rollover at 49.7 Days",
+      "trigger": "Gateway running continuously for 49.7 days wraps uint32_t tick from 0xFFFFFFFC to 0x00000010",
+      "absurd_input": {
+        "last_poll_ms": 4294967292,
+        "current_ms": 16,
+        "interval_ms": 1000
+      },
+      "expected_invariant": "Elapsed check uses (uint32_t)(current_ms - last_poll_ms) and never deadlocks or fires spurious watchdog timeouts."
+    },
+    {
+      "id": "emb_ext_03",
+      "title": "CAN-FD DLC=15 (64 Bytes) Into Legacy 8-Byte Frame Buffer",
+      "trigger": "Gateway configured for classic CAN receives CAN-FD frame with DLC=15",
+      "absurd_input": {
+        "can_dlc": 15,
+        "payload_len": 64,
+        "rx_buf_cap": 8
+      },
+      "expected_invariant": "CAN receiver checks resolved length <= buffer capacity before copy and drops oversized frames safely."
+    },
+    {
+      "id": "emb_ext_04",
+      "title": "Power Brownout Mid-NVS Config Commit",
+      "trigger": "MCU loses power halfway through writing new Modbus baudrate/slave table to flash",
+      "absurd_input": {
+        "flash_write_percent": 47,
+        "brownout_reset": true
+      },
+      "expected_invariant": "Dual-bank CRC slot preserves previous valid config and boots cleanly without bricking device."
+    }
+  ],
+  "entity_families": [
+    {
+      "id": "emb_protocol_parsers",
+      "family_name": "Industrial Protocol Parsers (Modbus RTU / Modbus TCP / CAN-FD / MQTT)",
+      "example_entities": ["parse_modbus_rtu", "parse_modbus_tcp", "parse_can_fd"],
+      "shared_invariant": "All protocol parsers enforce buffer bounds, reject 0/overflow lengths, and avoid heap allocations.",
+      "anti_pattern_regex": "\\bsprintf\\(|\\bstrcpy\\("
+    },
+    {
+      "id": "emb_timer_and_isr",
+      "family_name": "Watchdog, Timers & ISR Handlers",
+      "example_entities": ["rs485_turnaround_timer", "wdt_heartbeat_check", "uart_rx_isr"],
+      "shared_invariant": "All timers use unsigned wrap-safe delta subtraction and ISRs use static ring buffers without malloc.",
+      "anti_pattern_regex": "\\bmalloc\\(|\\bcalloc\\("
+    }
+  ]
+}

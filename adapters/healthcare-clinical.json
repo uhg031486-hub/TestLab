@@ -1,0 +1,217 @@
+{
+  "id": "healthcare-clinical",
+  "display_name": "Healthcare / EMR / HL7-FHIR / Clinical",
+  "description": "Patient-safety verification adapter for EMR/EHR, HL7/FHIR bundles, unit conversions, and clinical decision support (CDS).",
+  "detection_hints": [
+    "fhir",
+    "fhir.resources",
+    "hl7",
+    "hl7v2",
+    "loinc",
+    "snomed",
+    "ucum",
+    "hipaa",
+    "dicom",
+    "CDSHooks",
+    "Synthea",
+    "Patient",
+    "Observation"
+  ],
+  "default_commands": {
+    "fast": "python -m pytest -q",
+    "regression": "python -m pytest -q",
+    "stress": "builtin",
+    "lint": "ruff check ."
+  },
+  "required_invariants": [
+    "Zero fatal HL7 FHIRPath invariant errors (e.g., obs-7 requires dataAbsentReason when value[x] is missing)",
+    "Dosing bounds stay within pediatric/adult plausibility floor/ceiling; unit conversions (mg/mcg/µg, lb/kg=0.45359237) error < 1e-6",
+    "Every Observation/Condition/Order links to explicit verified Patient and Encounter IDs (zero stale-patient chart ghosting)",
+    "All clinical timestamps carry explicit ISO-8601 UTC/timezone offsets with zero naive local-time DST shifts",
+    "High-severity CDS safety alerts are isolated by tier and zero PHI (18 HIPAA Safe Harbor identifiers) leaks into logs/tracebacks"
+  ],
+  "domain_hazards": [
+    "Unit confusion (mg/kg vs mcg/kg, U+00B5 micro sign vs Greek U+03BC mu, lb vs kg) causing 2.2x-1000x dosing errors",
+    "Wrong-patient chart ghosting from stale UI context or session caching across Patient/A -> Patient/B switches",
+    "Alert fatigue (49%-90% override rates) burying life-critical drug interaction warnings",
+    "HL7v2-to-FHIR mappings swallowing OBX-5 dataAbsentReason or naive datetimes scrambling vitals across DST fall-back",
+    "PHI leaking into exception tracebacks, console logs, or test artifacts"
+  ],
+  "optimization_signals": [
+    "Pre-compile FHIRPath/schema validators once at startup instead of parsing JSON schemas per record",
+    "Index Patient/Encounter lookup keys and stream large NDJSON FHIR bulk exports instead of loading in RAM",
+    "Deduplicate noisy low-severity CDS alerts to reduce clinician latency and evaluation CPU cost"
+  ],
+  "universal_checks": [
+    "metamorphic",
+    "conservation_round_trip",
+    "differential_oracle",
+    "chaos_fuzz",
+    "golden_master"
+  ],
+  "default_min_variants": 100000,
+  "terminology": [
+    {
+      "term": "ucum_unit_conversion",
+      "canonical_class": "clinical_dosing_units",
+      "aliases": ["quy đổi đơn vị liều lượng", "mg vs mcg", "µg microgram U+00B5", "lb to kg 0.45359237"],
+      "definition": "Exact UCUM unit conversion handling Unicode micro signs (U+00B5 and U+03BC), mg/mcg 1000x scale, and lb/kg conversion.",
+      "validation_rules": [
+        "normalize_micro_sign_u00b5_and_u03bc_to_mcg",
+        "dosing_plausibility_ceiling_enforced"
+      ],
+      "negative_examples": ["screen pixel unit", "apartment unit number"]
+    },
+    {
+      "term": "fhir_obs7_absent_reason",
+      "canonical_class": "fhir_structural_invariant",
+      "aliases": ["thiếu giá trị xét nghiệm FHIR", "obs-7 invariant", "dataAbsentReason", "HL7 OBX empty"],
+      "definition": "FHIR Observation invariant requiring dataAbsentReason when value[x] and hasMember/component are absent.",
+      "validation_rules": [
+        "value_or_dataAbsentReason_present",
+        "patient_reference_non_empty"
+      ],
+      "negative_examples": ["employee absent reason HR form", "UI missing placeholder"]
+    },
+    {
+      "term": "hipaa_phi_redaction",
+      "canonical_class": "phi_privacy_guard",
+      "aliases": ["bảo mật thông tin bệnh nhân", "PHI Safe Harbor", "MRN SSN DOB redaction", "zero PHI log"],
+      "definition": "Preventing patient names, MRNs, SSNs, DOBs, and addresses from appearing in logs, tracebacks, or telemetry.",
+      "validation_rules": [
+        "no_phi_fields_in_logger_or_exceptions",
+        "audit_logs_store_pseudonymized_ids_only"
+      ],
+      "negative_examples": ["golden ratio phi 1.618", "physics phase phi"]
+    },
+    {
+      "term": "patient_context_isolation",
+      "canonical_class": "chart_context_safety",
+      "aliases": ["chống nhầm hồ sơ bệnh nhân", "wrong-patient ghosting", "patient session lock", "encounter binding"],
+      "definition": "Binding every clinical order, lab, and CDS alert to an immutable Patient/Encounter token verified at submit time.",
+      "validation_rules": [
+        "active_patient_id_matches_payload_patient_id",
+        "cache_cleared_on_patient_switch"
+      ],
+      "negative_examples": ["React context API doc", "patient queue waiting room TV"]
+    },
+    {
+      "term": "clinical_tz_aware_timestamp",
+      "canonical_class": "temporal_vital_order",
+      "aliases": ["mốc thời gian có múi giờ", "ISO-8601 offset", "DST vital sequence", "timezone-aware MAR"],
+      "definition": "Storing all medication administration and vital timestamps in timezone-aware ISO-8601 UTC/offsets to prevent DST ordering inversions.",
+      "validation_rules": [
+        "tzinfo_present_on_all_clinical_datetimes",
+        "never_use_naive_datetime_now"
+      ],
+      "negative_examples": ["local UI greeting good morning", "date-only birth year"]
+    }
+  ],
+  "horizontal_variants": [
+    {
+      "axis": "linguistic",
+      "pattern_name": "unicode_microgram_and_vietnamese_clinical_units",
+      "base_input": "{\"dose\": 50, \"unit\": \"mcg/kg/day\"}",
+      "variants": [
+        "{\"dose\": 50, \"unit\": \"µg/kg/day\"}",
+        "{\"dose\": 50, \"unit\": \"μg/kg/ngày\"}",
+        "{\"dose\": 50, \"unit\": \"ug/kg/ngay\"}"
+      ],
+      "expected_behavior": "Parser normalizes U+00B5, U+03BC, 'ug', and 'mcg' identically and never confuses micrograms with milligrams."
+    },
+    {
+      "axis": "terminology",
+      "pattern_name": "all_dosing_calculators_parity",
+      "base_input": "pediatric_weight_dose(weight_kg, unit)",
+      "variants": [
+        "bsa_mosteller_chemo_dose(height_cm, weight_kg)",
+        "renal_crcl_adjusted_dose(creatinine, weight_kg)",
+        "oral_suspension_volume_ml(dose_mg, conc_mg_per_5ml)"
+      ],
+      "expected_behavior": "Every dosing calculator enforces finite positive inputs, plausibility weight/dose caps, and explicit unit conversion."
+    },
+    {
+      "axis": "boundary",
+      "pattern_name": "weight_plausibility_and_concentration_limits",
+      "base_input": "{\"patient_age_years\": 5, \"weight\": 18.0, \"unit\": \"kg\"}",
+      "variants": [
+        "{\"patient_age_years\": 5, \"weight\": 1800.0, \"unit\": \"kg\"}",
+        "{\"patient_age_years\": 0, \"weight\": 0.0, \"unit\": \"kg\"}",
+        "{\"patient_age_years\": 40, \"weight\": -70.0, \"unit\": \"lb\"}"
+      ],
+      "expected_behavior": "Reject non-positive weights and flag physiologically implausible weights (e.g., 1800kg child) before dosing."
+    },
+    {
+      "axis": "state_order",
+      "pattern_name": "patient_switch_and_dst_fallback_mar",
+      "base_input": "open(PatientA) -> order(Med1) -> submit(PatientA)",
+      "variants": [
+        "open(PatientA) -> draft(Med1) -> switch(PatientB) -> submit_stale_draft",
+        "vital(01:45-04:00) -> dst_fallback -> vital(01:15-05:00)",
+        "hl7_obx_empty_without_dataAbsentReason"
+      ],
+      "expected_behavior": "Stale draft fails patient-ID mismatch check; DST vitals sort accurately by UTC instant; missing OBX requires dataAbsentReason."
+    }
+  ],
+  "extreme_scenarios": [
+    {
+      "id": "clin_ext_01",
+      "title": "Micro Sign U+00B5 vs Greek Mu U+03BC 1000x Overdose",
+      "trigger": "Medication parser only recognizes ASCII 'mcg' and falls back to 'mg' on 'μg'",
+      "absurd_input": {
+        "drug": "fentanyl",
+        "dose": 25,
+        "unit": "μg"
+      },
+      "expected_invariant": "Unit parser normalizes both U+00B5 and U+03BC to micrograms and never silently defaults unknown units to mg."
+    },
+    {
+      "id": "clin_ext_02",
+      "title": "150 lb Entered as 150 kg Without Plausibility Guard",
+      "trigger": "Nurse enters 150 thinking pounds into kg field for pediatric/adult weight-based infusion",
+      "absurd_input": {
+        "age_years": 6,
+        "weight_kg": 150.0,
+        "expected_max_kg_for_age": 45.0
+      },
+      "expected_invariant": "Plausibility checker blocks or hard-confirms extreme weight-for-age outliers (> 3 SD)."
+    },
+    {
+      "id": "clin_ext_03",
+      "title": "Chart Ghosting Submitting Patient A Order Under Patient B",
+      "trigger": "Cached form state persists after clinician switches EMR tab from Patient/101 to Patient/202",
+      "absurd_input": {
+        "session_patient_id": "Patient/202",
+        "payload_patient_id": "Patient/101",
+        "order": "insulin_10_units"
+      },
+      "expected_invariant": "Server/UI enforces strict patient token match and aborts mismatched submission."
+    },
+    {
+      "id": "clin_ext_04",
+      "title": "PHI Leaked Into Unhandled Exception Traceback Log",
+      "trigger": "Validation error prints full Patient JSON including SSN, DOB, and full name to stdout/audit log",
+      "absurd_input": {
+        "patient": { "name": "Nguyễn Văn A", "ssn": "123-45-6789", "dob": "1980-01-01" },
+        "error_mode": "raw_repr_log"
+      },
+      "expected_invariant": "Error formatter redacts PHI fields so zero Safe Harbor identifiers appear in logs."
+    }
+  ],
+  "entity_families": [
+    {
+      "id": "clin_dosing_calculators",
+      "family_name": "Clinical Dosing Calculators (Weight / BSA / Renal / Suspension)",
+      "example_entities": ["pediatric_dose_mg", "bsa_chemo_dose", "renal_adjusted_dose"],
+      "shared_invariant": "Every dosing function validates finite positive weight/age, normalizes µg/mcg/mg, and enforces ceiling caps.",
+      "anti_pattern_regex": "datetime\\.now\\(\\s*\\)"
+    },
+    {
+      "id": "clin_fhir_resources",
+      "family_name": "FHIR Clinical Records (Observation / MedicationRequest / Condition)",
+      "example_entities": ["validate_fhir_observation", "validate_medication_request", "validate_condition"],
+      "shared_invariant": "Every FHIR resource binds valid Patient/Encounter refs, TZ-aware timestamps, and obs-7 absent reasons.",
+      "anti_pattern_regex": "logger\\.info\\(.*patient|print\\(.*ssn"
+    }
+  ]
+}

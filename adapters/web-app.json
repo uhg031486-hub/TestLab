@@ -1,0 +1,215 @@
+{
+  "id": "web-app",
+  "display_name": "Web App / Frontend / Full-Stack",
+  "description": "Optimized verification adapter for React/Next/Vite/Vue web apps with XSS, race-condition, WCAG 2.2, and Core Web Vitals gates.",
+  "detection_hints": [
+    "vite.config.*",
+    "next.config.*",
+    "nuxt.config.*",
+    "svelte.config.*",
+    "astro.config.*",
+    "playwright.config.*",
+    "cypress.config.*",
+    "vitest.config.*",
+    "package.json",
+    "lighthouse"
+  ],
+  "default_commands": {
+    "fast": "npx vitest run --bail 1",
+    "regression": "npx playwright test",
+    "stress": "builtin",
+    "lint": "npx tsc --noEmit && npx eslint ."
+  },
+  "required_invariants": [
+    "Zero hydration mismatch warnings (deterministic timezone/locale SSR vs CSR, guarded typeof window), pageerror, or console errors",
+    "Zero critical/serious WCAG 2.2 violations verified by @axe-core/playwright",
+    "Zero XSS execution across all UGC/search/comment inputs and URLs (rejects javascript:/data: hrefs and raw HTML interpolation)",
+    "Zero UI race conditions when API responses arrive out of order (AbortController / sequence token; React StrictMode double-mount safe)",
+    "Zero hard waitForTimeout() calls; all E2E assertions use web-first auto-retry locators and bfcache clears auth state on logout"
+  ],
+  "domain_hazards": [
+    "SSR/CSR hydration mismatch from local timezone/locale formatting or accessing window/localStorage during SSR",
+    "Out-of-order network responses or React StrictMode double-useEffect causing duplicate requests or stale UI state",
+    "Double-click form submission without idempotency or disabled submit lock",
+    "Stored/reflected XSS via UGC, dangerouslySetInnerHTML, template interpolation, or javascript: URL schemes in <a href>",
+    "Browser bfcache serving stale authenticated pages after logout or iOS 100vh virtual keyboard obscuring submit buttons"
+  ],
+  "optimization_signals": [
+    "Check bundle size, lazy-load heavy routes, and eliminate unnecessary client-side JS",
+    "Replace sequential await loops with Promise.all() and use AbortController for stale fetches",
+    "Replace JSON.parse(JSON.stringify()) with structuredClone() and memoize expensive renders"
+  ],
+  "universal_checks": [
+    "metamorphic",
+    "conservation_round_trip",
+    "differential_oracle",
+    "chaos_fuzz",
+    "golden_master"
+  ],
+  "default_min_variants": 10000,
+  "terminology": [
+    {
+      "term": "xss_uri_and_dom_sanitization",
+      "canonical_class": "frontend_xss_guard",
+      "aliases": ["chống mã độc XSS", "DOMPurify escape", "javascript URI block", "safe HTML render"],
+      "definition": "Escaping untrusted HTML/UGC and restricting <a href> / <img src> schemes strictly to https:/http:/mailto:/relative paths.",
+      "validation_rules": [
+        "reject_javascript_and_data_uri_schemes",
+        "no_unsanitized_dangerouslySetInnerHTML"
+      ],
+      "negative_examples": ["JavaScript runtime unit test", "URI encoding helper doc"]
+    },
+    {
+      "term": "ssr_hydration_determinism",
+      "canonical_class": "hydration_consistency",
+      "aliases": ["đồng bộ hiển thị SSR CSR", "hydration mismatch", "typeof window guard", "deterministic locale tz"],
+      "definition": "Ensuring server-rendered HTML matches initial client hydration byte-for-byte without UTC vs local timezone or window access divergences.",
+      "validation_rules": [
+        "guard_window_localStorage_on_ssr",
+        "pin_timezone_and_locale_for_ssr_formatting"
+      ],
+      "negative_examples": ["body water hydration tracker app", "cement concrete hydration"]
+    },
+    {
+      "term": "abort_controller_race_guard",
+      "canonical_class": "async_ui_race",
+      "aliases": ["chống tranh chấp phản hồi API", "AbortController", "out-of-order fetch", "StrictMode cleanup"],
+      "definition": "Canceling superseded requests or checking request sequence IDs in useEffect cleanup so slow older responses never overwrite newer state.",
+      "validation_rules": [
+        "useEffect_returns_abort_cleanup",
+        "strictmode_double_mount_idempotent"
+      ],
+      "negative_examples": ["drag race game", "abort transaction DB"]
+    },
+    {
+      "term": "web_first_auto_retry_locator",
+      "canonical_class": "e2e_determinism",
+      "aliases": ["bộ định vị tự thử lại E2E", "no waitForTimeout", "getByRole locator", "anti-flake E2E"],
+      "definition": "Using accessible Playwright/Cypress auto-retrying locators (getByRole/getByTestId) instead of arbitrary waitForTimeout sleeps.",
+      "validation_rules": [
+        "zero_waitForTimeout_calls",
+        "prefer_role_and_label_locators_for_wcag"
+      ],
+      "negative_examples": ["GPS vehicle locator", "debounce search timeout"]
+    },
+    {
+      "term": "bfcache_logout_invalidation",
+      "canonical_class": "session_cache_security",
+      "aliases": ["xóa bộ nhớ đệm khi đăng xuất", "bfcache auth leak", "pageshow persisted", "no-store auth"],
+      "definition": "Preventing browser back-forward cache from displaying sensitive authenticated views after the user clicks Logout.",
+      "validation_rules": [
+        "authenticated_routes_use_cache_control_no_store",
+        "pageshow_persisted_revalidates_session"
+      ],
+      "negative_examples": ["Redis API cache", "CDN static asset cache"]
+    }
+  ],
+  "horizontal_variants": [
+    {
+      "axis": "terminology",
+      "pattern_name": "all_ugc_components_xss_sanitized",
+      "base_input": "searchCatalog(query)",
+      "variants": [
+        "renderComment(commentHtml)",
+        "renderUserProfileBio(bio)",
+        "renderLinkPreview(hrefUrl)"
+      ],
+      "expected_behavior": "Every UGC render path escapes HTML, rejects javascript:/vbscript: hrefs, and avoids JSON.parse(JSON.stringify())."
+    },
+    {
+      "axis": "linguistic",
+      "pattern_name": "xss_homoglyph_and_uri_obfuscation",
+      "base_input": "<script>alert(1)</script>",
+      "variants": [
+        "java\tscript:alert(1)",
+        "<svg/onload=alert(1)>",
+        "ｊａｖａｓｃｒｉｐｔ:alert(1)"
+      ],
+      "expected_behavior": "Sanitizer normalizes whitespace/fullwidth/control chars before scheme and tag checks so obfuscated XSS never executes."
+    },
+    {
+      "axis": "state_order",
+      "pattern_name": "out_of_order_fetch_and_strictmode_mount",
+      "base_input": "fetch('a')->20ms -> fetch('ab')->10ms",
+      "variants": [
+        "fetch('a')->300ms_delayed -> fetch('ab')->10ms_fast",
+        "StrictMode: mount -> unmount -> remount",
+        "login -> logout -> browserBackButton(bfcache)"
+      ],
+      "expected_behavior": "Slow 'a' response is aborted/ignored after 'ab'; StrictMode doesn't duplicate mutations; Back after logout redirects to login."
+    },
+    {
+      "axis": "boundary",
+      "pattern_name": "viewport_100vh_and_rtl_overflow",
+      "base_input": "{\"viewport\": \"1440x900\", \"text\": \"Submit\"}",
+      "variants": [
+        "{\"viewport\": \"375x667_ios_keyboard\", \"text\": \"Xác nhận thanh toán ngay lập tức\"}",
+        "{\"viewport\": \"320x568\", \"text\": \"Supercalifragilisticexpialidocious_unbreakable_token\"}",
+        "{\"viewport\": \"1280x720\", \"text\": \"\"}"
+      ],
+      "expected_behavior": "Use dvh units so mobile virtual keyboards never hide submit buttons; long unbreakable strings wrap cleanly without horizontal scroll."
+    }
+  ],
+  "extreme_scenarios": [
+    {
+      "id": "web_ext_01",
+      "title": "Whitespaced 'java\\tscript:alert(1)' Bypassing Naive startsWith('javascript:')",
+      "trigger": "User submits profile link containing tab/newline inside javascript: URI",
+      "absurd_input": {
+        "entity": "renderLinkPreview",
+        "href": "  java\tscript:alert(document.cookie) "
+      },
+      "expected_invariant": "URL validator strips ASCII control/whitespace and parses scheme via URL() allowlisting only http/https/mailto."
+    },
+    {
+      "id": "web_ext_02",
+      "title": "SSR UTC vs Client +07:00 Hydration Crash",
+      "trigger": "Server renders Date.toLocaleDateString() in UTC while client browser renders in Asia/Ho_Chi_Minh",
+      "absurd_input": {
+        "iso_ts": "2026-01-01T20:00:00Z",
+        "ssr_tz": "UTC",
+        "csr_tz": "Asia/Ho_Chi_Minh"
+      },
+      "expected_invariant": "Date formatting pins explicit timezone/format on SSR or defers local formatting to post-mount effect."
+    },
+    {
+      "id": "web_ext_03",
+      "title": "Out-of-Order Search Response Overwriting Newer Query",
+      "trigger": "Typing 'abc' triggers slow query 'a' (500ms) that resolves after fast query 'abc' (30ms)",
+      "absurd_input": {
+        "requests": [
+          { "q": "a", "latency_ms": 500 },
+          { "q": "abc", "latency_ms": 30 }
+        ]
+      },
+      "expected_invariant": "AbortController aborts 'a' or sequence check discards stale response so UI displays results for 'abc'."
+    },
+    {
+      "id": "web_ext_04",
+      "title": "Browser Back Button Exposing Logged-Out Account via bfcache",
+      "trigger": "User logs out on shared kiosk and presses browser Back button",
+      "absurd_input": {
+        "session_active": false,
+        "bfcache_persisted": true,
+        "route": "/account/billing"
+      },
+      "expected_invariant": "Cache-Control: no-store and pageshow(event.persisted) force immediate session check and redirect."
+    }
+  ],
+  "entity_families": [
+    {
+      "id": "web_ugc_renderers",
+      "family_name": "User-Generated Content Renderers (Search / Comment / Bio / Link)",
+      "example_entities": ["searchCatalog", "renderComment", "renderProfileBio"],
+      "shared_invariant": "Every UGC renderer escapes HTML, sanitizes URI schemes, and avoids raw innerHTML/dangerouslySetInnerHTML.",
+      "anti_pattern_regex": "dangerouslySetInnerHTML|innerHTML\\s*="
+    },
+    {
+      "id": "web_e2e_specs",
+      "family_name": "Async Fetch Hooks & Playwright E2E Suites",
+      "example_entities": ["useCatalogSearch", "checkout.spec.ts", "auth.spec.ts"],
+      "shared_invariant": "All fetch hooks cancel stale requests with AbortController and E2E tests never use waitForTimeout.",
+      "anti_pattern_regex": "waitForTimeout\\("
+    }
+  ]
+}

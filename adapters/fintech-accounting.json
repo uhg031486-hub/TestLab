@@ -1,0 +1,216 @@
+{
+  "id": "fintech-accounting",
+  "display_name": "FinTech / Payments / Accounting Ledger",
+  "description": "Strict conservation verification adapter for payment engines, double-entry ledgers, billing, and tax calculations.",
+  "detection_hints": [
+    "ledger",
+    "journal_entry",
+    "debit",
+    "credit",
+    "idempotency_key",
+    "tigerbeetle",
+    "iso4217",
+    "reconcil",
+    "settlement",
+    "chargeback",
+    "refund",
+    "stripe"
+  ],
+  "default_commands": {
+    "fast": "python -m pytest -q",
+    "regression": "python -m pytest -q -m \"invariant or property\"",
+    "stress": "builtin",
+    "lint": "ruff check ."
+  },
+  "required_invariants": [
+    "Double-entry zero-sum conservation: sum(debits) + sum(credits) == 0 per currency on every transaction",
+    "Split/fee rounding conservation: sum(split_minor_units) == original_amount with deterministic residual penny allocation",
+    "Strict idempotency & lock ordering: duplicate Idempotency-Key never double-posts; multi-account locks acquire in sorted account_id order",
+    "Append-only audit trail: replaying immutable journal events reproduces balance snapshots bit-for-bit",
+    "Zero binary float/double arithmetic and explicit Decimal.is_finite() guard; currency exponents follow ISO-4217 (0/2/3 decimals)",
+    "Cumulative partial refunds/chargebacks never exceed captured transaction amount (enforced atomically)"
+  ],
+  "domain_hazards": [
+    "Floating-point drift (0.1 + 0.2 != 0.3) or Decimal('NaN')/Decimal('Infinity') corrupting ledger sums",
+    "Concurrent partial refunds exceeding original capture (TOCTOU race) or deadlock from unsorted account locking",
+    "Network timeout retries lacking idempotency keys causing double-charge or double-payout",
+    "Off-by-one minor-unit errors from assuming 2 decimal places across currencies (USD=2 vs JPY/VND=0 vs KWD=3)",
+    "Month-end proration (Jan 31 + 1 month) and DST transition duplicating or dropping recurring billing runs"
+  ],
+  "optimization_signals": [
+    "Batch ledger transfers inside single DB transactions and index (account_id, created_at) for fast reconciliation",
+    "Maintain materialized balance checkpoints so replays only scan deltas since the latest snapshot",
+    "Avoid per-line DB round-trips during settlement batches by using bulk inserts"
+  ],
+  "universal_checks": [
+    "metamorphic",
+    "conservation_round_trip",
+    "differential_oracle",
+    "chaos_fuzz",
+    "golden_master"
+  ],
+  "default_min_variants": 1000000,
+  "terminology": [
+    {
+      "term": "double_entry_conservation",
+      "canonical_class": "ledger_zero_sum",
+      "aliases": ["bút toán kép cân bằng", "zero-sum journal", "debits equal credits", "cân đối nợ có"],
+      "definition": "Accounting invariant requiring the signed sum of debit and credit postings per currency in every journal entry to equal zero.",
+      "validation_rules": [
+        "sum(debits) == sum(credits)",
+        "all_amounts_finite_decimal_or_int_minor_units"
+      ],
+      "negative_examples": ["double click UI button", "entry level job posting"]
+    },
+    {
+      "term": "iso4217_minor_unit",
+      "canonical_class": "currency_precision",
+      "aliases": ["đơn vị tiền tệ nhỏ nhất", "ISO-4217 exponent", "zero-decimal VND JPY", "three-decimal KWD"],
+      "definition": "Mapping currency codes to exact minor-unit exponents (0 for JPY/VND/KRW, 2 for USD/EUR, 3 for KWD/BHD) instead of hardcoding *100.",
+      "validation_rules": [
+        "exponent_from_iso4217_table",
+        "no_hardcoded_100_multiplier"
+      ],
+      "negative_examples": ["unit test runner", "minor UI bug"]
+    },
+    {
+      "term": "settlement_payout",
+      "canonical_class": "settlement_payout",
+      "aliases": ["chi trả đối soát", "phiếu hoàn tiền", "merchant payout", "giải ngân"],
+      "definition": "Outbound settlement or refund transfer subject to non-negative payout amount, finite numeric bounds, and idempotent execution.",
+      "validation_rules": [
+        "payout_amount >= 0 and finite",
+        "cumulative_refund <= captured_amount"
+      ],
+      "negative_examples": ["legal divorce settlement", "urban settlement map"]
+    },
+    {
+      "term": "canonical_lock_order",
+      "canonical_class": "concurrency_deadlock_guard",
+      "aliases": ["khóa tài khoản theo thứ tự", "deadlock prevention lock", "sorted SELECT FOR UPDATE", "account lock order"],
+      "definition": "Acquiring row locks on (from_account, to_account) in deterministic sorted ID order to prevent AB-BA database deadlocks.",
+      "validation_rules": [
+        "lock_accounts_sorted_ascending"
+      ],
+      "negative_examples": ["HTML scroll lock", "padlock product SKU"]
+    },
+    {
+      "term": "split_residual_allocation",
+      "canonical_class": "rounding_conservation",
+      "aliases": ["phân bổ số dư làm tròn", "penny rounding remainder", "largest remainder method", "split conservation"],
+      "definition": "Distributing integer rounding remainders deterministically when splitting amounts across N recipients so total equals input exactly.",
+      "validation_rules": [
+        "sum(splits) == gross_amount",
+        "each_split >= 0"
+      ],
+      "negative_examples": ["git split commit", "database shard split"]
+    }
+  ],
+  "horizontal_variants": [
+    {
+      "axis": "terminology",
+      "pattern_name": "all_monetary_transfer_entities",
+      "base_input": "OrderInvoice(amount=100000, currency='VND')",
+      "variants": [
+        "RefundSlip(amount=50000, currency='VND')",
+        "MerchantPayout(amount=95000, currency='VND')",
+        "ChargebackAdjustment(amount=100000, currency='VND')"
+      ],
+      "expected_behavior": "All monetary entities enforce finite non-negative minor-unit amounts, ISO-4217 scaling, and idempotency."
+    },
+    {
+      "axis": "boundary",
+      "pattern_name": "iso4217_multi_currency_and_decimal_sentinels",
+      "base_input": "{\"amount\": \"100.00\", \"currency\": \"USD\"}",
+      "variants": [
+        "{\"amount\": \"100000\", \"currency\": \"VND\"}",
+        "{\"amount\": \"1.234\", \"currency\": \"KWD\"}",
+        "{\"amount\": \"NaN\", \"currency\": \"USD\"}"
+      ],
+      "expected_behavior": "USD uses 2 decimals, VND 0 decimals, KWD 3 decimals; Decimal('NaN')/Infinity/-0.00 are rejected before posting."
+    },
+    {
+      "axis": "state_order",
+      "pattern_name": "concurrent_partial_refunds_and_lock_inversion",
+      "base_input": "capture(100) -> refund(60) -> refund(40)",
+      "variants": [
+        "capture(100) -> concurrent(refund(60), refund(60))",
+        "transfer(A->B) concurrent with transfer(B->A)",
+        "refund_before_capture_settled"
+      ],
+      "expected_behavior": "Concurrent partial refunds serialize cleanly so cumulative refund <= 100; bidirectional transfers avoid deadlocks."
+    },
+    {
+      "axis": "linguistic",
+      "pattern_name": "vietnamese_vietqr_and_ledger_memos",
+      "base_input": "Thanh toán hóa đơn đối soát kỳ 03/2026",
+      "variants": [
+        "Thanh toan hoa don doi soat ky 03/2026",
+        "Chi\u200b trả đối\u0301 soát\u00a0merchant",
+        "ｔｒａｎｓｆｅｒ　ｓｅｔｔｌｅｍｅｎｔ　ｐａｙｏｕｔ"
+      ],
+      "expected_behavior": "Normalizer preserves memo integrity while classifying settlement/payout entities consistently across scripts."
+    }
+  ],
+  "extreme_scenarios": [
+    {
+      "id": "fin_ext_01",
+      "title": "Python Decimal('NaN') Passing Type Check Into Ledger",
+      "trigger": "API accepts Decimal('NaN') or Decimal('Infinity') because isinstance(x, Decimal) is True",
+      "absurd_input": {
+        "entity": "RefundSlip",
+        "payout": { "amount": "NaN" },
+        "currency": "USD"
+      },
+      "expected_invariant": "Monetary validator explicitly asserts amount.is_finite() and rejects NaN/Infinity."
+    },
+    {
+      "id": "fin_ext_02",
+      "title": "JPY/VND Multiplied by 100 Off-by-100x Bug",
+      "trigger": "Hardcoded amount * 100 turns 50,000 VND into 5,000,000 VND on payment gateway",
+      "absurd_input": {
+        "amount": 50000,
+        "currency": "VND",
+        "assumed_exponent": 2
+      },
+      "expected_invariant": "ISO-4217 table applies exponent 0 for VND/JPY/KRW and exponent 3 for KWD/BHD."
+    },
+    {
+      "id": "fin_ext_03",
+      "title": "Concurrent Partial Refund TOCTOU Over-Refund",
+      "trigger": "Two concurrent $60 refund requests race against a $100 captured payment",
+      "absurd_input": {
+        "captured_minor": 10000,
+        "concurrent_refunds": [6000, 6000]
+      },
+      "expected_invariant": "Row-level locking / atomic conditional update guarantees total refunded <= captured_minor."
+    },
+    {
+      "id": "fin_ext_04",
+      "title": "Month-End Jan 31 + 1 Month Billing & DST Cron Skip",
+      "trigger": "Subscription billed on Jan 31 advances 1 month into non-leap Feb, or 02:30 cron vanishes on DST spring-forward",
+      "absurd_input": {
+        "anchor_date": "2025-01-31",
+        "tz": "America/New_York",
+        "dst_transition": "2025-03-09T02:30:00"
+      },
+      "expected_invariant": "Billing scheduler clamps month-end deterministically and schedules in UTC with idempotent cycle keys."
+    }
+  ],
+  "entity_families": [
+    {
+      "id": "fin_settlement_payouts",
+      "family_name": "Settlement & Refund Transfer Entities (OrderInvoice / RefundSlip / Payout)",
+      "example_entities": ["OrderInvoice", "RefundSlip", "MerchantPayout"],
+      "shared_invariant": "Every settlement/refund entity enforces finite non-negative amount, ISO-4217 minor units, and idempotency.",
+      "anti_pattern_regex": "pytest\\.approx\\("
+    },
+    {
+      "id": "fin_journal_posters",
+      "family_name": "Double-Entry Journal Posting Functions",
+      "example_entities": ["post_payment_journal", "post_refund_journal", "post_fee_split"],
+      "shared_invariant": "Every journal posting sums to zero per currency, uses Decimal/int only, and locks accounts in sorted order.",
+      "anti_pattern_regex": "\\bfloat\\("
+    }
+  ]
+}

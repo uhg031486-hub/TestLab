@@ -1,0 +1,686 @@
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+use serde_json::{json, Value};
+use std::io::Read;
+use std::path::PathBuf;
+use testlab::hook::{handle_hook, HostFormat};
+use testlab::mcp::{audit_integrity, dispatch_tool, init_lab, run_mcp_stdio};
+use testlab::models::{EnforcementMode, RunTier};
+use testlab::research::search_web_hybrid;
+use testlab::runner::{execute_run, format_delta_json};
+use testlab::storage::{load_manifest, load_registry};
+use testlab::stress::{run_builtin_stress, run_external_stress};
+
+#[derive(Parser)]
+#[command(name = "testlab", version, about = "Agent-agnostic Rust testing laboratory & MCP guardrails")]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Run MCP JSON-RPC 2.0 server over stdio
+    Mcp,
+    /// Handle agent lifecycle hooks (session-start, pre-tool, post-invoke)
+    Hook {
+        /// Hook event name: session-start | pre-tool | post-invoke
+        event: String,
+        /// Host format: auto | antigravity | claude-code
+        #[arg(long, default_value = "auto")]
+        host: String,
+    },
+    /// Direct CLI commands for humans & automation
+    Cli {
+        #[command(subcommand)]
+        sub: CliSub,
+    },
+}
+
+#[derive(Subcommand)]
+enum CliSub {
+    Init {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        domain: Option<String>,
+        #[arg(long, default_value_t = false)]
+        brownfield: bool,
+        #[arg(long, default_value = "enforce")]
+        mode: String,
+    },
+    Status {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+    },
+    Run {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long, default_value = "fast")]
+        tier: String,
+        #[arg(long)]
+        variants: Option<u64>,
+    },
+    Audit {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+    },
+    Stress {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long, default_value = "core_invariants")]
+        target: String,
+        #[arg(long, default_value_t = 1_000_000)]
+        variants: u64,
+        #[arg(long, default_value_t = 0x517cc1b727220a95)]
+        seed: u64,
+        #[arg(long)]
+        command: Option<String>,
+    },
+    Research {
+        query: String,
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long, default_value_t = 5)]
+        max_results: usize,
+    },
+    /// Manage domain glossary terminology
+    Glossary {
+        #[command(subcommand)]
+        sub: GlossaryCmd,
+    },
+    /// Manage requirement traceability
+    Req {
+        #[command(subcommand)]
+        sub: ReqCmd,
+    },
+    /// Manage cross-entity invariant families
+    Family {
+        #[command(subcommand)]
+        sub: FamilyCmd,
+    },
+    /// Generate, fuzz, and inspect 6-axis horizontal variant corpora
+    Corpus {
+        #[command(subcommand)]
+        sub: CorpusCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum GlossaryCmd {
+    Register {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        term: String,
+        #[arg(long = "class")]
+        canonical_class: String,
+        #[arg(long = "def")]
+        definition: String,
+        #[arg(long = "alias")]
+        aliases: Vec<String>,
+        #[arg(long = "rule")]
+        validation_rules: Vec<String>,
+        #[arg(long = "neg")]
+        negative_examples: Vec<String>,
+        #[arg(long)]
+        domain: Option<String>,
+    },
+    Query {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        query: Option<String>,
+        #[arg(long = "class")]
+        canonical_class: Option<String>,
+        #[arg(long, default_value_t = false)]
+        full: bool,
+    },
+    Classify {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        text: String,
+    },
+    Seed {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        domain: Option<String>,
+    },
+    Delete {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        term: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum ReqCmd {
+    Register {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        id: String,
+        #[arg(long)]
+        title: String,
+        #[arg(long = "desc")]
+        description: String,
+        #[arg(long = "scope")]
+        module_scopes: Vec<String>,
+        #[arg(long = "term")]
+        linked_terms: Vec<String>,
+        #[arg(long, default_value = "must")]
+        priority: String,
+    },
+    Link {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        id: String,
+        #[arg(long = "case")]
+        case_id: Option<String>,
+        #[arg(long = "family")]
+        family_id: Option<String>,
+        #[arg(long)]
+        term: Option<String>,
+    },
+    Status {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+    },
+    Verify {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum FamilyCmd {
+    RecordBug {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        id: String,
+        #[arg(long = "name")]
+        family_name: String,
+        #[arg(long = "origin")]
+        origin_entity: String,
+        #[arg(long = "bug")]
+        bug_pattern: String,
+        #[arg(long = "invariant")]
+        invariant_rule: String,
+        #[arg(long = "sibling")]
+        covered_entities: Vec<String>,
+        #[arg(long)]
+        glossary_class: Option<String>,
+        #[arg(long = "scope", default_value = "*")]
+        module_scope: String,
+        #[arg(long)]
+        forbidden_regex: Option<String>,
+        #[arg(long, default_value_t = false)]
+        require_all_in_tests: bool,
+        #[arg(long)]
+        assertion_json: Vec<String>,
+        #[arg(long)]
+        sample_json: Vec<String>,
+        #[arg(long = "req")]
+        requirement_ids: Vec<String>,
+    },
+    AddEntity {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        id: String,
+        #[arg(long)]
+        entity: String,
+        #[arg(long)]
+        sample_json: Option<String>,
+    },
+    Verify {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long)]
+        payload_json: Vec<String>,
+    },
+    Seed {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        domain: Option<String>,
+    },
+    List {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum CorpusCmd {
+    Generate {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        domain: Option<String>,
+        #[arg(long, default_value_t = 10_000)]
+        count: u64,
+        #[arg(long, default_value_t = 0x517cc1b727220a95)]
+        seed: u64,
+        #[arg(long, default_value_t = 64)]
+        max_memory_mb: usize,
+        #[arg(long, default_value_t = 30_000)]
+        timeout_ms: u64,
+        #[arg(long, default_value_t = 134_217_728)]
+        max_file_bytes: u64,
+    },
+    Fuzz {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        file: String,
+        #[arg(long, default_value = "corpus_fuzz")]
+        target: String,
+        #[arg(long, default_value_t = 0x517cc1b727220a95)]
+        seed: u64,
+        #[arg(long, default_value_t = 64)]
+        max_memory_mb: usize,
+        #[arg(long, default_value_t = 30_000)]
+        timeout_ms: u64,
+        #[arg(long)]
+        command: Option<String>,
+    },
+    Inspect {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        file: String,
+    },
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    match cli.command {
+        Commands::Mcp => run_mcp_stdio(),
+        Commands::Hook { event, host } => {
+            let mut input = String::new();
+            let _ = std::io::stdin().read_to_string(&mut input);
+            let host_fmt = match host.to_lowercase().as_str() {
+                "antigravity" | "agy" => HostFormat::Antigravity,
+                "claude-code" | "claude" | "cursor" => HostFormat::ClaudeCode,
+                _ => HostFormat::Auto,
+            };
+            let (output, code) = handle_hook(&event, host_fmt, &input);
+            println!("{output}");
+            if code != 0 {
+                std::process::exit(code);
+            }
+            Ok(())
+        }
+        Commands::Cli { sub } => match sub {
+            CliSub::Init { path, domain, brownfield, mode } => {
+                let m = match mode.to_lowercase().as_str() {
+                    "ask" => EnforcementMode::Ask,
+                    "warn" => EnforcementMode::Warn,
+                    "shadow" => EnforcementMode::Shadow,
+                    _ => EnforcementMode::Enforce,
+                };
+                let res = init_lab(&path, domain.as_deref(), brownfield, m)?;
+                println!("{}", serde_json::to_string_pretty(&res)?);
+                Ok(())
+            }
+            CliSub::Status { path } => {
+                let m = load_manifest(&path)?;
+                let r = load_registry(&path)?;
+                let locked = r.cases.iter().filter(|c| c.status == testlab::models::CaseStatus::Locked).count();
+                let out = serde_json::json!({
+                    "project": m.project_name,
+                    "domain": m.domain,
+                    "mode": m.mode,
+                    "level": m.ratchet.level,
+                    "locked_cases": locked,
+                    "invariants": r.invariants.len(),
+                    "ratchet": m.ratchet,
+                    "profile": m.profile
+                });
+                println!("{}", serde_json::to_string_pretty(&out)?);
+                Ok(())
+            }
+            CliSub::Run { path, tier, variants } => {
+                let t = match tier.to_lowercase().as_str() {
+                    "regression" => RunTier::Regression,
+                    "stress" => RunTier::Stress,
+                    "failed_only" => RunTier::FailedOnly,
+                    _ => RunTier::Fast,
+                };
+                let summary = execute_run(&path, t, None, variants)?;
+                println!("{}", format_delta_json(&summary));
+                if summary.status != "PASS" {
+                    std::process::exit(1);
+                }
+                Ok(())
+            }
+            CliSub::Audit { path } => {
+                let res = audit_integrity(&path)?;
+                println!("{}", serde_json::to_string_pretty(&res)?);
+                if res.get("status").and_then(|v| v.as_str()) != Some("CLEAN") {
+                    std::process::exit(1);
+                }
+                Ok(())
+            }
+            CliSub::Stress { path, target, variants, seed, command } => {
+                let res = if let Some(cmd) = command {
+                    run_external_stress(&path, &cmd, &target, variants, seed)?
+                } else {
+                    run_builtin_stress(&path, &target, variants, seed)
+                };
+                println!("{}", serde_json::to_string_pretty(&res)?);
+                if res.status != "PASS" {
+                    std::process::exit(1);
+                }
+                Ok(())
+            }
+            CliSub::Research { query, path, max_results } => {
+                let res = search_web_hybrid(Some(&path), &query, max_results, true);
+                println!("{}", serde_json::to_string_pretty(&res)?);
+                Ok(())
+            }
+            CliSub::Glossary { sub } => {
+                let args = match sub {
+                    GlossaryCmd::Register {
+                        path,
+                        term,
+                        canonical_class,
+                        definition,
+                        aliases,
+                        validation_rules,
+                        negative_examples,
+                        domain,
+                    } => json!({
+                        "path": path.to_string_lossy(),
+                        "action": "register",
+                        "term": term,
+                        "canonical_class": canonical_class,
+                        "definition": definition,
+                        "aliases": aliases,
+                        "validation_rules": validation_rules,
+                        "negative_examples": negative_examples,
+                        "domain": domain,
+                    }),
+                    GlossaryCmd::Query {
+                        path,
+                        query,
+                        canonical_class,
+                        full,
+                    } => json!({
+                        "path": path.to_string_lossy(),
+                        "action": "query",
+                        "query": query,
+                        "canonical_class": canonical_class,
+                        "brief": !full,
+                    }),
+                    GlossaryCmd::Classify { path, text } => json!({
+                        "path": path.to_string_lossy(),
+                        "action": "classify",
+                        "text": text,
+                    }),
+                    GlossaryCmd::Seed { path, domain } => json!({
+                        "path": path.to_string_lossy(),
+                        "action": "seed_from_adapter",
+                        "domain": domain,
+                    }),
+                    GlossaryCmd::Delete { path, term } => json!({
+                        "path": path.to_string_lossy(),
+                        "action": "delete",
+                        "term": term,
+                    }),
+                };
+                let raw = dispatch_tool("lab_glossary", &args)?;
+                let v: Value = serde_json::from_str(&raw)?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
+                Ok(())
+            }
+            CliSub::Req { sub } => {
+                let (is_verify, args) = match sub {
+                    ReqCmd::Register {
+                        path,
+                        id,
+                        title,
+                        description,
+                        module_scopes,
+                        linked_terms,
+                        priority,
+                    } => (
+                        false,
+                        json!({
+                            "path": path.to_string_lossy(),
+                            "action": "register",
+                            "id": id,
+                            "title": title,
+                            "description": description,
+                            "module_scopes": module_scopes,
+                            "linked_terms": linked_terms,
+                            "priority": priority,
+                        }),
+                    ),
+                    ReqCmd::Link {
+                        path,
+                        id,
+                        case_id,
+                        family_id,
+                        term,
+                    } => (
+                        false,
+                        json!({
+                            "path": path.to_string_lossy(),
+                            "action": "link",
+                            "id": id,
+                            "case_id": case_id,
+                            "family_id": family_id,
+                            "term": term,
+                        }),
+                    ),
+                    ReqCmd::Status { path } => (
+                        false,
+                        json!({
+                            "path": path.to_string_lossy(),
+                            "action": "status",
+                        }),
+                    ),
+                    ReqCmd::Verify { path } => (
+                        true,
+                        json!({
+                            "path": path.to_string_lossy(),
+                            "action": "verify",
+                        }),
+                    ),
+                };
+                let raw = dispatch_tool("lab_requirement", &args)?;
+                let v: Value = serde_json::from_str(&raw)?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
+                if is_verify && v.get("status").and_then(|s| s.as_str()) != Some("PASS") {
+                    std::process::exit(1);
+                }
+                Ok(())
+            }
+            CliSub::Family { sub } => {
+                let (is_verify, args) = match sub {
+                    FamilyCmd::RecordBug {
+                        path,
+                        id,
+                        family_name,
+                        origin_entity,
+                        bug_pattern,
+                        invariant_rule,
+                        covered_entities,
+                        glossary_class,
+                        module_scope,
+                        forbidden_regex,
+                        require_all_in_tests,
+                        assertion_json,
+                        sample_json,
+                        requirement_ids,
+                    } => {
+                        let assertions: Vec<Value> = assertion_json
+                            .iter()
+                            .map(|s| serde_json::from_str::<Value>(s))
+                            .collect::<std::result::Result<_, _>>()?;
+                        let samples: Vec<Value> = sample_json
+                            .iter()
+                            .map(|s| serde_json::from_str::<Value>(s))
+                            .collect::<std::result::Result<_, _>>()?;
+                        (
+                            false,
+                            json!({
+                                "path": path.to_string_lossy(),
+                                "action": "record_bug",
+                                "id": id,
+                                "family_name": family_name,
+                                "origin_entity": origin_entity,
+                                "bug_pattern": bug_pattern,
+                                "invariant_rule": invariant_rule,
+                                "covered_entities": covered_entities,
+                                "glossary_class": glossary_class,
+                                "module_scope": module_scope,
+                                "forbidden_source_regex": forbidden_regex,
+                                "require_all_entities_in_tests": require_all_in_tests,
+                                "payload_assertions": assertions,
+                                "sample_payloads": samples,
+                                "requirement_ids": requirement_ids,
+                            }),
+                        )
+                    }
+                    FamilyCmd::AddEntity {
+                        path,
+                        id,
+                        entity,
+                        sample_json,
+                    } => {
+                        let sample: Option<Value> = match sample_json {
+                            Some(s) => Some(serde_json::from_str(&s)?),
+                            None => None,
+                        };
+                        (
+                            false,
+                            json!({
+                                "path": path.to_string_lossy(),
+                                "action": "add_entity",
+                                "id": id,
+                                "entity": entity,
+                                "sample_payload": sample,
+                            }),
+                        )
+                    }
+                    FamilyCmd::Verify {
+                        path,
+                        id,
+                        payload_json,
+                    } => {
+                        let payloads: Vec<Value> = payload_json
+                            .iter()
+                            .map(|s| serde_json::from_str::<Value>(s))
+                            .collect::<std::result::Result<_, _>>()?;
+                        (
+                            true,
+                            json!({
+                                "path": path.to_string_lossy(),
+                                "action": "verify",
+                                "id": id,
+                                "payloads": payloads,
+                            }),
+                        )
+                    }
+                    FamilyCmd::Seed { path, domain } => (
+                        false,
+                        json!({
+                            "path": path.to_string_lossy(),
+                            "action": "seed_from_adapter",
+                            "domain": domain,
+                        }),
+                    ),
+                    FamilyCmd::List { path } => (
+                        false,
+                        json!({
+                            "path": path.to_string_lossy(),
+                            "action": "list",
+                        }),
+                    ),
+                };
+                let raw = dispatch_tool("lab_entity_family", &args)?;
+                let v: Value = serde_json::from_str(&raw)?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
+                if is_verify && v.get("status").and_then(|s| s.as_str()) != Some("PASS") {
+                    std::process::exit(1);
+                }
+                Ok(())
+            }
+            CliSub::Corpus { sub } => {
+                let (is_fuzz, args) = match sub {
+                    CorpusCmd::Generate {
+                        path,
+                        name,
+                        domain,
+                        count,
+                        seed,
+                        max_memory_mb,
+                        timeout_ms,
+                        max_file_bytes,
+                    } => (
+                        false,
+                        json!({
+                            "path": path.to_string_lossy(),
+                            "action": "generate",
+                            "name": name,
+                            "domain": domain,
+                            "count": count,
+                            "seed": seed,
+                            "max_memory_mb": max_memory_mb,
+                            "timeout_ms": timeout_ms,
+                            "max_file_bytes": max_file_bytes,
+                        }),
+                    ),
+                    CorpusCmd::Fuzz {
+                        path,
+                        file,
+                        target,
+                        seed,
+                        max_memory_mb,
+                        timeout_ms,
+                        command,
+                    } => (
+                        true,
+                        json!({
+                            "path": path.to_string_lossy(),
+                            "action": "fuzz",
+                            "file": file,
+                            "target": target,
+                            "seed": seed,
+                            "max_memory_mb": max_memory_mb,
+                            "timeout_ms": timeout_ms,
+                            "command": command,
+                        }),
+                    ),
+                    CorpusCmd::Inspect { path, file } => (
+                        false,
+                        json!({
+                            "path": path.to_string_lossy(),
+                            "action": "inspect",
+                            "file": file,
+                        }),
+                    ),
+                };
+                let raw = dispatch_tool("lab_corpus", &args)?;
+                let v: Value = serde_json::from_str(&raw)?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
+                if is_fuzz && v.get("status").and_then(|s| s.as_str()) != Some("PASS") {
+                    std::process::exit(1);
+                }
+                Ok(())
+            }
+        },
+    }
+}

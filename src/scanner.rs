@@ -1,0 +1,1547 @@
+use crate::models::{AntiCheatViolation, Facet, ProjectProfile, ScanReport};
+use crate::storage::{normalize_rel_path, sha256_bytes};
+use regex::Regex;
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+use std::sync::OnceLock;
+use walkdir::WalkDir;
+
+struct CheatRule {
+    name: &'static str,
+    regex: Regex,
+}
+
+fn cheat_rules() -> &'static [CheatRule] {
+    static RULES: OnceLock<Vec<CheatRule>> = OnceLock::new();
+    RULES.get_or_init(|| {
+        vec![
+            CheatRule {
+                name: "skip_js",
+                regex: Regex::new(r"\b(?:it|test|describe)\.(?:skip|todo)\s*\(").unwrap(),
+            },
+            CheatRule {
+                name: "fixme_js",
+                regex: Regex::new(r"\b(?:it|test|describe)\.fixme\s*\(").unwrap(),
+            },
+            CheatRule {
+                name: "only_js",
+                regex: Regex::new(r"\b(?:it|test|describe)\.only\s*\(").unwrap(),
+            },
+            CheatRule {
+                name: "skip_python",
+                regex: Regex::new(r"@pytest\.mark\.(?:skip|xfail)\b|@unittest\.skip\b").unwrap(),
+            },
+            CheatRule {
+                name: "skipif_python",
+                regex: Regex::new(r"@pytest\.mark\.skipif\b").unwrap(),
+            },
+            CheatRule {
+                name: "skip_pytest_call",
+                regex: Regex::new(r"\bpytest\.skip\s*\(").unwrap(),
+            },
+            CheatRule {
+                name: "ignore_rust",
+                regex: Regex::new(r"#\[\s*ignore\b").unwrap(),
+            },
+            CheatRule {
+                name: "skip_go",
+                regex: Regex::new(r"\bt\.Skip(?:f|Now)?\s*\(").unwrap(),
+            },
+            CheatRule {
+                name: "disabled_jvm",
+                regex: Regex::new(r"@(?:Disabled|Ignore)\b").unwrap(),
+            },
+            CheatRule {
+                name: "disabled_gtest",
+                regex: Regex::new(r"\bDISABLED_\w+").unwrap(),
+            },
+            CheatRule {
+                name: "skip_gtest",
+                regex: Regex::new(r"\bGTEST_SKIP\s*\(").unwrap(),
+            },
+            CheatRule {
+                name: "skip_swift",
+                regex: Regex::new(r"\bXCTSkip(?:If)?\b").unwrap(),
+            },
+            CheatRule {
+                name: "skip_prop",
+                regex: Regex::new(r"\bskip\s*:\s*true\b").unwrap(),
+            },
+            CheatRule {
+                name: "hard_wait_playwright",
+                regex: Regex::new(r"\bwaitForTimeout\s*\(").unwrap(),
+            },
+            CheatRule {
+                name: "commented_assert",
+                regex: Regex::new(r"^\s*(?://|#)\s*(?:assert|assert_eq!|assert_ne!|expect\s*\(|self\.assert)").unwrap(),
+            },
+            CheatRule {
+                name: "trivial_assert_true",
+                regex: Regex::new(r"\b(?:assert\s+True\b|assert!\(\s*true\s*\)|expect\(\s*true\s*\)\.toBe\(\s*true\s*\))").unwrap(),
+            },
+            CheatRule {
+                name: "trivial_assert_swift",
+                regex: Regex::new(r"\bXCTAssertTrue\s*\(\s*true\s*\)").unwrap(),
+            },
+            CheatRule {
+                name: "empty_test_js",
+                regex: Regex::new(r"\b(?:it|test)\s*\([^)]*,\s*(?:async\s*)?\(\s*\)\s*=>\s*\{\s*\}").unwrap(),
+            },
+            CheatRule {
+                name: "empty_test_py",
+                regex: Regex::new(r"def\s+test_[a-zA-Z0-9_]+\s*\([^)]*\)\s*:\s*pass\b").unwrap(),
+            },
+        ]
+    })
+}
+
+fn is_exempt_conditional_skipif(line: &str) -> bool {
+    static SKIPIF_ARGS_RE: OnceLock<Regex> = OnceLock::new();
+    static REASON_RE: OnceLock<Regex> = OnceLock::new();
+    let args_re = SKIPIF_ARGS_RE
+        .get_or_init(|| Regex::new(r"@pytest\.mark\.skipif\s*\((.+)\)").unwrap());
+    let reason_re =
+        REASON_RE.get_or_init(|| Regex::new(r#"reason\s*=\s*(?:"([^"]+)"|'([^']+)')"#).unwrap());
+
+    let Some(cap) = args_re.captures(line) else {
+        return false;
+    };
+    let inside = cap[1].trim();
+    let Some(rcap) = reason_re.captures(inside) else {
+        return false;
+    };
+    let reason_text = rcap
+        .get(1)
+        .or_else(|| rcap.get(2))
+        .map(|m| m.as_str().trim())
+        .unwrap_or("");
+    if reason_text.is_empty() {
+        return false;
+    }
+    let cond = inside
+        .split(',')
+        .next()
+        .unwrap_or("")
+        .trim();
+    !cond.is_empty() && cond != "True" && cond != "1"
+}
+
+fn assertion_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?:\b(?:assert_eq!|assert_ne!|assert!|assertEquals|assertTrue|assertFalse|assertRaises|assertThat\s*\(|shouldBe|assertIsDisplayed|coVerify|assert_almost_eq|assert_true|assert_false|assert_that|assert_eq|assert_ne|assert_allclose|assert_\w+|self\.assert\w+|assert\.\w+\(|Assert\.\w+\(|assert\b|expect\s*\(|require\.\w+\(|pytest\.raises|t\.(?:Fatal|Fatalf|Error|Errorf)\(|EXPECT_\w+|ASSERT_\w+|REQUIRE\s*\(|CHECK\s*\(|TEST_ASSERT_\w+|XCTAssert\w+)|#expect\s*\(|#require\s*\(|\.Should\(\))",
+        )
+        .unwrap()
+    })
+}
+
+fn param_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"@pytest\.mark\.parametrize|\b(?:test|it)\.each\s*\(|#\[rstest\]|proptest!|given\s*\(|fc\.assert\s*\(|for\s+\w+\s+in\s+(?:\[|&?\[|0\.\.|cases|matrix|variants)",
+        )
+        .unwrap()
+    })
+}
+
+fn case_row_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^\s*[\(\[]\s*[^/\n#].*[\)\]]\s*,?\s*$").unwrap())
+}
+
+pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheatViolation> {
+    let mut violations = Vec::new();
+    let rules = cheat_rules();
+    let in_rust_scanner_self =
+        file_label.ends_with("src/scanner.rs") || file_label.ends_with("scanner.rs");
+    if in_rust_scanner_self {
+        return violations;
+    }
+
+    for (idx, line) in content.lines().enumerate() {
+        let trimmed = line.trim();
+        for rule in rules {
+            // Skip ordinary doc/comment lines except explicit commented_assert rule.
+            if rule.name != "commented_assert"
+                && (trimmed.starts_with("//") || trimmed.starts_with('#') || trimmed.starts_with('*'))
+            {
+                // Keep #[ignore] which starts with #[
+                if !trimmed.starts_with("#[") {
+                    continue;
+                }
+            }
+            // Skip pure string-literal fixtures (e.g. negative tests feeding cheat snippets as strings).
+            if rule.name != "commented_assert"
+                && (trimmed.starts_with('"')
+                    || trimmed.starts_with("r#\"")
+                    || trimmed.starts_with('\''))
+            {
+                continue;
+            }
+            // Anchor Rust #[ignore] so it only matches real attribute position, not embedded strings.
+            if rule.name == "ignore_rust" && !trimmed.starts_with("#[") {
+                continue;
+            }
+            if rule.regex.is_match(line) {
+                if rule.name == "skipif_python" && is_exempt_conditional_skipif(line) {
+                    continue;
+                }
+                violations.push(AntiCheatViolation {
+                    file: file_label.to_string(),
+                    line: idx + 1,
+                    rule: rule.name.to_string(),
+                    snippet: trimmed.chars().take(120).collect(),
+                });
+            }
+        }
+    }
+    violations
+}
+
+/// Scans inline `#[cfg(test)]` sections inside `src/*.rs` files while preserving 1-based line numbers.
+pub fn scan_inline_rust_tests_content(file_label: &str, content: &str) -> Vec<AntiCheatViolation> {
+    if file_label.ends_with("src/scanner.rs") || file_label.ends_with("scanner.rs") {
+        return Vec::new();
+    }
+    let Some(start_idx) = content.lines().position(|l| l.contains("#[cfg(test)]")) else {
+        return Vec::new();
+    };
+    let mut masked = String::with_capacity(content.len());
+    for (idx, line) in content.lines().enumerate() {
+        if idx >= start_idx {
+            masked.push_str(line);
+        }
+        masked.push('\n');
+    }
+    scan_content_anti_cheat(file_label, &masked)
+}
+
+pub fn count_assertions(content: &str) -> usize {
+    let re = assertion_regex();
+    content
+        .lines()
+        .filter(|l| {
+            let t = l.trim();
+            !t.starts_with("//") && !t.starts_with('#') && !t.starts_with("/*") && !t.starts_with('*')
+        })
+        .map(|l| re.find_iter(l).count())
+        .sum()
+}
+
+pub fn count_variants(content: &str, assertions: usize) -> usize {
+    let has_param = param_regex().is_match(content);
+    let table_rows = content
+        .lines()
+        .filter(|l| {
+            let t = l.trim();
+            !t.starts_with("//")
+                && !t.starts_with('#')
+                && !t.starts_with("use ")
+                && case_row_regex().is_match(l)
+        })
+        .count();
+
+    if has_param {
+        let base = table_rows.max(assertions);
+        if content.contains("proptest!") || content.contains("fc.assert") || content.contains("given(") {
+            base.max(100)
+        } else {
+            base.max(2)
+        }
+    } else {
+        assertions.max(table_rows.min(assertions))
+    }
+}
+
+pub fn detect_facets(content: &str) -> Vec<Facet> {
+    static HAPPY_RE: OnceLock<Regex> = OnceLock::new();
+    static BOUNDARY_RE: OnceLock<Regex> = OnceLock::new();
+    static NEGATIVE_RE: OnceLock<Regex> = OnceLock::new();
+    static STATE_ORDER_RE: OnceLock<Regex> = OnceLock::new();
+    static HAZARD_RE: OnceLock<Regex> = OnceLock::new();
+    static INVARIANT_RE: OnceLock<Regex> = OnceLock::new();
+
+    let happy_re = HAPPY_RE.get_or_init(|| {
+        Regex::new(r"(?:^|[^a-z0-9])(?:happy|valid|normal|success|ok|pass|passed)(?:$|[^a-z0-9])")
+            .unwrap()
+    });
+    let boundary_re = BOUNDARY_RE.get_or_init(|| {
+        Regex::new(
+            r"(?:^|[^a-z0-9])(?:boundary|empty|zero|max|min|overflow|unicode|edge)(?:$|[^a-z0-9])",
+        )
+        .unwrap()
+    });
+    let negative_re = NEGATIVE_RE.get_or_init(|| {
+        Regex::new(
+            r"(?:^|[^a-z0-9])(?:negative|invalid|error|reject|deny|panic|fail|failed|timeout|malformed)(?:$|[^a-z0-9])|(?:^|[^a-z0-9])err\s*\(",
+        )
+        .unwrap()
+    });
+    let state_re = STATE_ORDER_RE.get_or_init(|| {
+        Regex::new(
+            r"(?:^|[^a-z0-9])(?:state_order|out_of_order|sequence_order|reorder|idempotent|idempotency|state|repeat|repeated|sequence|replay|concurrent|race)(?:$|[^a-z0-9])",
+        )
+        .unwrap()
+    });
+    let hazard_re = HAZARD_RE.get_or_init(|| {
+        Regex::new(
+            r"(?:^|[^a-z0-9])(?:repaint|lookahead|slippage|checksum|xss|auth|sql|leak|anti_cheat|cheat|hazard|fuzz)(?:$|[^a-z0-9])",
+        )
+        .unwrap()
+    });
+    let invariant_re = INVARIANT_RE.get_or_init(|| {
+        Regex::new(
+            r"(?:^|[^a-z0-9])(?:invariant|conserve|conservation|round_trip|roundtrip|monotonic|monotone|ratchet|proptest|deterministic|determinism|shrink)(?:$|[^a-z0-9])",
+        )
+        .unwrap()
+    });
+
+    let lower = content.to_lowercase();
+    let mut facets = BTreeSet::new();
+
+    if happy_re.is_match(&lower) {
+        facets.insert(Facet::Happy);
+    }
+    if boundary_re.is_match(&lower) {
+        facets.insert(Facet::Boundary);
+    }
+    if negative_re.is_match(&lower) {
+        facets.insert(Facet::Negative);
+    }
+    if state_re.is_match(&lower) {
+        facets.insert(Facet::StateOrder);
+    }
+    if hazard_re.is_match(&lower) {
+        facets.insert(Facet::DomainHazard);
+    }
+    if invariant_re.is_match(&lower) {
+        facets.insert(Facet::Invariant);
+    }
+
+    facets.into_iter().collect()
+}
+
+pub fn scan_test_file(project_root: &Path, path: &Path) -> anyhow::Result<ScanReport> {
+    let bytes = fs::read(path)?;
+    let sha256 = sha256_bytes(&bytes);
+    let content = String::from_utf8_lossy(&bytes);
+    let rel = normalize_rel_path(project_root, path);
+    let assertions = count_assertions(&content);
+    let variants = count_variants(&content, assertions);
+    let facets_detected = detect_facets(&content);
+    let violations = scan_content_anti_cheat(&rel, &content);
+    Ok(ScanReport {
+        file: rel,
+        assertions,
+        variants,
+        facets_detected,
+        violations,
+        sha256,
+    })
+}
+
+pub fn is_ignored_dir(name: &str) -> bool {
+    matches!(
+        name,
+        "target" | "node_modules" | ".git" | ".testlab" | "dist" | "build" | "__pycache__" | ".venv" | "venv" | ".gradle"
+    )
+}
+
+pub fn is_test_file(path: &Path) -> bool {
+    let s = path.to_string_lossy().replace('\\', "/").to_lowercase();
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    s.contains("/tests/")
+        || s.contains("/test/")
+        || s.contains("/__tests__/")
+        || name.starts_with("test_")
+        || name.ends_with("_test.rs")
+        || name.ends_with("_test.go")
+        || name.ends_with("_test.py")
+        || name.ends_with("_test.dart")
+        || name.ends_with("_test.cpp")
+        || name.ends_with("_test.rego")
+        || name.ends_with(".test.ts")
+        || name.ends_with(".test.tsx")
+        || name.ends_with(".test.js")
+        || name.ends_with(".test.mjs")
+        || name.ends_with(".test.cjs")
+        || name.ends_with(".spec.ts")
+        || name.ends_with(".spec.tsx")
+        || name.ends_with(".spec.js")
+        || name.ends_with(".spec.mjs")
+        || name.ends_with(".spec.cjs")
+        || name.ends_with(".cy.ts")
+        || name.ends_with("test.kt")
+        || name.ends_with("tests.kt")
+        || name.ends_with("test.java")
+        || name.ends_with("tests.swift")
+        || name.ends_with("tests.cs")
+        || name.ends_with(".bats")
+        || name.ends_with(".tftest.hcl")
+}
+
+pub fn is_source_ext(ext: &str) -> bool {
+    matches!(
+        ext,
+        "rs" | "py"
+            | "ts"
+            | "tsx"
+            | "js"
+            | "jsx"
+            | "mjs"
+            | "cjs"
+            | "go"
+            | "java"
+            | "kt"
+            | "kts"
+            | "c"
+            | "cpp"
+            | "h"
+            | "hpp"
+            | "cs"
+            | "swift"
+            | "dart"
+            | "gd"
+            | "tf"
+            | "hcl"
+            | "rego"
+            | "sh"
+            | "sql"
+            | "vue"
+            | "svelte"
+            | "mq4"
+            | "mq5"
+            | "pine"
+    )
+}
+
+pub fn detect_project_profile(project_root: &Path) -> ProjectProfile {
+    let mut languages = BTreeSet::new();
+    let mut frameworks = BTreeSet::new();
+    let mut source_files = 0usize;
+    let mut source_loc = 0usize;
+    let mut test_files = 0usize;
+
+    if project_root.join("Cargo.toml").is_file() {
+        languages.insert("rust".to_string());
+        frameworks.insert("cargo-test".to_string());
+    }
+    if project_root.join("package.json").is_file() {
+        languages.insert("javascript/typescript".to_string());
+        if let Ok(pkg) = fs::read_to_string(project_root.join("package.json")) {
+            let l = pkg.to_lowercase();
+            if l.contains("vitest") {
+                frameworks.insert("vitest".to_string());
+            }
+            if l.contains("jest") {
+                frameworks.insert("jest".to_string());
+            }
+            if l.contains("playwright") {
+                frameworks.insert("playwright".to_string());
+            }
+            if l.contains("cypress") {
+                frameworks.insert("cypress".to_string());
+            }
+            if l.contains("node --test") {
+                frameworks.insert("node-test".to_string());
+            }
+        }
+    }
+    if project_root.join("pyproject.toml").is_file()
+        || project_root.join("requirements.txt").is_file()
+        || project_root.join("pytest.ini").is_file()
+    {
+        languages.insert("python".to_string());
+        frameworks.insert("pytest".to_string());
+    }
+    if project_root.join("go.mod").is_file() {
+        languages.insert("go".to_string());
+        frameworks.insert("go-test".to_string());
+    }
+    if project_root.join("build.gradle.kts").is_file()
+        || project_root.join("build.gradle").is_file()
+        || project_root.join("app/build.gradle.kts").is_file()
+        || project_root.join("app/build.gradle").is_file()
+    {
+        languages.insert("kotlin/java".to_string());
+        frameworks.insert("gradle-test".to_string());
+    }
+    if project_root.join("Package.swift").is_file() {
+        languages.insert("swift".to_string());
+        frameworks.insert("xctest".to_string());
+    }
+    if project_root.join("pubspec.yaml").is_file() {
+        languages.insert("dart".to_string());
+        frameworks.insert("flutter-test".to_string());
+    }
+    if project_root.join("project.godot").is_file() {
+        languages.insert("gdscript".to_string());
+        frameworks.insert("gut".to_string());
+    }
+    if project_root.join("CMakeLists.txt").is_file() {
+        languages.insert("c/c++".to_string());
+        if let Ok(cm) = fs::read_to_string(project_root.join("CMakeLists.txt")) {
+            let l = cm.to_lowercase();
+            if l.contains("gtest") || l.contains("googletest") {
+                frameworks.insert("gtest".to_string());
+            } else if l.contains("catch2") {
+                frameworks.insert("catch2".to_string());
+            } else {
+                frameworks.insert("ctest".to_string());
+            }
+        }
+    }
+
+    for entry in WalkDir::new(project_root)
+        .into_iter()
+        .filter_entry(|e| {
+            let name = e.file_name().to_string_lossy();
+            !(e.file_type().is_dir() && is_ignored_dir(&name))
+        })
+        .flatten()
+    {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let p = entry.path();
+        let file_name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("");
+        let ext = p
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+
+        if ext == "csproj" || ext == "sln" {
+            languages.insert("csharp".into());
+            frameworks.insert("dotnet-test".into());
+            continue;
+        }
+        if file_name == "Package.swift" {
+            languages.insert("swift".into());
+            frameworks.insert("xctest".into());
+            continue;
+        }
+
+        if !is_source_ext(&ext) {
+            continue;
+        }
+        match ext.as_str() {
+            "rs" => {
+                languages.insert("rust".into());
+                frameworks.insert("cargo-test".into());
+            }
+            "py" => {
+                languages.insert("python".into());
+            }
+            "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" => {
+                languages.insert("javascript/typescript".into());
+            }
+            "go" => {
+                languages.insert("go".into());
+                frameworks.insert("go-test".into());
+            }
+            "kt" | "kts" | "java" => {
+                languages.insert("kotlin/java".into());
+            }
+            "c" | "cpp" | "h" | "hpp" => {
+                languages.insert("c/c++".into());
+            }
+            "cs" => {
+                languages.insert("csharp".into());
+                frameworks.insert("dotnet-test".into());
+            }
+            "swift" => {
+                languages.insert("swift".into());
+                frameworks.insert("xctest".into());
+            }
+            "dart" => {
+                languages.insert("dart".into());
+                frameworks.insert("flutter-test".into());
+            }
+            "gd" => {
+                languages.insert("gdscript".into());
+            }
+            "tf" | "hcl" => {
+                languages.insert("terraform".into());
+                if file_name.to_lowercase().ends_with(".tftest.hcl") {
+                    frameworks.insert("terraform-test".into());
+                }
+            }
+            "sh" => {
+                languages.insert("shell".into());
+            }
+            "mq4" | "mq5" | "pine" => {
+                languages.insert("trading-script".into());
+            }
+            _ => {}
+        }
+        if is_test_file(p) {
+            test_files += 1;
+            if ext == "bats" {
+                frameworks.insert("bats".into());
+            } else if ext == "py" {
+                frameworks.insert("pytest".into());
+            } else if matches!(ext.as_str(), "js" | "mjs" | "cjs" | "ts") {
+                if let Ok(content) = fs::read_to_string(p) {
+                    if content.contains("node:test")
+                        || (content.contains("describe(")
+                            && content.contains("it(")
+                            && content.contains("assert."))
+                    {
+                        frameworks.insert("node-test".into());
+                    }
+                }
+            }
+        } else {
+            source_files += 1;
+            if let Ok(content) = fs::read_to_string(p) {
+                source_loc += content.lines().filter(|l| !l.trim().is_empty()).count();
+            }
+        }
+    }
+
+    if frameworks.is_empty() {
+        frameworks.insert("generic".to_string());
+    }
+
+    ProjectProfile {
+        languages: languages.into_iter().collect(),
+        test_frameworks: frameworks.into_iter().collect(),
+        source_files,
+        source_loc,
+        test_files,
+    }
+}
+
+pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
+    let has_lang = |k: &str| profile.languages.iter().any(|l| l.contains(k));
+
+    let mut rel_paths: Vec<String> = Vec::new();
+    let mut dep_blob = String::new();
+    let mut pkg_json_blob = String::new();
+
+    for entry in WalkDir::new(project_root)
+        .max_depth(3)
+        .into_iter()
+        .filter_entry(|e| {
+            let name = e.file_name().to_string_lossy();
+            !(e.file_type().is_dir() && is_ignored_dir(&name))
+        })
+        .flatten()
+    {
+        let rel = normalize_rel_path(project_root, entry.path()).to_lowercase();
+        let fname = entry.file_name().to_string_lossy().to_lowercase();
+        rel_paths.push(rel.clone());
+
+        if entry.file_type().is_file() {
+            let is_dep_file = matches!(
+                fname.as_str(),
+                "pyproject.toml" | "requirements.txt" | "package.json" | "cargo.toml"
+            ) || fname.ends_with(".csproj")
+                || fname.ends_with(".sln");
+            if is_dep_file {
+                if let Ok(txt) = fs::read_to_string(entry.path()) {
+                    let low = txt.to_lowercase();
+                    if fname == "package.json" {
+                        pkg_json_blob.push_str(&low);
+                        pkg_json_blob.push('\n');
+                    }
+                    dep_blob.push_str(&low);
+                    dep_blob.push('\n');
+                }
+            }
+        }
+    }
+
+    let has_path = |needle: &str| rel_paths.iter().any(|p| p == needle || p.ends_with(&format!("/{needle}")));
+    let has_ext = |ext: &str| rel_paths.iter().any(|p| p.ends_with(ext));
+    let has_prefix = |pfx: &str| {
+        rel_paths.iter().any(|p| {
+            let base = p.rsplit('/').next().unwrap_or(p);
+            base.starts_with(pfx)
+        })
+    };
+    let has_dep = |kw: &str| dep_blob.contains(kw);
+    let has_any_dep = |kws: &[&str]| kws.iter().any(|k| dep_blob.contains(k));
+    let has_hint = |kws: &[&str]| {
+        kws.iter().any(|k| {
+            dep_blob.contains(k)
+                || rel_paths.iter().any(|p| {
+                    let base = p.rsplit('/').next().unwrap_or(p);
+                    base.contains(k) || p.contains(&format!("/{k}"))
+                })
+        })
+    };
+
+    // 1. Specialized quantitative trading
+    if has_lang("trading-script")
+        || has_path("indicator_lab")
+        || has_any_dep(&[
+            "vectorbt",
+            "backtrader",
+            "zipline",
+            "quantstats",
+            "ccxt",
+            "ta-lib",
+            "talib",
+            "metatrader5",
+            "freqtrade",
+            "nautilus_trader",
+        ])
+    {
+        return "quant-trading".to_string();
+    }
+
+    // 2. 3D CAD / Blender
+    if has_path("blender_manifest.toml")
+        || has_ext(".blend")
+        || has_any_dep(&["bpy", "bmesh", "bl_info", "mathutils", "cadquery", "build123d", "trimesh", "opencascade"])
+    {
+        return "3d-cad-blender".to_string();
+    }
+
+    // 3. Robotics & Control
+    if (has_path("package.xml") && (has_path("cmakelists.txt") || has_any_dep(&["rclpy", "rclcpp"])))
+        || has_any_dep(&[
+            "rclpy",
+            "rclcpp",
+            "ros2",
+            "tf2",
+            "colcon",
+            "ros_gz_bridge",
+            "ament_cmake_gtest",
+            "launch_testing",
+            "moveit",
+            "px4",
+            "ardupilot",
+            "pybullet",
+            "mujoco",
+            "urdf",
+        ])
+    {
+        return "robotics-control".to_string();
+    }
+
+    // 4. Embedded Gateway / IoT
+    if has_path("platformio.ini")
+        || has_path("sdkconfig")
+        || has_path("prj.conf")
+        || has_path("unity.h")
+        || has_ext(".ioc")
+        || has_any_dep(&[
+            "pymodbus",
+            "modbus",
+            "mqtt",
+            "socketcan",
+            "crc16",
+            "boofuzz",
+            "pyserial",
+            "canopen",
+            "python-can",
+            "can-fd",
+            "rs485",
+            "esp-idf",
+            "embassy-",
+            "stm32",
+            "freertos",
+        ])
+    {
+        return "embedded-gateway".to_string();
+    }
+
+    // 5. Game Dev
+    if has_path("project.godot")
+        || has_path("projectsettings")
+        || has_ext(".uproject")
+        || has_any_dep(&[
+            "gdunit4",
+            "unity.testtools",
+            "pygame",
+            "panda3d",
+            "ursina",
+            "bevy",
+            "macroquad",
+            "phaser",
+            "pixi.js",
+        ])
+    {
+        return "game-dev".to_string();
+    }
+
+    // 6. Mobile iOS (prioritize RN + ios/Podfile over web-app)
+    let has_ios_podfile = has_path("ios/podfile") || has_path("podfile");
+    let is_react_native = pkg_json_blob.contains("react-native");
+    if has_path("package.swift")
+        || has_ext(".xcodeproj")
+        || has_ext(".xcworkspace")
+        || (is_react_native && has_ios_podfile)
+        || has_ios_podfile
+        || has_path("pubspec.yaml")
+        || has_any_dep(&["maestro", "detox", "patrol", "xctest"])
+    {
+        return "mobile-ios".to_string();
+    }
+
+    // 7. Mobile Android
+    if has_path("app/build.gradle.kts")
+        || has_path("app/build.gradle")
+        || has_path("androidmanifest.xml")
+        || has_path("build.gradle.kts")
+        || has_path("build.gradle")
+        || has_any_dep(&["roborazzi", "macrobenchmark", "androidx.tv", "composeapp"])
+    {
+        return "mobile-android".to_string();
+    }
+
+    // 8. Desktop Windows / Cross-platform Desktop
+    if has_path("tauri.conf.json")
+        || has_path("src-tauri")
+        || pkg_json_blob.contains("\"electron\"")
+        || has_any_dep(&[
+            "microsoft.windowsdesktop.app",
+            "wpf",
+            "winforms",
+            "winui",
+            "avalonia",
+            "flaui",
+            "pywinauto",
+            "pywin32",
+            "pyqt5",
+            "pyqt6",
+            "pyside6",
+        ])
+    {
+        return "desktop-windows".to_string();
+    }
+
+    // 9. Specialized vertical domains (deps/markers/filenames synced across all 26 adapters)
+    if has_hint(&[
+        "fhir",
+        "fhir.resources",
+        "hl7",
+        "hl7v2",
+        "hl7apy",
+        "loinc",
+        "snomed",
+        "ucum",
+        "pydicom",
+        "nibabel",
+        "dicom",
+        "cdshooks",
+        "synthea",
+        "icd10",
+        "hipaa",
+        "openemr",
+    ]) {
+        return "healthcare-clinical".to_string();
+    }
+    if has_hint(&[
+        "biopython",
+        "rdkit",
+        "scanpy",
+        "anndata",
+        "pysam",
+        "biotite",
+        "mdanalysis",
+        "nextflow",
+        "snakemake",
+        "fasta",
+        "cfr_part_11",
+        "elisa",
+        "assay",
+        "clinical_trial",
+        "ic50",
+    ]) || has_ext(".fasta")
+        || has_ext(".vcf")
+    {
+        return "biotech-pharma".to_string();
+    }
+    if has_hint(&[
+        "agritech",
+        "precision_ag",
+        "bill_of_materials",
+        "lot_traceability",
+        "fefo",
+        "scada",
+        "oee",
+        "cold_chain",
+        "yield_loss",
+        "harvest",
+        "milling_batch",
+        "opcua",
+        "opc-ua",
+        "isa95",
+        "soil_sensor",
+    ]) {
+        return "agri-manufacturing".to_string();
+    }
+    if has_hint(&[
+        "beancount",
+        "hledger",
+        "iso20022",
+        "iso4217",
+        "double_entry",
+        "journal_entry",
+        "idempotency_key",
+        "tigerbeetle",
+        "reconciliation",
+        "reconcil",
+        "chargeback",
+        "xero",
+        "quickbooks",
+    ]) {
+        return "fintech-accounting".to_string();
+    }
+    if has_hint(&[
+        "tax_audit",
+        "vat_return",
+        "e_invoice",
+        "hoa_don_dien_tu",
+        "withholding_tax",
+        "tax_bracket",
+        "xbrl",
+        "saf_t",
+        "nexus_tax",
+        "avalara",
+        "taxjar",
+        "tax_engine",
+    ]) {
+        return "tax-audit".to_string();
+    }
+    if has_hint(&[
+        "claim_adjudication",
+        "underwriting",
+        "actuarial",
+        "policy_admin",
+        "policy_endorsement",
+        "subrogation",
+        "loss_run",
+        "reinsurance",
+        "deductible",
+        "coinsurance",
+        "solvency",
+        "loss_ratio",
+    ]) {
+        return "insurance-claims".to_string();
+    }
+    if has_hint(&[
+        "legal_contract",
+        "docusign",
+        "e_signature",
+        "contract_lifecycle",
+        "clause_extraction",
+        "contract_review",
+        "redline",
+        "indemnity",
+        "smart_contract_legal",
+        "lexnlp",
+    ]) {
+        return "legal-contracts".to_string();
+    }
+    if has_hint(&[
+        "shopify",
+        "woocommerce",
+        "medusa",
+        "saleor",
+        "shippo",
+        "easypost",
+        "waybill",
+        "fulfillment",
+        "promo_code",
+    ]) {
+        return "ecommerce-logistics".to_string();
+    }
+    if has_hint(&[
+        "scorm",
+        "xapi",
+        "moodle",
+        "canvas_lms",
+        "openedx",
+        "gradebook",
+        "grading_rubric",
+        "quiz_attempt",
+        "quiz_engine",
+        "question_bank",
+        "certificate_issuer",
+    ]) {
+        return "edtech-lms".to_string();
+    }
+    if has_hint(&[
+        "ffmpeg",
+        "moviepy",
+        "gstreamer",
+        "transcode",
+        "widevine",
+        "fairplay",
+        "whisper",
+    ]) || has_ext(".m3u8")
+        || has_ext(".mpd")
+    {
+        return "media-content".to_string();
+    }
+    if has_path("tests/security")
+        || has_hint(&[
+            "scapy",
+            "pwntools",
+            "yara",
+            "pyjwt",
+            "aes-gcm",
+            "wycheproof",
+            "semgrep",
+            "bandit",
+            "trivy",
+            "impacket",
+            "mitmproxy",
+            "owasp",
+            "fuzz_target",
+        ])
+    {
+        return "cybersecurity".to_string();
+    }
+
+    // 10. AI Agent / LLM
+    if has_path("promptfooconfig.yaml")
+        || has_path("prompts")
+        || project_root.join("mcp_config.json").is_file()
+        || has_any_dep(&[
+            "deepeval",
+            "ragas",
+            "@modelcontextprotocol/sdk",
+            "openai",
+            "anthropic",
+            "langchain",
+            "langgraph",
+            "llamaindex",
+            "llama-index",
+            "autogen",
+            "crewai",
+            "pydantic-ai",
+            "dspy",
+            "vllm",
+        ])
+    {
+        return "ai-agent-llm".to_string();
+    }
+
+    // 11. Data / ML
+    if has_path("dbt_project.yml")
+        || has_path("great_expectations")
+        || has_any_dep(&[
+            "pandera",
+            "deepchecks",
+            "evidently",
+            "pytorch",
+            "torch",
+            "tensorflow",
+            "scikit-learn",
+            "sklearn",
+            "xgboost",
+            "lightgbm",
+            "catboost",
+            "optuna",
+            "polars",
+            "pyspark",
+            "dagster",
+            "prefect",
+            "mlflow",
+        ])
+        || (has_dep("pandas") && has_dep("numpy"))
+    {
+        return "data-ml".to_string();
+    }
+
+    // 12. DevOps / Infra
+    if has_prefix("dockerfile")
+        || has_path("chart.yaml")
+        || has_path("kustomization.yaml")
+        || has_path("terragrunt.hcl")
+        || has_path("pulumi.yaml")
+        || has_ext(".tf")
+        || has_ext(".tftest.hcl")
+        || has_ext(".rego")
+        || has_any_dep(&["terratest", "conftest", "kyverno", "pulumi", "ansible", "cdk8s", "aws-cdk"])
+    {
+        return "devops-infra".to_string();
+    }
+
+    // 13. Web App vs Backend API vs Node CLI
+    let is_frontend_web = has_prefix("vite.config.")
+        || has_prefix("next.config.")
+        || has_prefix("nuxt.config.")
+        || has_prefix("svelte.config.")
+        || has_prefix("astro.config.")
+        || has_prefix("playwright.config.")
+        || has_prefix("cypress.config.")
+        || (!pkg_json_blob.is_empty()
+            && [
+                "\"next\"",
+                "\"react\"",
+                "\"vue\"",
+                "\"nuxt\"",
+                "\"svelte\"",
+                "\"@angular/core\"",
+                "\"astro\"",
+                "\"vite\"",
+                "\"@remix-run",
+                "\"tailwindcss\"",
+                "\"playwright\"",
+            ]
+            .iter()
+            .any(|k| pkg_json_blob.contains(k)));
+
+    if is_frontend_web {
+        return "web-app".to_string();
+    }
+
+    if has_path("openapi.yaml")
+        || has_path("openapi.json")
+        || has_path("alembic.ini")
+        || has_path("prisma")
+        || has_path("migrations")
+        || has_any_dep(&[
+            "schemathesis",
+            "testcontainers",
+            "fastapi",
+            "flask",
+            "django",
+            "starlette",
+            "\"express\"",
+            "\"@nestjs/core\"",
+            "\"hono\"",
+            "\"fastify\"",
+            "actix-web",
+            "axum",
+            "rocket",
+            "gin-gonic",
+            "microsoft.aspnetcore",
+        ])
+    {
+        return "backend-api".to_string();
+    }
+
+    if !pkg_json_blob.is_empty() && pkg_json_blob.contains("\"bin\"") {
+        return "generic-cli".to_string();
+    }
+
+    if has_path("package.json") {
+        return "web-app".to_string();
+    }
+    if has_lang("python") {
+        return "python-core".to_string();
+    }
+    if has_lang("rust") || has_lang("go") {
+        return "generic-cli".to_string();
+    }
+    "generic-cli".to_string()
+}
+
+/// Infers module scope for a discovered test file so baseline tests in `tests/` map to
+/// a matched source file under `src/` or `"*"` rather than `"tests"`.
+pub fn infer_scope(project_root: &Path, rel_file: &str) -> String {
+    let norm = rel_file.replace('\\', "/");
+    let lower = norm.to_lowercase();
+    let is_top_test_dir = lower.starts_with("tests/")
+        || lower.starts_with("test/")
+        || lower.starts_with("__tests__/");
+
+    if is_top_test_dir {
+        let fname = Path::new(&norm)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("");
+        let no_ext = fname.split('.').next().unwrap_or("");
+        let stem = no_ext
+            .trim_start_matches("test_")
+            .trim_end_matches("_test")
+            .trim_end_matches("Tests")
+            .trim_end_matches("Test")
+            .trim_end_matches("_tests");
+
+        if !stem.is_empty() && project_root.join("src").is_dir() {
+            let mut matched = Vec::new();
+            for entry in WalkDir::new(project_root.join("src"))
+                .max_depth(3)
+                .into_iter()
+                .flatten()
+            {
+                if entry.file_type().is_file() {
+                    if let Some(s) = entry.path().file_stem().and_then(|x| x.to_str()) {
+                        if s.eq_ignore_ascii_case(stem) {
+                            matched.push(normalize_rel_path(project_root, entry.path()));
+                        }
+                    }
+                }
+            }
+            if matched.len() == 1 {
+                return matched.into_iter().next().unwrap();
+            }
+        }
+        return "*".to_string();
+    }
+
+    if let Some((parent, _)) = norm.rsplit_once('/') {
+        if !parent.is_empty() {
+            return format!("{parent}/");
+        }
+    }
+    "*".to_string()
+}
+
+struct OptRule {
+    name: &'static str,
+    regex: Regex,
+    advice: &'static str,
+    in_loop_only: bool,
+}
+
+fn optimization_rules() -> &'static [OptRule] {
+    static RULES: OnceLock<Vec<OptRule>> = OnceLock::new();
+    RULES.get_or_init(|| {
+        vec![
+            OptRule {
+                name: "pandas_iterrows",
+                regex: Regex::new(r"\.iterrows\s*\(").unwrap(),
+                advice: "Replace .iterrows() with vectorized Pandas/NumPy operations (10-100x faster)",
+                in_loop_only: false,
+            },
+            OptRule {
+                name: "pandas_apply_axis1",
+                regex: Regex::new(r"\.apply\s*\([^)]*axis\s*=\s*1").unwrap(),
+                advice: "Avoid .apply(..., axis=1); prefer vectorized arithmetic, np.where, or Polars",
+                in_loop_only: false,
+            },
+            OptRule {
+                name: "python_sleep",
+                regex: Regex::new(r"\btime\.sleep\s*\(").unwrap(),
+                advice: "Replace blocking time.sleep() with event sync, mock clock, or async sleep",
+                in_loop_only: false,
+            },
+            OptRule {
+                name: "quant_lookahead_risk",
+                regex: Regex::new(r"\bshift\s*\(\s*-|center\s*=\s*True\b").unwrap(),
+                advice: "Potential lookahead bias (shift(-n) / center=True) — verify strict causality",
+                in_loop_only: false,
+            },
+            OptRule {
+                name: "js_await_in_loop",
+                regex: Regex::new(r"\bawait\s+").unwrap(),
+                advice: "Sequential await inside loop — batch independent calls with Promise.all()",
+                in_loop_only: true,
+            },
+            OptRule {
+                name: "js_deep_clone_json",
+                regex: Regex::new(r"JSON\.parse\s*\(\s*JSON\.stringify\s*\(").unwrap(),
+                advice: "Replace JSON.parse(JSON.stringify()) with structuredClone() to avoid serialization overhead",
+                in_loop_only: false,
+            },
+            OptRule {
+                name: "playwright_hard_wait",
+                regex: Regex::new(r"\bwaitForTimeout\s*\(").unwrap(),
+                advice: "Replace hard waitForTimeout() with web-first assertions/locators (cuts flakiness & test time)",
+                in_loop_only: false,
+            },
+            OptRule {
+                name: "rust_clone_in_loop",
+                regex: Regex::new(r"\.clone\s*\(").unwrap(),
+                advice: "Consider borrowing (&T) or reusing buffer outside loop instead of cloning per iteration",
+                in_loop_only: true,
+            },
+            OptRule {
+                name: "rust_regex_uncomp",
+                regex: Regex::new(r"\bRegex::new\s*\(").unwrap(),
+                advice: "Cache Regex::new() via OnceLock/LazyLock if called repeatedly",
+                in_loop_only: false,
+            },
+            OptRule {
+                name: "sql_select_star",
+                regex: Regex::new(r"(?i)\bSELECT\s+\*\s+FROM\b").unwrap(),
+                advice: "Avoid SELECT * — project only needed columns to cut IO and bandwidth",
+                in_loop_only: false,
+            },
+        ]
+    })
+}
+
+/// Scans recently edited source files for concrete post-test optimization opportunities.
+/// Returns at most 4 concise, high-signal hints (`file:line — recommendation`).
+pub fn scan_optimization_hotspots(project_root: &Path, rel_files: &[String]) -> Vec<String> {
+    let mut hints = Vec::new();
+    let rules = optimization_rules();
+    let loop_re = Regex::new(r"^\s*(?:for|while|loop)\b").unwrap();
+
+    for rel in rel_files {
+        if hints.len() >= 4 {
+            break;
+        }
+        let norm = rel.replace('\\', "/");
+        if norm.ends_with("src/scanner.rs") || norm.ends_with("scanner.rs") {
+            continue;
+        }
+        let p = project_root.join(rel);
+        let Ok(content) = fs::read_to_string(&p) else {
+            continue;
+        };
+        let has_oncelock = content.contains("OnceLock") || content.contains("LazyLock");
+        let mut loop_depth: i32 = 0;
+
+        for (idx, line) in content.lines().enumerate() {
+            if hints.len() >= 4 {
+                break;
+            }
+            let trimmed = line.trim();
+            if trimmed.starts_with("//") || trimmed.starts_with('#') || trimmed.starts_with('*') {
+                continue;
+            }
+            if loop_re.is_match(line) {
+                loop_depth = loop_depth.saturating_add(1);
+            }
+            for rule in rules {
+                if rule.in_loop_only && loop_depth == 0 {
+                    continue;
+                }
+                if rule.name == "rust_regex_uncomp" && has_oncelock {
+                    continue;
+                }
+                if rule.regex.is_match(line) {
+                    hints.push(format!("{norm}:{} — {}", idx + 1, rule.advice));
+                    break;
+                }
+            }
+            if loop_depth > 0 {
+                let closes = trimmed.matches('}').count() as i32;
+                if closes > 0 {
+                    loop_depth = (loop_depth - closes).max(0);
+                }
+            }
+        }
+    }
+    hints
+}
+
+pub fn discover_test_files(project_root: &Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    for entry in WalkDir::new(project_root)
+        .into_iter()
+        .filter_entry(|e| {
+            let name = e.file_name().to_string_lossy();
+            !(e.file_type().is_dir() && is_ignored_dir(&name))
+        })
+        .flatten()
+    {
+        if entry.file_type().is_file() && is_test_file(entry.path()) {
+            files.push(entry.path().to_path_buf());
+        }
+    }
+    files.sort();
+    files
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anti_cheat_catches_skips_only_empty_and_commented_asserts() {
+        let js = r#"
+it.skip("disabled", () => {});
+describe.only("focused", () => {
+  test("empty", () => {});
+});
+// expect(a).toBe(1);
+"#;
+        let v = scan_content_anti_cheat("tests/app.test.ts", js);
+        let rules: Vec<&str> = v.iter().map(|x| x.rule.as_str()).collect();
+        assert!(rules.contains(&"skip_js"));
+        assert!(rules.contains(&"only_js"));
+        assert!(rules.contains(&"empty_test_js"));
+        assert!(rules.contains(&"commented_assert"));
+
+        let py = "@pytest.mark.skip(reason='later')\ndef test_x(): pass\nassert True\n";
+        let vp = scan_content_anti_cheat("tests/test_x.py", py);
+        let rp: Vec<&str> = vp.iter().map(|x| x.rule.as_str()).collect();
+        assert!(rp.contains(&"skip_python"));
+        assert!(rp.contains(&"empty_test_py"));
+        assert!(rp.contains(&"trivial_assert_true"));
+
+        let rs = "#[ignore]\nfn ignored() {}\n";
+        let vr = scan_content_anti_cheat("tests/x.rs", rs);
+        assert!(vr.iter().any(|x| x.rule == "ignore_rust"));
+
+        let fixture_literal = "\"#[ignore]\\nfn ignored() {}\"";
+        assert!(scan_content_anti_cheat("tests/meta.rs", fixture_literal).is_empty());
+    }
+
+    #[test]
+    fn optimization_hotspot_scanner_flags_real_bottlenecks_and_caps_at_4() {
+        let dir = std::env::temp_dir().join(format!("testlab_opt_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let py_file = dir.join("pipeline.py");
+        fs::write(
+            &py_file,
+            "for i, row in df.iterrows():\n    x = df.apply(f, axis=1)\n    time.sleep(0.1)\n    y = df.shift(-1)\n    q = 'SELECT * FROM ticks'\n",
+        )
+        .unwrap();
+        let hints = scan_optimization_hotspots(&dir, &["pipeline.py".to_string()]);
+        assert_eq!(hints.len(), 4);
+        assert!(hints.iter().any(|h| h.contains("iterrows")));
+        assert!(hints.iter().any(|h| h.contains("apply")));
+
+        let js_file = dir.join("api.ts");
+        fs::write(
+            &js_file,
+            "for (const id of ids) {\n  const r = await fetch(id);\n}\nconst copy = JSON.parse(JSON.stringify(obj));\n",
+        )
+        .unwrap();
+        let js_hints = scan_optimization_hotspots(&dir, &["api.ts".to_string()]);
+        assert!(js_hints.iter().any(|h| h.contains("Promise.all")));
+        assert!(js_hints.iter().any(|h| h.contains("structuredClone")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn variant_and_facet_detection_handles_shallow_and_rich_tests() {
+        let shallow = "fn test_ok() { assert_eq!(1, 1); }";
+        let a = count_assertions(shallow);
+        let v = count_variants(shallow, a);
+        assert_eq!(a, 1);
+        assert_eq!(v, 1);
+
+        // snake_case test names match cleanly, while password_order_error does NOT fake Happy or StateOrder
+        let poe = detect_facets("fn password_order_error() { assert_eq!(1, 1); }");
+        assert!(!poe.contains(&Facet::Happy) && !poe.contains(&Facet::StateOrder));
+        let snake = detect_facets("fn test_happy_path() {}\nfn test_boundary_zero() {}\nfn test_negative_amount() {}\nfn test_out_of_order_replay() {}");
+        assert!(snake.contains(&Facet::Happy));
+        assert!(snake.contains(&Facet::Boundary));
+        assert!(snake.contains(&Facet::Negative));
+        assert!(snake.contains(&Facet::StateOrder));
+
+        let rich = r#"
+@pytest.mark.parametrize("x,expected", [
+    (1, 2),
+    (0, 0),
+    (-1, -1),
+    (999999, 1000000),
+])
+def test_rich_matrix(x, expected):
+    # boundary negative state order invariant
+    assert fn(x) == expected
+    assert round_trip(x) == x
+"#;
+        let a2 = count_assertions(rich);
+        let v2 = count_variants(rich, a2);
+        let f2 = detect_facets(rich);
+        assert!(a2 >= 2);
+        assert!(v2 >= 4);
+        assert!(f2.contains(&Facet::Boundary));
+        assert!(f2.contains(&Facet::Negative));
+        assert!(f2.contains(&Facet::StateOrder));
+        assert!(f2.contains(&Facet::Invariant));
+    }
+
+    #[test]
+    fn multilang_assertions_skipif_exemption_and_deep_domain_detection() {
+        let dir = std::env::temp_dir().join(format!("testlab_scan_v12_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+
+        // Conditional skipif with non-empty reason is exempt; unconditional skipif(True) is flagged
+        let py = "@pytest.mark.skipif(sys.platform == 'win32', reason='POSIX only')\ndef test_unix():\n    self.assertEqual(1, 1)\n@pytest.mark.skipif(True, reason='lazy')\ndef test_bad():\n    pass\n";
+        let vp = scan_content_anti_cheat("tests/test_cond.py", py);
+        assert_eq!(vp.len(), 1);
+        assert_eq!(vp[0].rule, "skipif_python");
+
+        // Multi-language assertions
+        assert_eq!(count_assertions("EXPECT_EQ(a, b); REQUIRE(x > 0); TEST_ASSERT_TRUE(ok);"), 3);
+        assert_eq!(count_assertions("XCTAssertEqual(1, 1); #expect(a == b); Assert.AreEqual(1, 1); x.Should().Be(1);"), 4);
+        assert_eq!(count_assertions("assert_almost_eq(a, b, 0.01); assertThat(x).isEqualTo(1);"), 2);
+
+        // Inline #[cfg(test)] scan catches #[ignore] inside src/*.rs
+        let inline_rs = "pub fn ok() -> i32 { 1 }\n#[cfg(test)]\nmod tests {\n    #[ignore]\n    fn bad() {}\n}\n";
+        let vi = scan_inline_rust_tests_content("src/lib.rs", inline_rs);
+        assert_eq!(vi.len(), 1);
+        assert_eq!(vi[0].line, 4);
+
+        // Next.js + Prisma prioritizes web-app over backend-api
+        fs::create_dir_all(dir.join("prisma")).unwrap();
+        fs::write(dir.join("package.json"), r#"{"dependencies":{"next":"14.0.0","react":"18.0.0"}}"#).unwrap();
+        let prof1 = detect_project_profile(&dir);
+        assert_eq!(detect_domain(&dir, &prof1), "web-app");
+
+        // RN + ios/Podfile prioritizes mobile-ios over web-app
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("ios")).unwrap();
+        fs::write(dir.join("ios/Podfile"), "platform :ios, '15.0'\n").unwrap();
+        fs::write(dir.join("package.json"), r#"{"dependencies":{"react":"18.0.0","react-native":"0.74.0"}}"#).unwrap();
+        let prof2 = detect_project_profile(&dir);
+        assert_eq!(detect_domain(&dir, &prof2), "mobile-ios");
+
+        // Node CLI with "bin" and no frontend framework -> generic-cli + node:test + .mjs
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("tests")).unwrap();
+        fs::write(dir.join("package.json"), r#"{"name":"mycli","bin":{"mycli":"cli.mjs"}}"#).unwrap();
+        fs::write(dir.join("cli.mjs"), "console.log('ok');\n").unwrap();
+        fs::write(dir.join("tests/cli.test.mjs"), "import { describe, it } from 'node:test';\nimport assert from 'node:assert/strict';\ndescribe('cli', () => { it('works', () => { assert.equal(1, 1); }); });\n").unwrap();
+        let prof3 = detect_project_profile(&dir);
+        assert!(prof3.test_frameworks.contains(&"node-test".to_string()));
+        assert_eq!(detect_domain(&dir, &prof3), "generic-cli");
+
+        // Agri-manufacturing & Biotech-pharma detection
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/bill_of_materials.py"), "def calc(): pass\n").unwrap();
+        fs::write(dir.join("src/lot_traceability.py"), "def trace(): pass\n").unwrap();
+        let prof4 = detect_project_profile(&dir);
+        assert_eq!(detect_domain(&dir, &prof4), "agri-manufacturing");
+
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/assay_elisa.py"), "def ic50(): pass\n").unwrap();
+        let prof5 = detect_project_profile(&dir);
+        assert_eq!(detect_domain(&dir, &prof5), "biotech-pharma");
+
+        // Polyglot game-dev (project.godot + scripts/player.gd) with Python tests (tests/test_damage.py)
+        // and NO pyproject.toml/requirements.txt/pytest.ini still detects "pytest" in test_frameworks.
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("scripts")).unwrap();
+        fs::create_dir_all(dir.join("tests")).unwrap();
+        fs::write(dir.join("project.godot"), "[application]\nconfig/name=\"Demo\"\n").unwrap();
+        fs::write(dir.join("scripts/player.gd"), "extends Node\nvar hp = 100\n").unwrap();
+        fs::write(dir.join("tests/test_damage.py"), "def test_damage():\n    assert 10 - 3 == 7\n").unwrap();
+        let prof6 = detect_project_profile(&dir);
+        assert!(prof6.languages.contains(&"python".to_string()));
+        assert!(prof6.languages.contains(&"gdscript".to_string()));
+        assert!(
+            prof6.test_frameworks.contains(&"pytest".to_string()),
+            "expected pytest in {:?}",
+            prof6.test_frameworks
+        );
+        assert_eq!(detect_domain(&dir, &prof6), "game-dev");
+        let cmds6 = crate::adapters::default_commands_for_profile(&prof6, None);
+        assert!(!cmds6.fast.is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clean_test_has_zero_violations() {
+        let clean = r#"
+#[test]
+fn valid_boundary_negative_roundtrip() {
+    assert_eq!(add(1, 2), 3);
+    assert_eq!(add(0, 0), 0);
+    assert!(parse("").is_err());
+}
+"#;
+        assert!(scan_content_anti_cheat("tests/clean.rs", clean).is_empty());
+    }
+}

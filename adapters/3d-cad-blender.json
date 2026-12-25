@@ -1,0 +1,218 @@
+{
+  "id": "3d-cad-blender",
+  "display_name": "3D / CAD / Blender / Mesh Geometry",
+  "description": "Verification adapter for Blender addons, CAD B-Rep conversion, procedural meshes, and headless rendering pipelines.",
+  "detection_hints": [
+    "bpy",
+    "bmesh",
+    "bl_info",
+    "blender_manifest.toml",
+    "*.blend",
+    "mathutils",
+    "trimesh",
+    "cadquery",
+    "OCP"
+  ],
+  "default_commands": {
+    "fast": "python -m pytest -q -m \"not slow\"",
+    "regression": "python -m pytest -q",
+    "stress": "builtin",
+    "lint": "ruff check . && mypy ."
+  },
+  "required_invariants": [
+    "Output mesh is watertight/manifold (non_manifold_edges == 0, loose_verts == 0, zero degenerate sliver triangles)",
+    "Zero degenerate geometry (face.calc_area() > 1e-6 and edge_len > 1e-5 across all coordinate scales)",
+    "100% vertex coordinates and normals are finite (no NaN/Inf pushed to viewport shaders or bounding boxes)",
+    "Boolean and CAD operations preserve volume/bbox invariance within 1e-5..1e-6 tolerance with EXACT solver fallback",
+    "Zero bmesh/datablock leaks across batch loops (bm.free() and bpy.data.meshes.remove() executed in finally blocks)",
+    "Datablock names stay <= 63 UTF-8 bytes or map deterministically without silent collision truncation"
+  ],
+  "domain_hazards": [
+    "CAD B-Rep conversion generating sliver faces or coplanar overlaps that produce NaN during boolean ops",
+    "NaN vertex/normal values causing black viewports or GPU driver crashes",
+    "Floating-point precision loss on sub-0.1mm features or far-from-origin (1e7m) world coordinates in float32 meshes",
+    "FAST boolean solver hanging or corrupting topology on coplanar geometry (requires EXACT fallback)",
+    "Memory exhaustion from leaked bmesh datablocks or depsgraph updates inside tight loops",
+    "Blender 63-byte datablock name limit silently colliding truncated non-ASCII object names"
+  ],
+  "optimization_signals": [
+    "Batch mesh operations via NumPy foreach_get/foreach_set instead of per-vertex Python loops",
+    "Avoid redundant bpy.context.view_layer.update() / depsgraph updates inside tight object-creation loops",
+    "Reuse shared materials/meshes (instancing) and free temporary bmesh objects immediately with bm.free()"
+  ],
+  "universal_checks": [
+    "metamorphic",
+    "conservation_round_trip",
+    "differential_oracle",
+    "chaos_fuzz",
+    "golden_master"
+  ],
+  "default_min_variants": 10000,
+  "terminology": [
+    {
+      "term": "watertight_manifold",
+      "canonical_class": "topology_integrity",
+      "aliases": ["kín khối", "manifold mesh", "closed solid", "watertight"],
+      "definition": "A 2-manifold mesh where every edge is shared by exactly two faces with consistent winding order and zero boundary or loose vertices.",
+      "validation_rules": [
+        "non_manifold_edges == 0",
+        "boundary_edges == 0",
+        "loose_vertices == 0"
+      ],
+      "negative_examples": ["open terrain heightmap plane", "single-sided billboard quad"]
+    },
+    {
+      "term": "sliver_face",
+      "canonical_class": "degenerate_geometry",
+      "aliases": ["tam giác suy biến", "degenerate triangle", "zero-area face", "needle face"],
+      "definition": "A mesh face whose area approaches zero or whose aspect ratio collapses so normal computation produces NaN or unstable booleans.",
+      "validation_rules": [
+        "face_area > 1e-6",
+        "min_edge_length > 1e-5",
+        "normal_vector_is_finite"
+      ],
+      "negative_examples": ["intentional chamfer bevel face > 0.5mm", "high-aspect architectural beam face"]
+    },
+    {
+      "term": "boolean_exact_solver",
+      "canonical_class": "csg_boolean",
+      "aliases": ["phép cắt khối", "coplanar boolean", "EXACT solver", "CSG difference"],
+      "definition": "Exact arithmetic boolean engine used when coplanar or tangent faces cause FAST float boolean solvers to fail or corrupt topology.",
+      "validation_rules": [
+        "fallback_to_exact_on_coplanar_or_non_manifold",
+        "output_volume_positive_and_finite"
+      ],
+      "negative_examples": ["boolean flag in JSON config", "boolean type annotation"]
+    },
+    {
+      "term": "bmesh_datablock_lifecycle",
+      "canonical_class": "blender_memory_safety",
+      "aliases": ["giải phóng bmesh", "bm.free", "orphan datablock", "mesh memory leak"],
+      "definition": "Deterministic creation and release of BMesh and bpy.data.meshes buffers across batch imports and procedural generation.",
+      "validation_rules": [
+        "bm.free() called in try/finally",
+        "orphan_mesh_count_delta == 0"
+      ],
+      "negative_examples": ["free shipping option", "free camera orbit mode"]
+    },
+    {
+      "term": "unit_scale_and_axis",
+      "canonical_class": "coordinate_frame",
+      "aliases": ["hệ trục tọa độ", "Y-up vs Z-up", "đơn vị milimet", "unit scale factor"],
+      "definition": "Explicit conversion between millimeter/centimeter/meter/inch CAD units and Y-up vs Z-up right-handed coordinate frames.",
+      "validation_rules": [
+        "unit_scale > 0 and finite",
+        "handedness_det_equals_plus_1"
+      ],
+      "negative_examples": ["UI font scale setting", "unit test runner"]
+    }
+  ],
+  "horizontal_variants": [
+    {
+      "axis": "linguistic",
+      "pattern_name": "cad_term_unicode_and_diacritics",
+      "base_input": "kiểm tra lưới kín khối trên dầm thép",
+      "variants": [
+        "kiem tra luoi kin khoi tren dam thep",
+        "kiểm\u200b tra lưới kín khối trên dầm thép",
+        "ｋｉｅｍ　ｔｒａ　ｗａｔｅｒｔｉｇｈｔ　ｍａｎｉｆｏｌｄ"
+      ],
+      "expected_behavior": "Normalizer strips zero-width/NFD/fullwidth anomalies and classifies both Vietnamese and English CAD terms deterministically."
+    },
+    {
+      "axis": "terminology",
+      "pattern_name": "structural_element_parity",
+      "base_input": "WallSegment extrusion with thickness=200mm",
+      "variants": [
+        "SlabSegment extrusion with thickness=150mm",
+        "BeamSegment extrusion with section=300x600mm",
+        "ColumnSegment extrusion with radius=250mm"
+      ],
+      "expected_behavior": "All structural primitives enforce finite coordinates, positive minimum thickness, and watertight manifold checks."
+    },
+    {
+      "axis": "boundary",
+      "pattern_name": "cad_scale_and_unit_extremes",
+      "base_input": "{\"unit\": \"mm\", \"thickness\": 100.0, \"origin_offset\": [0, 0, 0]}",
+      "variants": [
+        "{\"unit\": \"mm\", \"thickness\": 0.00001, \"origin_offset\": [0, 0, 0]}",
+        "{\"unit\": \"m\", \"thickness\": 0.0, \"origin_offset\": [1e8, -1e8, 0]}",
+        "{\"unit\": \"inch\", \"thickness\": -5.0, \"origin_offset\": [0, 0, 0]}"
+      ],
+      "expected_behavior": "Reject non-positive thickness, upscale sub-0.1mm features before boolean ops, and recenter far-from-origin coordinates."
+    },
+    {
+      "axis": "structural",
+      "pattern_name": "polygon_and_winding_degeneracy",
+      "base_input": "[[0,0,0],[1,0,0],[1,1,0],[0,1,0]]",
+      "variants": [
+        "[[0,0,0],[1,1,0],[1,0,0],[0,1,0]]",
+        "[[0,0,0],[0,0,0],[1,0,0]]",
+        "[[0,0,0],[1,0,0],[2,0,0]]"
+      ],
+      "expected_behavior": "Detect bowtie self-intersections, duplicate vertices, and collinear zero-area faces before committing to BMesh."
+    }
+  ],
+  "extreme_scenarios": [
+    {
+      "id": "cad_ext_01",
+      "title": "Float32 Far-From-Origin Vertex Collapse",
+      "trigger": "GIS/BIM coordinates imported at 500km UTM offset directly into Blender float32 vertices",
+      "absurd_input": {
+        "entity": "SlabSegment",
+        "origin_m": [583920.12345, 2345678.98765, 12.5],
+        "thickness_m": 0.002
+      },
+      "expected_invariant": "Translator subtracts scene anchor offset in float64 before float32 upload so vertex deltas do not snap or collapse."
+    },
+    {
+      "id": "cad_ext_02",
+      "title": "63-Byte Blender Datablock Name Collision",
+      "trigger": "Two distinct Vietnamese architectural components share an identical 63-byte UTF-8 prefix",
+      "absurd_input": {
+        "names": [
+          "Tường_Ngăn_Phòng_Khách_Tầng_01_Khu_A_Biệt_Thự_Hướng_Đông_Số_01",
+          "Tường_Ngăn_Phòng_Khách_Tầng_01_Khu_A_Biệt_Thự_Hướng_Đông_Số_02"
+        ]
+      },
+      "expected_invariant": "Object naming hashes long identifiers to <= 63 UTF-8 bytes to prevent silent collision/overwrite."
+    },
+    {
+      "id": "cad_ext_03",
+      "title": "NaN Vertex Propagation from Zero-Vector Normal",
+      "trigger": "Extruding along a zero-length degenerate edge normal",
+      "absurd_input": {
+        "vertices": [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+        "extrude_dir": [0.0, 0.0, 0.0]
+      },
+      "expected_invariant": "Guard rejects zero-length direction/normal before extrusion; zero NaN/Inf values enter vertex buffers."
+    },
+    {
+      "id": "cad_ext_04",
+      "title": "Batch 10k-Mesh BMesh Leak OOM",
+      "trigger": "Converting 10,000 CAD parts without bm.free() or orphan mesh cleanup",
+      "absurd_input": {
+        "batch_count": 10000,
+        "coplanar_booleans": true,
+        "free_bmesh": false
+      },
+      "expected_invariant": "BMesh instances are freed in finally blocks and orphan mesh datablocks remain bounded across batches."
+    }
+  ],
+  "entity_families": [
+    {
+      "id": "cad_structural_primitives",
+      "family_name": "Architectural Structural Primitives (Wall/Slab/Beam/Column)",
+      "example_entities": ["WallSegment", "SlabSegment", "BeamSegment", "ColumnSegment"],
+      "shared_invariant": "Every structural primitive validates finite non-zero thickness/dimensions and produces a watertight manifold mesh.",
+      "anti_pattern_regex": "bmesh\\.new\\("
+    },
+    {
+      "id": "cad_mesh_exporters",
+      "family_name": "Mesh Exporters & Boolean Solvers (STL/OBJ/GLTF/Boolean)",
+      "example_entities": ["StlExporter", "GltfExporter", "BooleanCutOp"],
+      "shared_invariant": "Every exporter/boolean op guards against NaN normals, unit-scale drift, and leaked temporary meshes.",
+      "anti_pattern_regex": "view_layer\\.update\\(\\)"
+    }
+  ]
+}

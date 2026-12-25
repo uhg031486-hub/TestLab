@@ -1,0 +1,211 @@
+{
+  "id": "game-dev",
+  "display_name": "Game Dev (Unity / Unreal / Godot)",
+  "description": "Verification adapter for games and real-time engines covering fixed-timestep determinism, collision bounds, scene soak leaks, and crash dumps.",
+  "detection_hints": [
+    "project.godot",
+    "ProjectSettings",
+    "Assets",
+    "*.uproject",
+    "gdUnit4",
+    "Unity.TestTools",
+    "gdscript",
+    "GUT",
+    "NUnit"
+  ],
+  "default_commands": {
+    "fast": "godot --headless -s addons/gut/gut_cmdln.gd -gexit",
+    "regression": "godot --headless -s addons/gut/gut_cmdln.gd -gexit",
+    "stress": "builtin",
+    "lint": "echo run engine static analyzer"
+  },
+  "required_invariants": [
+    "Physics determinism: fixed-timestep golden replay matches expected coordinates within <= 0.001 tolerance (delta clamped on lag spikes)",
+    "Zero LogError/NullReference/unhandled exceptions on destroyed entities (is_instance_valid / null-guard) across all levels",
+    "Scene-cycle soak (100x Menu -> Level -> Restart) keeps post-GC memory within baseline +2% with zero leaked signals/textures",
+    "Zero NaN transforms/velocities (guard delta==0 and Vector.ZERO.normalized()) and zero collider tunneling at max speed",
+    "Save/load serialization migrates old schema versions deterministically without corrupting player inventory or stats"
+  ],
+  "domain_hazards": [
+    "Cross-platform floating-point drift or delta==0 / lag-spike dt=30s tunneling players through floors",
+    "Per-frame texture/particle allocations (~1KB/frame) causing OOM after hours of play",
+    "Frame-rate dependent movement logic instead of fixed delta-time integration",
+    "Null/freed-instance references when queued signals/timers fire after async scene unloads",
+    "Save/load serialization drift or origin jitter >10,000 units from (0,0,0) corrupting physics"
+  ],
+  "optimization_signals": [
+    "Eliminate per-frame heap allocations (object pooling) inside Update/Tick/_process hot loops",
+    "Profile draw calls, shader overdraw, and physics broadphase queries on target low-end hardware",
+    "Cache component lookups and replace string-based lookups with typed handles/IDs"
+  ],
+  "universal_checks": [
+    "metamorphic",
+    "conservation_round_trip",
+    "differential_oracle",
+    "chaos_fuzz",
+    "golden_master"
+  ],
+  "default_min_variants": 100000,
+  "terminology": [
+    {
+      "term": "fixed_timestep_clamped",
+      "canonical_class": "physics_determinism",
+      "aliases": ["bước thời gian cố định", "fixed_delta", "spiral of death clamp", "FixedUpdate"],
+      "definition": "Clamping frame delta-time and stepping physics on fixed intervals so alt-tab lag spikes cannot tunnel bodies or break replay determinism.",
+      "validation_rules": [
+        "dt > 0 and dt <= max_frame_dt",
+        "physics_step_independent_of_render_fps"
+      ],
+      "negative_examples": ["fixed bank interest rate", "UI animation duration CSS"]
+    },
+    {
+      "term": "instance_lifecycle_guard",
+      "canonical_class": "entity_validity",
+      "aliases": ["kiểm tra đối tượng còn sống", "is_instance_valid", "dangling signal callback", "freed node access"],
+      "definition": "Verifying entity/node validity and disconnecting signals before dereferencing callbacks after scene unload or queue_free().",
+      "validation_rules": [
+        "check_is_instance_valid_on_async_callbacks",
+        "disconnect_signals_on_exit_tree"
+      ],
+      "negative_examples": ["EC2 cloud instance", "singleton pattern doc"]
+    },
+    {
+      "term": "zero_vector_normalization",
+      "canonical_class": "math_nan_guard",
+      "aliases": ["chuẩn hóa vector không", "Vector.ZERO normalized", "NaN transform", "cross parallel vectors"],
+      "definition": "Guarding length_squared() > 1e-12 before normalizing or inverting vectors so zero-input movement never emits NaN transforms.",
+      "validation_rules": [
+        "length_squared > 1e-12 before normalize",
+        "all_transform_components_finite"
+      ],
+      "negative_examples": ["database normalization 3NF", "Unicode NFKC normalization"]
+    },
+    {
+      "term": "object_pooling_hot_loop",
+      "canonical_class": "frame_allocation_budget",
+      "aliases": ["tái sử dụng đối tượng", "object pool", "zero-alloc Update", "GC spike guard"],
+      "definition": "Pre-allocating projectiles, particles, and temporary buffers outside Update/Tick/_process to prevent GC frame-time spikes.",
+      "validation_rules": [
+        "zero_unbounded_instantiate_in_tick",
+        "pool_capacity_bounded"
+      ],
+      "negative_examples": ["DB connection pool", "swimming pool 3D prop"]
+    },
+    {
+      "term": "save_schema_migration",
+      "canonical_class": "save_compatibility",
+      "aliases": ["di trú dữ liệu lưu game", "savegame backward compat", "rollback checksum", "v1 to v2 save"],
+      "definition": "Versioned save-file deserialization that migrates prior schemas cleanly and verifies checksums without silent item loss.",
+      "validation_rules": [
+        "schema_version_checked",
+        "corrupt_save_falls_back_to_backup_without_crash"
+      ],
+      "negative_examples": ["SQL schema migration", "file save dialog"]
+    }
+  ],
+  "horizontal_variants": [
+    {
+      "axis": "terminology",
+      "pattern_name": "all_actor_controllers_nan_and_dt_safe",
+      "base_input": "PlayerController._physics_process(delta)",
+      "variants": [
+        "EnemyAIController._physics_process(delta)",
+        "ProjectileMover.Update(dt)",
+        "CameraRig.LateUpdate(dt)"
+      ],
+      "expected_behavior": "Every actor/controller guards delta==0, clamps lag-spike dt, and avoids NaN on zero-length input vectors."
+    },
+    {
+      "axis": "boundary",
+      "pattern_name": "timestep_and_origin_extremes",
+      "base_input": "{\"dt\": 0.016667, \"input\": [1.0, 0.0], \"pos\": [0, 0, 0]}",
+      "variants": [
+        "{\"dt\": 0.0, \"input\": [0.0, 0.0], \"pos\": [0, 0, 0]}",
+        "{\"dt\": 30.0, \"input\": [1.0, 1.0], \"pos\": [0, 0, 0]}",
+        "{\"dt\": 0.016667, \"input\": [0.0, 0.0], \"pos\": [50000.0, 0.0, 50000.0]}"
+      ],
+      "expected_behavior": "Zero dt/input yields zero finite velocity; dt=30s clamps accumulator steps so no floor tunneling occurs."
+    },
+    {
+      "axis": "state_order",
+      "pattern_name": "async_unload_and_pause_resume",
+      "base_input": "SpawnEnemy -> ConnectSignal -> EmitHit -> QueueFree",
+      "variants": [
+        "SpawnEnemy -> QueueFree -> DelayedTimerFiresCallback",
+        "LoadLevel -> RapidRestart100x -> CheckMemoryDelta",
+        "MidJump -> AltTab30s -> ResumeFrame"
+      ],
+      "expected_behavior": "Freed entities never crash delayed callbacks; rapid scene restarts show zero memory/node leaks."
+    },
+    {
+      "axis": "linguistic",
+      "pattern_name": "localized_ui_and_save_filenames",
+      "base_input": "save_slot_01_Tiếng_Việt.json",
+      "variants": [
+        "save_slot_01_Tieng_Viet.json",
+        "save_slot_\u200b01_HuyCá.sav",
+        "ｓａｖｅ＿ｓｌｏｔ＿０１"
+      ],
+      "expected_behavior": "Save manager handles Unicode/Vietnamese profile names cleanly and sanitizes slot keys deterministically."
+    }
+  ],
+  "extreme_scenarios": [
+    {
+      "id": "game_ext_01",
+      "title": "Alt-Tab 30-Second dt Spike Tunneling Player Through Floor",
+      "trigger": "OS suspends window for 30s and next frame delivers dt=30.0 to uncapped movement integrator",
+      "absurd_input": {
+        "dt": 30.0,
+        "gravity": -9.81,
+        "floor_thickness": 0.2
+      },
+      "expected_invariant": "Frame delta is clamped to max_dt (e.g., <= 0.1s) so player never tunnels through thin colliders."
+    },
+    {
+      "id": "game_ext_02",
+      "title": "delta == 0.0 and Zero-Input Vector NaN Explosion",
+      "trigger": "Paused frame passes dt=0.0 while velocity computes displacement / dt and normalizes Vector3(0,0,0)",
+      "absurd_input": {
+        "dt": 0.0,
+        "move_dir": [0.0, 0.0, 0.0]
+      },
+      "expected_invariant": "Zero dt returns early and zero vectors skip normalization; transform stays finite."
+    },
+    {
+      "id": "game_ext_03",
+      "title": "Freed Entity Callback Crash During Scene Transition",
+      "trigger": "Projectile hit signal fires 1 frame after target enemy was destroyed by level reset",
+      "absurd_input": {
+        "target_freed": true,
+        "queued_signal": "on_damage_applied"
+      },
+      "expected_invariant": "Callback checks is_instance_valid / lifetime token and aborts cleanly without NullReferenceException."
+    },
+    {
+      "id": "game_ext_04",
+      "title": "10,000-Unit Floating Origin Jitter",
+      "trigger": "Open-world player travels > 50km from (0,0,0) in float32 coordinates",
+      "absurd_input": {
+        "world_pos": [65536.125, 0.0, 65536.125],
+        "camera_step": 0.001
+      },
+      "expected_invariant": "Floating-origin rebasing keeps local physics coordinates bounded near origin."
+    }
+  ],
+  "entity_families": [
+    {
+      "id": "game_physics_controllers",
+      "family_name": "Movement & Physics Controllers (Player / Enemy / Projectile)",
+      "example_entities": ["PlayerController", "EnemyController", "ProjectileBody"],
+      "shared_invariant": "Every controller clamps delta-time, guards dt==0, and checks vector length before normalization.",
+      "anti_pattern_regex": "/\\s*delta\\b|/\\s*dt\\b"
+    },
+    {
+      "id": "game_scene_entities",
+      "family_name": "Pooled & Scene-Bound Entities (Audio / VFX / UI)",
+      "example_entities": ["ParticleEmitter", "AudioCuePlayer", "HudController"],
+      "shared_invariant": "All scene entities disconnect signals on exit and verify instance validity in async callbacks.",
+      "anti_pattern_regex": "Load\\(|Instantiate\\("
+    }
+  ]
+}

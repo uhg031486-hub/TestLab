@@ -1,0 +1,213 @@
+{
+  "id": "edtech-lms",
+  "display_name": "EdTech / LMS / Assessment & Proctoring",
+  "description": "Verification adapter for learning management systems, timed quizzes, grading rubrics, SCORM/LTI launches, and certificate issuance.",
+  "detection_hints": [
+    "scorm",
+    "lti",
+    "quiz_attempt",
+    "grading_rubric",
+    "lms",
+    "question_bank",
+    "certificate_issuer",
+    "moodle",
+    "canvas_lms"
+  ],
+  "default_commands": {
+    "fast": "python -m pytest -x -q",
+    "regression": "python -m pytest -q",
+    "stress": "builtin",
+    "lint": "ruff check ."
+  },
+  "required_invariants": [
+    "Score conservation & bounds: 0 <= earned_score <= max_score across all question types (MCQ, partial-credit, essay, curve)",
+    "Timed exam enforcement: submissions strictly past deadline + grace window cannot overwrite finalized attempts",
+    "Answer key isolation: student API payloads never include correct_option_id or grading rubric answers before submission closes",
+    "LTI/SCORM session & attempt idempotency: browser refresh or reconnect resumes existing attempt without granting extra retries",
+    "Certificate issuance requires 100% completion of mandatory modules and verified passing grade (atomic revocation on fraud)"
+  ],
+  "domain_hazards": [
+    "Leaking correct answer flags inside GET /quiz/start JSON payload inspected via browser DevTools",
+    "Clock manipulation or double-submit race granting infinite quiz attempts or negative penalty scores",
+    "Partial-credit rounding or negative marking dropping total score below 0 or exceeding 100%",
+    "Timezone/DST deadline confusion locking out students early or accepting late exams without penalty",
+    "Unicode/whitespace normalization bugs marking valid Vietnamese short-answer student responses wrong"
+  ],
+  "optimization_signals": [
+    "Pre-compute randomized question/option shuffles per attempt seed in DB/cache instead of re-shuffling on reload",
+    "Batch gradebook rollups asynchronously after quiz submission instead of recalculating course totals synchronously",
+    "Stream large SCORM/video progress heartbeats with debounced checkpoints"
+  ],
+  "universal_checks": [
+    "metamorphic",
+    "conservation_round_trip",
+    "differential_oracle",
+    "chaos_fuzz",
+    "golden_master"
+  ],
+  "default_min_variants": 10000,
+  "terminology": [
+    {
+      "term": "attempt_answer_key_isolation",
+      "canonical_class": "assessment_security",
+      "aliases": ["ẩn đáp án khi đang thi", "strip answer key", "anti-cheat quiz payload", "exam secrecy"],
+      "definition": "Redacting correct_answer, rubric_solution, and explanation fields from active student attempt DTOs until grading closes.",
+      "validation_rules": [
+        "student_attempt_dto_excludes_correct_answer",
+        "admin_only_role_required_for_key_endpoint"
+      ],
+      "negative_examples": ["SSH private key isolation", "React list key prop"]
+    },
+    {
+      "term": "bounded_partial_scoring",
+      "canonical_class": "grading_bounds",
+      "aliases": ["chấm điểm trong khoảng hợp lệ", "0 to max_score clamp", "partial credit rounding", "negative penalty floor"],
+      "definition": "Ensuring question and exam scores always remain finite and clamped within [0, max_score] even with negative guessing penalties.",
+      "validation_rules": [
+        "0 <= score <= max_score",
+        "sum(question_scores) == attempt_raw_score"
+      ],
+      "negative_examples": ["credit bureau score", "music score sheet"]
+    },
+    {
+      "term": "single_attempt_race_lock",
+      "canonical_class": "attempt_idempotency",
+      "aliases": ["khóa lượt làm bài chống mở nhiều tab", "max attempts guard", "concurrent start lock", "attempt resume"],
+      "definition": "Preventing students from exceeding max_attempts via parallel browser tabs or concurrent POST /attempts/start requests.",
+      "validation_rules": [
+        "active_attempt_count <= max_attempts",
+        "concurrent_start_returns_existing_attempt"
+      ],
+      "negative_examples": ["HTTP retry attempt", "login password attempt"]
+    },
+    {
+      "term": "exam_timer_server_authority",
+      "canonical_class": "exam_deadline_integrity",
+      "aliases": ["thời gian thi do máy chủ quyết định", "server-side deadline", "clock skew tolerance", "late submit reject"],
+      "definition": "Using server UTC start_at + duration_s (not client browser timer) to enforce exam expiry and finalize answers.",
+      "validation_rules": [
+        "submit_at <= server_expires_at + grace_s",
+        "finalized_attempt_immutable"
+      ],
+      "negative_examples": ["CSS animation timer", "kitchen countdown app"]
+    },
+    {
+      "term": "short_answer_unicode_grading",
+      "canonical_class": "answer_normalization",
+      "aliases": ["chuẩn hóa đáp án tự luận ngắn", "NFC/NFD answer match", "whitespace trim grade", "Vietnamese answer fold"],
+      "definition": "Normalizing Unicode NFC, punctuation/whitespace, and case (when case-insensitive) before comparing student text answers.",
+      "validation_rules": [
+        "unicode_nfc_normalized_before_compare",
+        "zero_width_and_nbsp_stripped"
+      ],
+      "negative_examples": ["audio signal normalization", "SQL table normalization"]
+    }
+  ],
+  "horizontal_variants": [
+    {
+      "axis": "terminology",
+      "pattern_name": "all_question_graders_bounded",
+      "base_input": "grade_mcq_question(ans, rubric)",
+      "variants": [
+        "grade_multi_select_question(ans, rubric)",
+        "grade_short_answer_question(ans, rubric)",
+        "grade_numeric_tolerance_question(ans, rubric)"
+      ],
+      "expected_behavior": "Every question grader returns finite scores within [0, max_points] and normalizes Unicode/whitespace safely."
+    },
+    {
+      "axis": "linguistic",
+      "pattern_name": "vietnamese_short_answer_nfd_and_whitespace",
+      "base_input": "Hà Nội",
+      "variants": [
+        "Hà Nội",
+        "  hà\u00a0nội\u200b ",
+        "Ｈà　Ｎộｉ"
+      ],
+      "expected_behavior": "Short-answer grader normalizes NFC/whitespace/fullwidth so valid student typing is not falsely marked 0."
+    },
+    {
+      "axis": "boundary",
+      "pattern_name": "penalty_and_zero_weight_questions",
+      "base_input": "{\"max_points\": 10.0, \"correct\": 1, \"wrong\": 0, \"penalty\": 0.25}",
+      "variants": [
+        "{\"max_points\": 10.0, \"correct\": 0, \"wrong\": 5, \"penalty\": 2.5}",
+        "{\"max_points\": 0.0, \"correct\": 0, \"wrong\": 0, \"penalty\": 0.0}",
+        "{\"max_points\": 10.0, \"correct\": \"NaN\", \"wrong\": 0, \"penalty\": 0.0}"
+      ],
+      "expected_behavior": "Wrong-answer penalties clamp at 0.0 (never -12.5); zero-weight/ungraded questions avoid div-by-zero; NaN fails validation."
+    },
+    {
+      "axis": "state_order",
+      "pattern_name": "multi_tab_start_and_late_submit",
+      "base_input": "start(t=0) -> answer -> submit(t=10m)",
+      "variants": [
+        "5_concurrent_start_requests_when_max_attempts_1",
+        "start(t=0, dur=30m) -> submit(t=45m_past_grace)",
+        "finalize -> edit_answer -> resubmit"
+      ],
+      "expected_behavior": "Concurrent starts return the single attempt; late submissions beyond grace reject/mark late; finalized attempts lock."
+    }
+  ],
+  "extreme_scenarios": [
+    {
+      "id": "edu_ext_01",
+      "title": "Answer Key Leaked in Active Student Quiz JSON",
+      "trigger": "Serializer reuses AdminQuestionSchema for GET /api/attempts/{id} exposing `is_correct: true`",
+      "absurd_input": {
+        "role": "student",
+        "endpoint": "/attempts/42/questions",
+        "response_keys": ["id", "prompt", "options", "correct_option_id"]
+      },
+      "expected_invariant": "Student serializer contract strictly strips correct_option_id and solution fields during active attempts."
+    },
+    {
+      "id": "edu_ext_02",
+      "title": "Multi-Select Wrong-Answer Penalty Producing Negative Exam Score",
+      "trigger": "Student selects 4 wrong choices at -0.5 each on a 1-point question -> -2.0 total course score",
+      "absurd_input": {
+        "entity": "grade_multi_select_question",
+        "max_points": 1.0,
+        "wrong_selections": 4,
+        "penalty_per_wrong": 0.5
+      },
+      "expected_invariant": "Question and attempt scorers clamp final score to [0.0, max_points]."
+    },
+    {
+      "id": "edu_ext_03",
+      "title": "10 Parallel Browser Tabs Bypassing max_attempts = 1",
+      "trigger": "Student opens 10 tabs and clicks Start Exam simultaneously before row lock commits",
+      "absurd_input": {
+        "max_attempts": 1,
+        "concurrent_starts": 10
+      },
+      "expected_invariant": "Unique DB index / row lock guarantees at most 1 active attempt is created."
+    },
+    {
+      "id": "edu_ext_04",
+      "title": "Vietnamese NFD Keyboard Marked Wrong Against NFC Answer Key",
+      "trigger": "macOS Vietnamese input sends decomposed 'Hoà Bình' while DB stores NFC 'Hòa Bình'",
+      "absurd_input": {
+        "expected_nfc": "Hòa Bình",
+        "student_nfd": "Ho\u0061\u0300 Bi\u0300nh"
+      },
+      "expected_invariant": "Grader applies Unicode normalization so canonically identical strings score 100%."
+    }
+  ],
+  "entity_families": [
+    {
+      "id": "edu_question_graders",
+      "family_name": "Question & Exam Graders (MCQ / MultiSelect / ShortAnswer / Numeric)",
+      "example_entities": ["grade_mcq_question", "grade_multi_select_question", "grade_short_answer"],
+      "shared_invariant": "Every grader clamps scores in [0, max_points], rejects NaN, and normalizes Unicode inputs.",
+      "anti_pattern_regex": "correct_option_id|is_correct"
+    },
+    {
+      "id": "edu_attempt_lifecycle",
+      "family_name": "Attempt & Certificate Lifecycle Handlers",
+      "example_entities": ["start_quiz_attempt", "submit_quiz_attempt", "issue_certificate"],
+      "shared_invariant": "All lifecycle handlers enforce server-UTC deadlines, attempt caps, and immutable finalized states.",
+      "anti_pattern_regex": "client_timestamp|datetime\\.now\\(\\s*\\)"
+    }
+  ]
+}

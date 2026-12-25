@@ -1,0 +1,7 @@
+/target/
+rust-toolchain.toml
+.testlab/last_run.log
+.testlab/state.json
+.testlab/research_cache.json
+.testlab/corpus/*.jsonl
+*.tmp.*

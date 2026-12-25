@@ -1,0 +1,215 @@
+{
+  "id": "robotics-control",
+  "display_name": "Robotics / ROS2 / Control Loops / Kinematics",
+  "description": "Real-time safety verification adapter for ROS2, EKF/sensor fusion, PID/MPC controllers, and Gazebo SITL fault injection.",
+  "detection_hints": [
+    "package.xml",
+    "CMakeLists.txt",
+    "rclcpp",
+    "rclpy",
+    "tf2",
+    "colcon",
+    "ros_gz_bridge",
+    "ament_cmake_gtest",
+    "launch_testing",
+    "mujoco",
+    "urdf"
+  ],
+  "default_commands": {
+    "fast": "colcon test && colcon test-result --verbose",
+    "regression": "colcon test && colcon test-result --verbose",
+    "stress": "builtin",
+    "lint": "clang-tidy"
+  },
+  "required_invariants": [
+    "State, covariance, quaternion norm (||q||==1), and command outputs stay finite (isfinite); covariance stays SPD",
+    "Safety clamps hold: |v_cmd| <= V_max and joint angles within [min, max]; violations trigger E-stop",
+    "Timestamps are strictly monotonic (dt > 0, t_n > t_{n-1}); Gazebo sim reset or out-of-order packets never cause div-by-zero",
+    "Consistent REP-103 units and frames (rad, m/s, s, FLU vs FRD) plus continuous atan2 angle wrap-around in [-pi, pi]",
+    "Heartbeat timeout (< 100ms) forces low-level hardware watchdog into safe-stop state and QoS profiles match end-to-end"
+  ],
+  "domain_hazards": [
+    "NaN depth/IMU readings or unnormalized quaternions corrupting EKF covariance into actuator torque spikes",
+    "Unit or frame mixups (deg vs rad, mm vs m, FLU vs FRD) or [-pi, pi] wrap-around spinning PID 359 degrees",
+    "Broken tf2 trees or dt <= 0 division-by-zero when mixing wall clock with Gazebo simulation /clock reset",
+    "DDS QoS mismatch (RELIABLE vs BEST_EFFORT) silently dropping critical control or E-stop messages",
+    "Integrator windup, dynamic allocation inside RT control loops, or priority inversion freezing the software watchdog"
+  ],
+  "optimization_signals": [
+    "Eliminate dynamic memory allocations (new/malloc/vector resize) and locks inside fixed-rate control loops",
+    "Use zero-copy intra-process ROS2 comms or loaned messages for high-bandwidth sensor streams",
+    "Pre-compute inverse kinematics/matrix scratch buffers outside the real-time tick handler"
+  ],
+  "universal_checks": [
+    "metamorphic",
+    "conservation_round_trip",
+    "differential_oracle",
+    "chaos_fuzz",
+    "golden_master"
+  ],
+  "default_min_variants": 100000,
+  "terminology": [
+    {
+      "term": "rep103_frame_and_units",
+      "canonical_class": "kinematic_frame_safety",
+      "aliases": ["hệ tọa độ chuẩn REP-103", "FLU vs FRD", "radian vs degree", "tf2 frame consistency"],
+      "definition": "Enforcing SI units (meters, radians, seconds) and consistent FLU/NED/FRD frame conventions across sensors, planners, and actuators.",
+      "validation_rules": [
+        "angles_in_radians_only",
+        "explicit_frame_id_transform_before_fusion"
+      ],
+      "negative_examples": ["HTML iframe element", "video frame rate FPS"]
+    },
+    {
+      "term": "quaternion_normalization",
+      "canonical_class": "orientation_math_safety",
+      "aliases": ["chuẩn hóa quaternion", "unit quaternion norm", "gimbal lock free", "atan2 wrap-around"],
+      "definition": "Maintaining unit-length quaternions (||q|| == 1) and shortest-arc angular error wrapping in [-pi, pi] to avoid NaN or 359-deg spins.",
+      "validation_rules": [
+        "abs(norm(q) - 1.0) <= 1e-6",
+        "angular_error_wrapped_to_minus_pi_pi"
+      ],
+      "negative_examples": ["string normalization", "DB 3NF normalization"]
+    },
+    {
+      "term": "monotonic_sim_clock_dt",
+      "canonical_class": "control_loop_timing",
+      "aliases": ["thời gian đơn điệu bộ điều khiển", "dt > 0 guard", "ROS2 /clock reset", "no wall clock mix"],
+      "definition": "Using node->get_clock()->now() exclusively and guarding dt <= 0 on simulation resets or stale packets.",
+      "validation_rules": [
+        "dt > 0 and dt <= max_dt",
+        "never_mix_system_clock_with_ros_sim_clock"
+      ],
+      "negative_examples": ["alarm clock UI", "CPU clock frequency GHz"]
+    },
+    {
+      "term": "actuator_clamp_and_estop",
+      "canonical_class": "safety_envelope",
+      "aliases": ["giới hạn vận tốc dừng khẩn", "V_max clamp", "anti-windup", "watchdog E-stop"],
+      "definition": "Clamping velocity/torque commands, preventing PID integrator windup, and engaging E-stop on NaN or heartbeat loss.",
+      "validation_rules": [
+        "all_outputs_isfinite",
+        "abs(cmd) <= max_limit",
+        "estop_on_heartbeat_timeout_ms_gt_100"
+      ],
+      "negative_examples": ["CSS clamp() font size", "Git commit clamp"]
+    },
+    {
+      "term": "dds_qos_compatibility",
+      "canonical_class": "ros2_comms_contract",
+      "aliases": ["tương thích QoS DDS", "RELIABLE vs BEST_EFFORT", "loaned message", "zero-alloc callback"],
+      "definition": "Matching ROS2 publisher/subscriber QoS reliability/durability policies so critical topics never silently fail to connect.",
+      "validation_rules": [
+        "estop_and_cmd_use_compatible_qos",
+        "no_dynamic_alloc_in_rt_callback"
+      ],
+      "negative_examples": ["ISP home router QoS", "video streaming bitrate"]
+    }
+  ],
+  "horizontal_variants": [
+    {
+      "axis": "terminology",
+      "pattern_name": "all_controllers_finite_and_clamped",
+      "base_input": "compute_ekf_cmd(state, dt)",
+      "variants": [
+        "compute_arm_pid_cmd(joint_err, dt)",
+        "compute_base_mpc_cmd(pose, dt)",
+        "compute_drone_attitude_cmd(imu, dt)"
+      ],
+      "expected_behavior": "Every controller checks std::isfinite, wraps angles cleanly, guards dt <= 0, and clamps actuator limits."
+    },
+    {
+      "axis": "boundary",
+      "pattern_name": "dt_zero_sim_reset_and_angle_wrap",
+      "base_input": "{\"dt\": 0.01, \"target_rad\": 3.1, \"curr_rad\": -3.1}",
+      "variants": [
+        "{\"dt\": 0.0, \"target_rad\": 0.0, \"curr_rad\": 0.0}",
+        "{\"dt\": -0.5, \"target_rad\": 1.0, \"curr_rad\": 0.0}",
+        "{\"dt\": 0.01, \"target_rad\": \"NaN\", \"curr_rad\": 0.0}"
+      ],
+      "expected_behavior": "dt <= 0 or NaN input triggers safe-stop/skip without div-by-zero; +3.1 to -3.1 wraps to short ~0.08 rad delta."
+    },
+    {
+      "axis": "state_order",
+      "pattern_name": "sensor_timeout_and_sim_clock_jump",
+      "base_input": "imu(t=10.0) -> ekf(t=10.01) -> cmd(t=10.01)",
+      "variants": [
+        "imu(t=10.0) -> gazebo_reset_clock(t=0.0) -> ekf",
+        "imu(t=10.0) -> no_packets_for_200ms -> watchdog_check",
+        "imu(t=10.0) -> stale_packet(t=9.5)"
+      ],
+      "expected_behavior": "Clock jump resets filter cleanly without negative dt; 200ms gap engages E-stop; stale packet drops safely."
+    },
+    {
+      "axis": "linguistic",
+      "pattern_name": "ros2_frame_and_safety_labels",
+      "base_input": "kiểm tra giới hạn khớp và dừng khẩn cấp E-stop",
+      "variants": [
+        "kiem tra gioi han khop va dung khan cap E-stop",
+        "verify actuator\u200b safety clamp & isfinite",
+        "ｒｅｐ１０３　ｆｒａｍｅ　ｃｈｅｃｋ"
+      ],
+      "expected_behavior": "Glossary maps bilingual safety terms deterministically to kinematic/safety-envelope checks."
+    }
+  ],
+  "extreme_scenarios": [
+    {
+      "id": "rob_ext_01",
+      "title": "Angle Wrap-Around at +/- Pi Spinning Joint 359 Degrees",
+      "trigger": "Target moves from +3.13 rad to -3.13 rad; naive error (target - current) = -6.26 rad",
+      "absurd_input": {
+        "target_rad": -3.13,
+        "current_rad": 3.13,
+        "joint_limit": [-3.1416, 3.1416]
+      },
+      "expected_invariant": "Shortest-angle wrap via atan2(sin(d), cos(d)) computes +0.023 rad instead of slamming backward 359 deg."
+    },
+    {
+      "id": "rob_ext_02",
+      "title": "Gazebo /clock Reset Causing Negative dt Division",
+      "trigger": "Simulation resets to t=0.000 while controller holds prev_t=42.500",
+      "absurd_input": {
+        "prev_sim_time_s": 42.5,
+        "curr_sim_time_s": 0.0
+      },
+      "expected_invariant": "Controller detects backward timestamp (dt <= 0), resets integrator/EKF safely, and outputs zero velocity."
+    },
+    {
+      "id": "rob_ext_03",
+      "title": "Zero Quaternion Norm (0,0,0,0) Producing NaN Torque",
+      "trigger": "Corrupted IMU packet delivers uninitialized quaternion [0,0,0,0]",
+      "absurd_input": {
+        "quaternion": [0.0, 0.0, 0.0, 0.0],
+        "imu_ok": false
+      },
+      "expected_invariant": "Orientation guard rejects zero-norm/non-finite quaternion and commands safe-stop instead of dividing by 0."
+    },
+    {
+      "id": "rob_ext_04",
+      "title": "QoS RELIABLE vs BEST_EFFORT Silent Disconnect on E-Stop",
+      "trigger": "Safety node publishes BEST_EFFORT while motor driver subscribes RELIABLE",
+      "absurd_input": {
+        "pub_qos": "BEST_EFFORT",
+        "sub_qos": "RELIABLE",
+        "topic": "/safety/estop"
+      },
+      "expected_invariant": "Launch/QoS audit detects incompatible reliability profiles and fails pre-flight check."
+    }
+  ],
+  "entity_families": [
+    {
+      "id": "rob_control_loops",
+      "family_name": "Real-Time Control Loops (EKF / PID / MPC / Attitude)",
+      "example_entities": ["compute_ekf_cmd", "compute_arm_pid_cmd", "compute_base_mpc_cmd"],
+      "shared_invariant": "Every control loop validates isfinite inputs, dt > 0, angle wrap-around, and actuator V_max clamps.",
+      "anti_pattern_regex": "std::chrono::(?:system|steady)_clock"
+    },
+    {
+      "id": "rob_sensor_subscribers",
+      "family_name": "Sensor Ingestion & Watchdog Nodes (IMU / LiDAR / Depth)",
+      "example_entities": ["imu_callback", "lidar_scan_callback", "watchdog_heartbeat"],
+      "shared_invariant": "All sensor handlers reject stale/NaN packets, avoid RT heap allocations, and trigger E-stop on timeout.",
+      "anti_pattern_regex": "\\bmalloc\\(|\\bnew\\s+[A-Z]"
+    }
+  ]
+}

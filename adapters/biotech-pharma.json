@@ -1,0 +1,211 @@
+{
+  "id": "biotech-pharma",
+  "display_name": "BioTech / Pharma / Genomics / GxP Trials",
+  "description": "Verification adapter for FASTA/VCF/assay pipelines, 21 CFR Part 11 audit trails, clinical trial randomization, and stability/potency bounds.",
+  "detection_hints": [
+    "biopython",
+    "fasta",
+    "vcf",
+    "cfr_part_11",
+    "gxp",
+    "assay",
+    "elisa",
+    "clinical_trial",
+    "rdkit"
+  ],
+  "default_commands": {
+    "fast": "python -m pytest -x -q",
+    "regression": "python -m pytest -q",
+    "stress": "builtin",
+    "lint": "ruff check ."
+  },
+  "required_invariants": [
+    "21 CFR Part 11 ALCOA+ audit trail: every GxP record mutation writes immutable (who, UTC timestamp, old_val, new_val, reason)",
+    "Genomic coordinate & sequence integrity: zero 0-based vs 1-based off-by-one mixups (BED vs VCF/GFF) and IUPAC ambiguity validation",
+    "Assay/dose-response calculations guard concentration >= 0, reject NaN/Inf/zero-denominator dilutions, and track LOD/LOQ bounds",
+    "Double-blind trial randomization preserves treatment arm blinding across patient-facing and investigator exports",
+    "Sample custody / plate well mapping (96/384-well) prevents barcode transposition and duplicate sample-ID collisions"
+  ],
+  "domain_hazards": [
+    "0-based half-open (BED) vs 1-based closed (VCF/GFF) coordinate off-by-one shifting variant annotations onto wrong codons",
+    "Excel/CSV auto-converting gene symbols (SEPT1, MARCH1, DEC1) into calendar dates (1-Sep, 1-Mar)",
+    "Log10(0) or negative concentration producing -Inf/NaN in IC50 / 4PL dose-response curve fitting",
+    "Unblinded randomization arm code leaking into clinical site export or audit log",
+    "In-place overwriting of raw instrument assay measurements violating 21 CFR Part 11 auditability"
+  ],
+  "optimization_signals": [
+    "Stream multi-GB FASTQ/VCF/BAM files with indexed bgzip/tabix or vectorized NumPy/Arrow batches",
+    "Pre-compile motif regexes / k-mer indexes outside per-read loops",
+    "Cache validated reference-genome checksums instead of hashing multi-GB FASTA files on every run"
+  ],
+  "universal_checks": [
+    "metamorphic",
+    "conservation_round_trip",
+    "differential_oracle",
+    "chaos_fuzz",
+    "golden_master"
+  ],
+  "default_min_variants": 100000,
+  "terminology": [
+    {
+      "term": "cfr11_alcoa_audit_trail",
+      "canonical_class": "gxp_audit_immutability",
+      "aliases": ["nhật ký kiểm toán GxP bất biến", "21 CFR Part 11", "ALCOA+ trail", "e-signature change reason"],
+      "definition": "Append-only electronic record audit trail capturing actor, UTC timestamp, prior/new values, and signed change reason for GxP data.",
+      "validation_rules": [
+        "no_in_place_overwrite_without_audit_row",
+        "reason_for_change_non_empty"
+      ],
+      "negative_examples": ["UI console debug log", "marketing analytics event"]
+    },
+    {
+      "term": "genomic_coord_basis",
+      "canonical_class": "coordinate_system_integrity",
+      "aliases": ["hệ tọa độ gen 0-based và 1-based", "BED vs VCF", "1-based closed", "off-by-one variant"],
+      "definition": "Explicitly tagging and converting between 0-based half-open (BED) and 1-based closed (VCF/GFF/HGVS) genomic intervals.",
+      "validation_rules": [
+        "start < end in 0-based and start <= end in 1-based",
+        "explicit_coord_basis_tag_required"
+      ],
+      "negative_examples": ["array index 0 in UI list", "GPS latitude coordinate"]
+    },
+    {
+      "term": "ic50_dilution_bounds",
+      "canonical_class": "assay_math_safety",
+      "aliases": ["ngưỡng nồng độ đường cong liều đáp ứng", "IC50 4PL fit", "log10(0) guard", "LOD LOQ censor"],
+      "definition": "Guarding assay curve fitting against <=0 concentrations in log transforms and explicitly flagging below-LOD/above-ULOQ readings.",
+      "validation_rules": [
+        "concentration >= 0 and finite",
+        "log_transform_guards_zero_conc"
+      ],
+      "negative_examples": ["audio decibel log scale", "HTML console.log"]
+    },
+    {
+      "term": "trial_blinding_isolation",
+      "canonical_class": "randomization_secrecy",
+      "aliases": ["bảo mật làm mù thử nghiệm lâm sàng", "double-blind mask", "treatment arm unblinding", "placebo mask"],
+      "definition": "Ensuring treatment assignment codes (Active vs Placebo) are stripped from blinded API responses, logs, and CSV exports.",
+      "validation_rules": [
+        "blinded_role_excludes_arm_code",
+        "unblinding_requires_emergency_audit_event"
+      ],
+      "negative_examples": ["CSS blur mask", "window blind UI slider"]
+    },
+    {
+      "term": "gene_symbol_date_guard",
+      "canonical_class": "bioinformatics_parsing",
+      "aliases": ["chống lỗi đổi tên gen thành ngày tháng", "SEPT1 MARCH1 mangling", "HGNC gene symbol", "plate well map"],
+      "definition": "Preventing spreadsheet/CSV parsers from coercing HGNC gene symbols (MARCHF1, SEPTIN2, DEC1) or well IDs into dates.",
+      "validation_rules": [
+        "gene_symbol_columns_typed_as_strict_string",
+        "reject_iso_date_coerced_gene_names"
+      ],
+      "negative_examples": ["calendar date picker", "financial quarter Q1"]
+    }
+  ],
+  "horizontal_variants": [
+    {
+      "axis": "terminology",
+      "pattern_name": "all_assay_analyzers_lod_and_finite",
+      "base_input": "fit_elisa_4pl(concs, responses)",
+      "variants": [
+        "fit_ic50_curve(concs, responses)",
+        "compute_qpcr_ct_fold(ct_values)",
+        "validate_potency_lot(assay_samples)"
+      ],
+      "expected_behavior": "Every assay analyzer validates finite non-negative concentrations, avoids log(0)/div-by-zero, and flags out-of-LOQ values."
+    },
+    {
+      "axis": "boundary",
+      "pattern_name": "zero_conc_and_genomic_coord_edges",
+      "base_input": "{\"conc\": 1e-6, \"bed\": [0, 1], \"vcf_pos\": 1}",
+      "variants": [
+        "{\"conc\": 0.0, \"bed\": [0, 0], \"vcf_pos\": 0}",
+        "{\"conc\": -1.0, \"bed\": [10, 5], \"vcf_pos\": -3}",
+        "{\"conc\": \"NaN\", \"bed\": [0, 1], \"vcf_pos\": 1}"
+      ],
+      "expected_behavior": "Reject negative/NaN conc, inverted intervals (start > end), and 1-based VCF position <= 0; guard log(0.0)."
+    },
+    {
+      "axis": "structural",
+      "pattern_name": "gene_symbol_csv_and_plate_well_format",
+      "base_input": "{\"gene\": \"SEPTIN1\", \"well\": \"A01\", \"seq\": \"ACGTN\"}",
+      "variants": [
+        "{\"gene\": \"2026-09-01\", \"well\": \"A1\", \"seq\": \"ACGT\"}",
+        "{\"gene\": \"TP53\", \"well\": \"Z99\", \"seq\": \"ACGT123\"}",
+        "{\"gene\": \"BRCA1\", \"well\": \"H12\", \"seq\": \"\"}"
+      ],
+      "expected_behavior": "Detect Excel date-mangled gene symbols, normalize A1/A01 well IDs within 96/384 plate bounds, and reject non-IUPAC bases."
+    },
+    {
+      "axis": "linguistic",
+      "pattern_name": "gxp_audit_and_clinical_trial_bilingual",
+      "base_input": "Hồ sơ thử nghiệm lâm sàng mù đôi GxP",
+      "variants": [
+        "Ho so thu nghiem lam sang mu doi GxP",
+        "21 CFR Part 11\u200b ALCOA+ audit\u00a0trail",
+        "ａｓｓａｙ　ｖａｌｉｄａｔｉｏｎ　ＩＣ５０"
+      ],
+      "expected_behavior": "Glossary normalizer maps bilingual GxP/assay terms cleanly without breaking audit-trail identifiers."
+    }
+  ],
+  "extreme_scenarios": [
+    {
+      "id": "bio_ext_01",
+      "title": "0-Concentration Blank Sample Crashing log10() in IC50 Fit",
+      "trigger": "Vehicle control well has concentration=0.0 passed directly into np.log10(conc)",
+      "absurd_input": {
+        "entity": "fit_ic50_curve",
+        "concentrations": [0.0, 0.1, 1.0, 10.0],
+        "responses": [0.05, 0.2, 0.7, 0.98]
+      },
+      "expected_invariant": "Curve fitter handles 0-concentration vehicle controls explicitly without emitting -Inf or NaN IC50."
+    },
+    {
+      "id": "bio_ext_02",
+      "title": "Excel-Mangled Date '2026-03-01' Replacing Gene MARCH1",
+      "trigger": "Lab technician opens TSV in Excel before upload, turning MARCH1/SEPT1 into ISO/locale dates",
+      "absurd_input": {
+        "sample_id": "S-001",
+        "gene_column_values": ["TP53", "2026-03-01", "01-Sep"]
+      },
+      "expected_invariant": "Genomic importer rejects date-like strings in HGNC gene symbol fields with explicit remediation error."
+    },
+    {
+      "id": "bio_ext_03",
+      "title": "Double-Blind Treatment Arm Leaked in Site Investigator JSON",
+      "trigger": "Serializer includes `treatment_arm: 'ACTIVE_100MG'` in GET /trial/subjects endpoint",
+      "absurd_input": {
+        "viewer_role": "blinded_investigator",
+        "response_payload": { "subject_id": "SUBJ-19", "treatment_arm": "ACTIVE_100MG" }
+      },
+      "expected_invariant": "Blinded DTO projection strips treatment_arm unless user holds unblinded DSMB/emergency role with logged reason."
+    },
+    {
+      "id": "bio_ext_04",
+      "title": "BED 0-Based vs VCF 1-Based Shift Corrupting Variant Position",
+      "trigger": "Intersecting 1-based VCF pos=100 directly against 0-based BED [100, 101) misses exact SNP",
+      "absurd_input": {
+        "vcf_pos_1based": 100,
+        "bed_interval_0based": [99, 100]
+      },
+      "expected_invariant": "Interval converter normalizes both inputs to canonical 0-based half-open coordinates before intersection."
+    }
+  ],
+  "entity_families": [
+    {
+      "id": "bio_assay_fitters",
+      "family_name": "Assay & Dose-Response Analyzers (ELISA / IC50 / qPCR)",
+      "example_entities": ["fit_elisa_4pl", "fit_ic50_curve", "compute_qpcr_fold"],
+      "shared_invariant": "Every assay analyzer guards concentration >= 0, avoids log(0) NaN/Inf, and records LOQ/LOD flags.",
+      "anti_pattern_regex": "log10\\(\\s*conc|np\\.log\\(\\s*0"
+    },
+    {
+      "id": "bio_gxp_records",
+      "family_name": "GxP Electronic Records & Trial Blinding Endpoints",
+      "example_entities": ["update_assay_record", "export_trial_subjects", "import_vcf_variants"],
+      "shared_invariant": "All GxP endpoints enforce immutable ALCOA+ audit rows, blinding isolation, and coordinate-basis tags.",
+      "anti_pattern_regex": "treatment_arm"
+    }
+  ]
+}

@@ -1,0 +1,214 @@
+{
+  "id": "mobile-ios",
+  "display_name": "Mobile / iOS / Flutter / React Native",
+  "description": "Verification adapter for Swift/SwiftUI/Xcode, Flutter, and React Native apps covering retain cycles, concurrency safety, and native OS dialogs.",
+  "detection_hints": [
+    "Package.swift",
+    "Podfile",
+    "ios/Podfile",
+    "pubspec.yaml",
+    "*.xcodeproj",
+    "maestro",
+    "detox",
+    "patrol",
+    "react-native",
+    "expo",
+    "XCTest"
+  ],
+  "default_commands": {
+    "fast": "swift test",
+    "regression": "flutter test",
+    "stress": "builtin",
+    "lint": "swiftlint --strict"
+  },
+  "required_invariants": [
+    "Zero retain cycles: after pushing/popping views N=20 times, live ViewController/ViewModel counts return to 0",
+    "100% StreamSubscriptions, Timers, NotificationCenter observers, and Combine AnyCancellables cancel in deinit/dispose/cleanup",
+    "Zero main-thread blocks > 250ms, Swift 6 Sendable data races, or Dart setState-after-dispose crashes across lifecycle transitions",
+    "Native OS permission dialogs and universal deep links pass deterministically without hard sleep() or waitForTimeout() calls",
+    "iOS background tasks call endBackgroundTask cleanly (no 0x8badf00d watchdog kill) and Info.plist privacy keys match API usage"
+  ],
+  "domain_hazards": [
+    "Strong closure capture of self causing retain cycles and silent OOM kills",
+    "Forgotten StreamSubscription/Timer/Combine cancellation triggering duplicate handlers or setState after dispose()",
+    "Data races across Swift 6 Concurrency actors or JS/native React Native bridges",
+    "iOS watchdog 0x8badf00d termination from unclosed beginBackgroundTask or missing Info.plist NSCameraUsageDescription",
+    "Cold-start Universal Link / deep-link race arriving before router/auth hydration completes"
+  ],
+  "optimization_signals": [
+    "Audit unnecessary SwiftUI/Flutter/React widget rebuilds and isolate mutable state close to leaves",
+    "Move image decoding and heavy JSON parsing off MainActor / UI isolate",
+    "Check app binary size, cold launch time, and background wake frequency"
+  ],
+  "universal_checks": [
+    "metamorphic",
+    "conservation_round_trip",
+    "differential_oracle",
+    "chaos_fuzz",
+    "golden_master"
+  ],
+  "default_min_variants": 10000,
+  "terminology": [
+    {
+      "term": "subscription_dispose_cleanup",
+      "canonical_class": "listener_lifecycle",
+      "aliases": ["hủy đăng ký luồng", "StreamSubscription cancel", "Combine deinit cancel", "dispose cleanup"],
+      "definition": "Canceling every StreamSubscription, Timer, NotificationCenter token, and Combine sink inside dispose()/deinit/useEffect cleanup.",
+      "validation_rules": [
+        "every_listen_or_sink_stored_and_cancelled_in_dispose_or_deinit",
+        "check_mounted_before_setState_after_await"
+      ],
+      "negative_examples": ["SaaS billing subscription cancel", "YouTube channel subscribe"]
+    },
+    {
+      "term": "retain_cycle_weak_self",
+      "canonical_class": "arc_memory_safety",
+      "aliases": ["vòng tham chiếu mạnh ARC", "weak self capture", "retain cycle leak", "deinit count zero"],
+      "definition": "Preventing strong reference cycles in escaping closures/delegates so popped ViewControllers/ViewModels deallocate immediately.",
+      "validation_rules": [
+        "escaping_closures_use_weak_self_when_capturing_owner",
+        "live_controller_count_returns_to_zero"
+      ],
+      "negative_examples": ["data retention policy", "battery charge cycle"]
+    },
+    {
+      "term": "ios_watchdog_0x8badf00d",
+      "canonical_class": "background_task_termination",
+      "aliases": ["treo tiến trình iOS watchdog", "0x8badf00d", "beginBackgroundTask", "endBackgroundTask"],
+      "definition": "Expiring background tasks cleanly via expirationHandler and matching every beginBackgroundTask with endBackgroundTask.",
+      "validation_rules": [
+        "every_beginBackgroundTask_paired_with_endBackgroundTask",
+        "main_actor_blocking_under_250ms"
+      ],
+      "negative_examples": ["hardware server watchdog PCB", "security guard dog"]
+    },
+    {
+      "term": "swift6_sendable_isolation",
+      "canonical_class": "concurrency_isolation",
+      "aliases": ["cách ly đồng thời Swift 6", "Sendable conformance", "MainActor isolation", "actor data race"],
+      "definition": "Enforcing Sendable boundaries and @MainActor UI updates without unsafe nonisolated mutable state sharing.",
+      "validation_rules": [
+        "zero_strict_concurrency_warnings",
+        "ui_mutations_isolated_to_MainActor"
+      ],
+      "negative_examples": ["sendable email attachment", "network packet send"]
+    },
+    {
+      "term": "universal_link_cold_boot",
+      "canonical_class": "deep_link_routing",
+      "aliases": ["liên kết sâu khi khởi động lạnh", "Universal Link race", "apple-app-site-association", "Info.plist privacy"],
+      "definition": "Queueing incoming Universal Links during cold boot until auth/router initialization finishes, while validating Info.plist privacy keys.",
+      "validation_rules": [
+        "deep_link_buffered_until_router_ready",
+        "required_ns_usage_descriptions_present"
+      ],
+      "negative_examples": ["HTML anchor hyperlink", "database foreign key link"]
+    }
+  ],
+  "horizontal_variants": [
+    {
+      "axis": "terminology",
+      "pattern_name": "all_media_controllers_dispose_parity",
+      "base_input": "VideoPlayerController.dispose()",
+      "variants": [
+        "AudioPlayerController.dispose()",
+        "DownloadStreamController.deinit()",
+        "LiveChatSocketController.cleanup()"
+      ],
+      "expected_behavior": "Every controller cancels its StreamSubscriptions/Timers/observers and clears callbacks on teardown."
+    },
+    {
+      "axis": "state_order",
+      "pattern_name": "async_complete_after_dispose_and_cold_deeplink",
+      "base_input": "init -> fetchData -> setState -> dispose",
+      "variants": [
+        "init -> fetchData -> dispose -> asyncCallbackCallsSetState",
+        "coldLaunch -> universalLinkReceived -> routerReady",
+        "enterBackground -> beginBackgroundTask -> expirationHandlerTriggered"
+      ],
+      "expected_behavior": "Mounted/cancelled checks prevent setState-after-dispose; cold-boot deep links replay after router mounts; background tasks end cleanly."
+    },
+    {
+      "axis": "boundary",
+      "pattern_name": "safe_area_dynamic_type_and_stack_depth",
+      "base_input": "{\"dynamicType\": \"large\", \"pushPopCycles\": 20, \"notch\": true}",
+      "variants": [
+        "{\"dynamicType\": \"accessibilityExtraExtraExtraLarge\", \"pushPopCycles\": 50, \"notch\": true}",
+        "{\"dynamicType\": \"small\", \"pushPopCycles\": 0, \"offline\": true}",
+        "{\"deeplink_url\": \"\"}"
+      ],
+      "expected_behavior": "50 push/pop cycles leave 0 leaked controllers; AX3 Dynamic Type never clips buttons; empty deep links fail safely."
+    },
+    {
+      "axis": "linguistic",
+      "pattern_name": "universal_link_unicode_and_locale_formats",
+      "base_input": "myapp://search?q=Nhạc+Trữ+Tình",
+      "variants": [
+        "myapp://search?q=Nhac%20Tru%20Tinh",
+        "myapp://search?q=Nha\u0323c\u200b+Trữ",
+        "myapp://search?q=javascript:alert(1)"
+      ],
+      "expected_behavior": "Deep link parser decodes UTF-8 percent-encoding safely and rejects dangerous schemes or null/control chars."
+    }
+  ],
+  "extreme_scenarios": [
+    {
+      "id": "ios_ext_01",
+      "title": "Watchdog 0x8badf00d Kill on Unclosed Background Task",
+      "trigger": "App enters background, starts upload via beginBackgroundTask, and omits endBackgroundTask in expiration handler",
+      "absurd_input": {
+        "background_task_started": true,
+        "end_called_in_expiration": false,
+        "elapsed_bg_sec": 35
+      },
+      "expected_invariant": "Expiration handler immediately cancels work and invokes endBackgroundTask with UIBackgroundTaskIdentifier.invalid."
+    },
+    {
+      "id": "ios_ext_02",
+      "title": "Dart setState() Called After Dispose on Slow 3G Network",
+      "trigger": "User navigates back while async HTTP future is pending; response arrives 3s later",
+      "absurd_input": {
+        "widget_mounted": false,
+        "async_response_status": 200
+      },
+      "expected_invariant": "Every async callback checks `if (!mounted) return;` before calling setState()."
+    },
+    {
+      "id": "ios_ext_03",
+      "title": "Missing NSCameraUsageDescription Instant SIGABRT on Device",
+      "trigger": "Camera/Photo picker invoked on physical iOS device without Info.plist privacy key",
+      "absurd_input": {
+        "requested_capability": "camera",
+        "info_plist_keys": ["NSCameraUsageDescription_MISSING"]
+      },
+      "expected_invariant": "CI manifest check verifies every permission capability has its required NS*UsageDescription string."
+    },
+    {
+      "id": "ios_ext_04",
+      "title": "AudioPlayerController Missing _sub?.cancel() Leak",
+      "trigger": "VideoPlayerController fixed to cancel subscriptions while sibling AudioPlayerController keeps leaking",
+      "absurd_input": {
+        "entity": "AudioPlayerController",
+        "dispose_calls_cancel": false,
+        "push_pop_cycles": 20
+      },
+      "expected_invariant": "Entity family rule fails if any controller creates StreamSubscription/Timer without canceling it in dispose/deinit."
+    }
+  ],
+  "entity_families": [
+    {
+      "id": "ios_media_controllers",
+      "family_name": "Player & Stream Controllers (Video / Audio / Socket)",
+      "example_entities": ["VideoPlayerController", "AudioPlayerController", "LiveSocketController"],
+      "shared_invariant": "Every controller cancels all subscriptions, timers, and observers in dispose/deinit and guards mounted/weak self.",
+      "anti_pattern_regex": "beginBackgroundTask\\("
+    },
+    {
+      "id": "ios_ui_screens",
+      "family_name": "SwiftUI / Flutter / RN Screens",
+      "example_entities": ["PlayerScreen", "SettingsScreen", "DeepLinkRouter"],
+      "shared_invariant": "Screens avoid retain cycles, guard setState after await, and defer cold deep links until router ready.",
+      "anti_pattern_regex": "Thread\\.sleep\\(|sleep\\("
+    }
+  ]
+}

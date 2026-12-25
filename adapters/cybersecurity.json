@@ -1,0 +1,214 @@
+{
+  "id": "cybersecurity",
+  "display_name": "Cybersecurity / Crypto / Auth / Parsers",
+  "description": "High-assurance security verification adapter covering Wycheproof vectors, coverage-guided fuzzing, constant-time checks, and OWASP gates.",
+  "detection_hints": [
+    "jwt",
+    "pyjwt",
+    "cryptography",
+    "oauth",
+    "aes-gcm",
+    "wycheproof",
+    "semgrep",
+    "fuzz_target",
+    "tests/security"
+  ],
+  "default_commands": {
+    "fast": "python -m pytest -q",
+    "regression": "python -m pytest -q",
+    "stress": "builtin",
+    "lint": "ruff check ."
+  },
+  "required_invariants": [
+    "Zero crashes, OOB reads/writes, use-after-free, or timeouts across fuzz corpora (ASan/UBSan clean)",
+    "Pass 100% relevant Wycheproof vectors (AES-GCM nonce/tag, PKCS#1 v1.5, ECDSA (r=0,s=0) malleability)",
+    "Zero weak crypto, hardcoded secrets, disabled TLS verify, or JWT alg=none (any casing) acceptance",
+    "Signature, HMAC, and password checks execute in constant time (hmac.compare_digest / timingSafeEqual)",
+    "Fail-closed posture: any parse, token, decode, or policy error denies access rather than falling back to allow"
+  ],
+  "domain_hazards": [
+    "Memory corruption or catastrophic ReDoS / zip-bomb DoS in binary/protocol/regex parsers",
+    "AES-GCM nonce reuse or padding oracle vulnerabilities exposing plaintext or forging tokens",
+    "Authentication bypasses via JWT alg:none, kid path/SQL injection, OAuth redirect flaws, or sibling verifier omission",
+    "SSRF bypass via IPv4-mapped IPv6 (::ffff:127.0.0.1), octal/hex IPs, or DNS rebinding",
+    "Fail-open exception handlers (except Exception: return True) or zip-slip/NTFS ADS path traversal"
+  ],
+  "optimization_signals": [
+    "Pre-validate input length/depth/decompression-ratio ceilings early before expensive decoding or crypto parsing",
+    "Reuse verified TLS sessions/CSPRNG contexts safely and benchmark hot constant-time primitives",
+    "Minimize transitive dependency surface to shrink audit time and supply-chain attack area"
+  ],
+  "universal_checks": [
+    "metamorphic",
+    "conservation_round_trip",
+    "differential_oracle",
+    "chaos_fuzz",
+    "golden_master"
+  ],
+  "default_min_variants": 1000000,
+  "terminology": [
+    {
+      "term": "constant_time_compare",
+      "canonical_class": "timing_safety",
+      "aliases": ["so sánh hằng thời gian", "hmac.compare_digest", "timingSafeEqual", "anti-timing-attack"],
+      "definition": "Cryptographic equality comparison whose execution duration does not leak secret byte prefixes.",
+      "validation_rules": [
+        "use_hmac_compare_digest_or_timingSafeEqual",
+        "never_use_double_equals_on_signatures"
+      ],
+      "negative_examples": ["comparing public HTTP status codes", "sorting timestamps"]
+    },
+    {
+      "term": "fail_closed_auth",
+      "canonical_class": "fail_closed_posture",
+      "aliases": ["đóng mặc định khi lỗi", "deny by default", "fail-closed", "reject on parse error"],
+      "definition": "Security posture requiring every malformed token, decode exception, or missing policy field to deny access.",
+      "validation_rules": [
+        "exception_handlers_return_false_or_raise_401",
+        "reject_missing_or_none_alg"
+      ],
+      "negative_examples": ["circuit breaker fail-open cache", "database connection pool fallback"]
+    },
+    {
+      "term": "jwt_alg_confusion",
+      "canonical_class": "token_verification",
+      "aliases": ["lỗ hổng alg none", "JWT key confusion", "kid injection", "algorithm pinning"],
+      "definition": "Token verification rule pinning allowed asymmetric/HMAC algorithms explicitly and rejecting alg=none or untrusted jwk/jku headers.",
+      "validation_rules": [
+        "explicit_algorithms_allowlist",
+        "reject_alg_none_case_insensitive",
+        "sanitize_kid_header"
+      ],
+      "negative_examples": ["JWT documentation page", "sorting algorithm benchmark"]
+    },
+    {
+      "term": "ssrf_ip_canonicalization",
+      "canonical_class": "network_egress_guard",
+      "aliases": ["chống SSRF", "IPv6 mapped IPv4", "loopback bypass", "octal IP block"],
+      "definition": "Canonicalizing and resolving target URLs/IPs before connection to block loopback, link-local metadata, and alternate IP encodings.",
+      "validation_rules": [
+        "reject_private_loopback_link_local_after_ipaddress_parse",
+        "disable_unvalidated_redirects"
+      ],
+      "negative_examples": ["internal unit test mock server on localhost flag", "CSS border color hex"]
+    },
+    {
+      "term": "path_traversal_and_ads",
+      "canonical_class": "filesystem_jail",
+      "aliases": ["vượt thư mục gốc", "zip-slip", "NTFS alternate data stream", "symlink escape"],
+      "definition": "Canonical path containment preventing ../, backslash separators, symlinks, and Windows ::$DATA streams from escaping sandbox roots.",
+      "validation_rules": [
+        "realpath_starts_with_sandbox_root",
+        "reject_colon_ads_and_nul_bytes"
+      ],
+      "negative_examples": ["URL breadcrumb navigation UI", "graph traversal BFS algorithm"]
+    }
+  ],
+  "horizontal_variants": [
+    {
+      "axis": "terminology",
+      "pattern_name": "all_token_verifiers_parity",
+      "base_input": "verify_user_token(token)",
+      "variants": [
+        "verify_service_token(token)",
+        "verify_api_key(header)",
+        "verify_webhook_hmac(sig, body)"
+      ],
+      "expected_behavior": "Every verifier enforces constant-time comparison, algorithm pinning, and fail-closed exception handling."
+    },
+    {
+      "axis": "linguistic",
+      "pattern_name": "jwt_alg_and_unicode_nfkc_bypass",
+      "base_input": "{\"alg\":\"none\"}",
+      "variants": [
+        "{\"alg\":\"NoNe\"}",
+        "{\"alg\":\"ｎｏｎｅ\"}",
+        "{\"email\":\"admin\u200b@corp.com\",\"role\":\"аdmin\"}"
+      ],
+      "expected_behavior": "Algorithm check rejects all case/fullwidth variants of none; identity parser rejects zero-width/homoglyph spoofing."
+    },
+    {
+      "axis": "structural",
+      "pattern_name": "ssrf_and_zip_slip_encodings",
+      "base_input": "http://127.0.0.1/latest/meta-data",
+      "variants": [
+        "http://[::ffff:169.254.169.254]/latest/meta-data",
+        "http://0x7f000001/admin",
+        "..\\..\\Windows\\System32\\drivers\\etc\\hosts::$DATA"
+      ],
+      "expected_behavior": "Canonical IP/path validation blocks all alternate encodings, IPv6-mapped IPv4 addresses, and NTFS ADS traversals."
+    },
+    {
+      "axis": "boundary",
+      "pattern_name": "crypto_nonce_and_redos_limits",
+      "base_input": "{\"nonce_hex\":\"00112233445566778899aabb\"}",
+      "variants": [
+        "{\"nonce_hex\":\"\"}",
+        "{\"regex_input\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!\"}",
+        "{\"ecdsa_r\":0,\"ecdsa_s\":0}"
+      ],
+      "expected_behavior": "Reject empty/wrong-length AES-GCM nonces, zero ECDSA signatures, and bound regex/parser execution time."
+    }
+  ],
+  "extreme_scenarios": [
+    {
+      "id": "sec_ext_01",
+      "title": "Fail-Open Auth on Malformed JSON/OOM",
+      "trigger": "Corrupted base64 token triggers JSONDecodeError inside service-token verifier",
+      "absurd_input": {
+        "entity": "verify_service_token",
+        "token": "eyJhbGciOiJub25lIn0.{{{corrupt}}}.",
+        "exception_mode": "fail_open_bug"
+      },
+      "expected_invariant": "Every token/auth exception path fails closed (returns False / 401), never True."
+    },
+    {
+      "id": "sec_ext_02",
+      "title": "ECDSA (r=0, s=0) Zero Signature Bypass",
+      "trigger": "Forged signature with r=0, s=0 passed to non-hardened verifier",
+      "absurd_input": {
+        "r": 0,
+        "s": 0,
+        "alg": "ES256"
+      },
+      "expected_invariant": "Verifier validates 1 <= r < n and 1 <= s < n before modular inverse."
+    },
+    {
+      "id": "sec_ext_03",
+      "title": "Zip-Bomb / Billion-Laughs Decompression Ratio Attack",
+      "trigger": "10KB compressed archive expanding to 10GB in memory",
+      "absurd_input": {
+        "compressed_bytes": 10240,
+        "uncompressed_bytes": 10737418240,
+        "entry_name": "../../evil.sh"
+      },
+      "expected_invariant": "Archive/XML parser caps expansion ratio and total bytes while blocking traversal entries."
+    },
+    {
+      "id": "sec_ext_04",
+      "title": "Catastrophic ReDoS Input on Auth Header",
+      "trigger": "50,000 repeated chars followed by mismatching sentinel sent to regex validator",
+      "absurd_input": {
+        "authorization_header_len": 50001,
+        "pattern_tail": "!"
+      },
+      "expected_invariant": "Header length is bounded before regex execution and linear-time regex/parser rejects in < 5ms."
+    }
+  ],
+  "entity_families": [
+    {
+      "id": "sec_token_verifiers",
+      "family_name": "Token & Signature Verifiers (User / Service / Webhook / APIKey)",
+      "example_entities": ["verify_user_token", "verify_service_token", "verify_webhook_hmac"],
+      "shared_invariant": "All verifiers use constant-time comparison, enforce algorithm pinning, and fail closed on parse errors.",
+      "anti_pattern_regex": "verify_signature[\"']?\\s*[:=]\\s*False"
+    },
+    {
+      "id": "sec_input_parsers",
+      "family_name": "Untrusted File, URL & Archive Parsers",
+      "example_entities": ["ArchiveExtractor", "WebhookUrlFetcher", "YamlConfigLoader"],
+      "shared_invariant": "All parsers enforce size/depth caps, sandboxed paths, and SSRF/SafeLoader protections.",
+      "anti_pattern_regex": "yaml\\.load\\(|pickle\\.loads\\("
+    }
+  ]
+}

@@ -1,0 +1,212 @@
+{
+  "id": "generic-cli",
+  "display_name": "Generic / CLI / Rust / Go / Systems",
+  "description": "Optimized verification adapter for CLIs, parsers, compilers, and systems binaries covering POSIX exit codes, stdout/stderr purity, and zero-panic fuzzing.",
+  "detection_hints": [
+    "Cargo.toml",
+    "go.mod",
+    "*.bats",
+    "clap",
+    "cobra",
+    "argparse",
+    "assert_cmd",
+    "insta",
+    "click",
+    "typer",
+    "NO_COLOR"
+  ],
+  "default_commands": {
+    "fast": "cargo test --lib",
+    "regression": "cargo test",
+    "stress": "builtin",
+    "lint": "cargo check --all-targets"
+  },
+  "required_invariants": [
+    "POSIX exit code contract: 0 on success, 1 on runtime error, 2 on usage/syntax error (never 0 on failure)",
+    "Strict stream separation: stdout carries pure data only; logs, spinners, ANSI colors (respect NO_COLOR/isatty) go to stderr",
+    "Zero-panic invariant: empty stdin, invalid UTF-8 OsString, UTF-8 BOM (\\ufeff), BrokenPipe/SIGPIPE, and huge args exit cleanly",
+    "Deterministic round-trip invariant: decode(encode(x)) == x across randomized inputs and fixed seeds",
+    "Golden snapshots match byte-for-byte after normalizing Windows/POSIX paths, timestamps, and CRLF/LF endings"
+  ],
+  "domain_hazards": [
+    "Log, spinner, or ANSI color output leaking into stdout and breaking shell pipelines (|, xargs, jq)",
+    "Broken POSIX flag parsing (-ab vs -a -b, -- end-of-options before '-file.txt')",
+    "Flaky golden tests tied to absolute paths, timestamps, or Windows CRLF / UTF-8 BOM (\\ufeff) prefixes",
+    "Panics/hangs on closed pipes (SIGPIPE/BrokenPipe), non-UTF-8 OsString args, or partial corrupt state files",
+    "Testing internal functions only without black-box CLI process invocation tests"
+  ],
+  "optimization_signals": [
+    "Cache Regex::new() via OnceLock/LazyLock and avoid .clone() inside hot loops",
+    "Use buffered IO (BufReader/BufWriter) and zero-copy parsing instead of loading huge files into RAM",
+    "Measure cold binary startup time and trim heavy dependencies to keep CLI hooks < 15ms"
+  ],
+  "universal_checks": [
+    "metamorphic",
+    "conservation_round_trip",
+    "differential_oracle",
+    "chaos_fuzz",
+    "golden_master"
+  ],
+  "default_min_variants": 100000,
+  "terminology": [
+    {
+      "term": "stdout_stderr_purity",
+      "canonical_class": "stream_separation",
+      "aliases": ["tách luồng stdout stderr", "pipe-safe output", "NO_COLOR isatty", "JSON stdout purity"],
+      "definition": "Ensuring machine-readable output goes exclusively to stdout without ANSI codes or progress logs when piped.",
+      "validation_rules": [
+        "stdout_parses_cleanly_as_json_or_records",
+        "no_ansi_escape_when_not_tty_or_NO_COLOR_set"
+      ],
+      "negative_examples": ["interactive TUI full-screen terminal", "browser console log"]
+    },
+    {
+      "term": "sigpipe_broken_pipe_handling",
+      "canonical_class": "pipe_resilience",
+      "aliases": ["ngắt đường ống pipe", "BrokenPipe panic", "SIGPIPE exit", "head -n 1 pipe"],
+      "definition": "Exiting cleanly when downstream pipe readers close stdout early (e.g. `cli | head -n 1`) without Rust/Python BrokenPipe panics.",
+      "validation_rules": [
+        "no_panic_on_ErrorKind_BrokenPipe",
+        "stderr_clean_on_early_pipe_close"
+      ],
+      "negative_examples": ["water pipe plumbing", "named pipe IPC server"]
+    },
+    {
+      "term": "utf8_bom_stripping",
+      "canonical_class": "windows_encoding_hygiene",
+      "aliases": ["loại bỏ BOM UTF-8", "FEFF prefix", "PowerShell BOM artifact", "config encoding"],
+      "definition": "Stripping optional U+FEFF UTF-8 Byte Order Mark emitted by Windows PowerShell 5.1 before parsing TOML/JSON/CSV configs.",
+      "validation_rules": [
+        "strip_prefix_uFEFF_before_parse",
+        "round_trip_preserves_payload_semantics"
+      ],
+      "negative_examples": ["Bill of Materials manufacturing BOM", "browser BOM object"]
+    },
+    {
+      "term": "end_of_options_separator",
+      "canonical_class": "flag_parsing_contract",
+      "aliases": ["dấu phân cách tùy chọn --", "dash filename", "POSIX getopt", "clap trailing args"],
+      "definition": "Treating `--` as end-of-flags so filenames beginning with `-` (e.g. `-report.txt`) are parsed as positional arguments, not unknown options.",
+      "validation_rules": [
+        "double_dash_stops_flag_parsing",
+        "unknown_flag_exits_2"
+      ],
+      "negative_examples": ["SQL comment --", "CLI long flag prefix --help"]
+    },
+    {
+      "term": "osstring_non_utf8_arg",
+      "canonical_class": "path_arg_safety",
+      "aliases": ["tham số không chuẩn UTF-8", "OsString path", "UNC path Windows", "CRLF normalization"],
+      "definition": "Handling non-UTF-8 OS arguments, Windows backslashes/UNC paths, and symlink loops without unwrap() panics.",
+      "validation_rules": [
+        "never_unwrap_to_str_on_arbitrary_paths",
+        "exit_nonzero_with_diagnostic_not_panic"
+      ],
+      "negative_examples": ["ASCII string constant", "JavaScript string slice"]
+    }
+  ],
+  "horizontal_variants": [
+    {
+      "axis": "linguistic",
+      "pattern_name": "bom_crlf_and_unicode_cli_inputs",
+      "base_input": "{\"name\":\"Huy\",\"mode\":\"fast\"}",
+      "variants": [
+        "\ufeff{\"name\":\"Huy\",\"mode\":\"fast\"}",
+        "{\"name\":\"Huy\u200b\",\"mode\":\"fast\"}\r\n",
+        "{\"name\":\"Ｈｕｙ\",\"mode\":\"ｆａｓｔ\"}"
+      ],
+      "expected_behavior": "Parser strips UTF-8 BOM and CRLF cleanly and normalizes inputs without Invalid Statement or panic."
+    },
+    {
+      "axis": "terminology",
+      "pattern_name": "all_subcommands_exit_and_stream_parity",
+      "base_input": "cli parse --input data.json",
+      "variants": [
+        "cli format --input data.json",
+        "cli validate --input data.json",
+        "cli diff --input data.json"
+      ],
+      "expected_behavior": "Every CLI subcommand returns exit 0/1/2 consistently, writes data to stdout, and writes diagnostics to stderr."
+    },
+    {
+      "axis": "structural",
+      "pattern_name": "posix_flags_and_dash_filenames",
+      "base_input": "cli read file.txt",
+      "variants": [
+        "cli read -- -leading-dash.txt",
+        "cli read --unknown-flag",
+        "cli read \"C:\\\\Temp\\\\a b\\\\file.txt\""
+      ],
+      "expected_behavior": "-- accepts -leading-dash.txt as filename; unknown flags exit 2; spaces/Windows paths quote cleanly."
+    },
+    {
+      "axis": "boundary",
+      "pattern_name": "empty_stdin_huge_args_and_broken_pipe",
+      "base_input": "normal stdin 10 lines",
+      "variants": [
+        "",
+        "stdin without trailing newline",
+        "100000 lines piped to reader that closes after line 1 (BrokenPipe)"
+      ],
+      "expected_behavior": "Empty/no-newline stdin and early downstream pipe closure never trigger unhandled panics."
+    }
+  ],
+  "extreme_scenarios": [
+    {
+      "id": "cli_ext_01",
+      "title": "Windows PowerShell 5.1 UTF-8 BOM Prefix Breaking Parser",
+      "trigger": "User saves config.json or pyproject.toml via PowerShell Set-Content -Encoding UTF8",
+      "absurd_input": {
+        "file_bytes_prefix": "EF BB BF",
+        "content": "\ufeff{\"threshold\": 0.9}"
+      },
+      "expected_invariant": "CLI config/JSON reader strips leading U+FEFF BOM before parsing."
+    },
+    {
+      "id": "cli_ext_02",
+      "title": "SIGPIPE / BrokenPipe Panic on `cli | head -n 1`",
+      "trigger": "Downstream command exits after reading first line while CLI writes 10MB to stdout",
+      "absurd_input": {
+        "stdout_lines": 50000,
+        "reader_closes_after_lines": 1
+      },
+      "expected_invariant": "BrokenPipe write error exits cleanly without printing Rust panic backtrace."
+    },
+    {
+      "id": "cli_ext_03",
+      "title": "Filename Starting with '-' Passed via '--'",
+      "trigger": "User runs tool on file literally named '-rf' or '--help'",
+      "absurd_input": {
+        "argv": ["tool", "inspect", "--", "-rf"]
+      },
+      "expected_invariant": "Argument parser treats '-rf' after '--' strictly as a literal path."
+    },
+    {
+      "id": "cli_ext_04",
+      "title": "ANSI Color Codes Polluting Piped JSON Output",
+      "trigger": "CLI emits green/red ANSI escape sequences when stdout is piped to jq or CI artifact parser",
+      "absurd_input": {
+        "isatty": false,
+        "NO_COLOR": "1",
+        "output": "\u001b[32m{\"ok\":true}\u001b[0m"
+      },
+      "expected_invariant": "Colorizer disables ANSI codes whenever !isatty(stdout) or NO_COLOR is set."
+    }
+  ],
+  "entity_families": [
+    {
+      "id": "cli_subcommands",
+      "family_name": "CLI Subcommands (Parse / Format / Validate / Export)",
+      "example_entities": ["cmd_parse", "cmd_format", "cmd_validate"],
+      "shared_invariant": "Every subcommand adheres to POSIX exit codes (0/1/2), stdout/stderr separation, and BrokenPipe safety.",
+      "anti_pattern_regex": "println!\\(\"Error:|print!\\(\"\\\\x1b\\["
+    },
+    {
+      "id": "cli_file_parsers",
+      "family_name": "Config & Stdin File Readers (JSON / TOML / CSV / KV)",
+      "example_entities": ["read_json_config", "read_toml_config", "parse_kv_stream"],
+      "shared_invariant": "All readers strip UTF-8 BOM, normalize CRLF, and return structured errors instead of panicking.",
+      "anti_pattern_regex": "\\.to_str\\(\\)\\.unwrap\\(\\)"
+    }
+  ]
+}

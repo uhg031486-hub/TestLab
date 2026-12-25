@@ -1,0 +1,37 @@
+{
+  "testlab-guard": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "bin\\testlab.exe hook session-start --host antigravity",
+        "timeout": 10
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "bin\\testlab.exe hook pre-invoke --host antigravity",
+        "timeout": 5
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file|apply_edits|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bin\\testlab.exe hook pre-tool --host antigravity",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "bin\\testlab.exe hook post-invoke --host antigravity",
+        "timeout": 10
+      }
+    ]
+  }
+}

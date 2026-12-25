@@ -1,0 +1,3 @@
+{"timestamp":"2026-12-25T11:05:42.735167Z","action":"LAB_INIT","case_id":null,"detail":"domain=generic-cli brownfield=true locked=4 loc=4728","actor":"cli/mcp"}
+{"timestamp":"2026-12-25T11:06:08.555416900Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=30 failed=0 skipped=0 variants=10000 ratchet=LOCKED_UP","actor":"runner"}
+{"timestamp":"2026-12-25T12:20:26.091021600Z","action":"CASE_SUPERSEDED","case_id":"baseline_002","detail":"replaced_by=mcp_tools_v12 reason=Upgrade MCP server to 14 tools, v1.2 hook guards, and companion lifecycle tests per TestLab v1.2.0","actor":"autonomous-ratchet-gate"}

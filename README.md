@@ -1,0 +1,221 @@
+# TestLab
+
+**Build the testing laboratory *before* the product exists.**
+
+TestLab is a single-binary, agent-agnostic **Rust** testing laboratory (`MCP Server` + `~9 ms` lifecycle hooks + `CLI`) designed for AI coding agents (**Claude Code**, **Cursor**, **Codex CLI**, **Antigravity**, and any stdio MCP host).
+
+AI coding agents fail in predictable ways on real projects:
+1. They jump straight into writing product code with no verification harness or clear domain invariants.
+2. They write shallow happy-path tests — or worse, add `.skip`, `#[ignore]`, or comment out assertions to fake green builds.
+3. They forget prior requirements and user-explained terminology after context compaction (`/compact`) or long multi-turn sessions.
+4. They fix a bug on **Entity A**, then repeat the exact same mistake on sibling **Entity B**.
+5. They dump thousands of lines of raw test logs into the chat window, burning tokens and degrading reasoning quality.
+
+TestLab fixes those failure modes deterministically **outside the LLM**, using one lightweight Rust binary and a persistent `.testlab/` folder inside your repo.
+
+---
+
+## Pillar 1: Lab-First Engineering (Tests Before Product Code)
+
+Instead of bolting tests onto AI-generated code after bugs appear, TestLab flips the order:
+
+```text
+  lab_init (domain adapter + ratchet floor)
+     │
+     ▼
+  Domain Rubric, User Glossary & Requirements
+  (lab_save_domain_rubric · lab_glossary · lab_requirement)
+     │
+     ▼
+  Multi-Faceted Red Tests + 6-Axis Horizontal Corpus
+  (lab_register_case · lab_corpus)
+     │
+     ▼
+  Product Code Implementation
+  (hooks block .testlab/ tampering & anti-cheat edits in ~9 ms)
+     │
+     ▼
+  Execution, SHA-256 Lock & Cross-Entity Guard
+  (lab_run · lab_entity_family · lab_stress)
+     │
+     ▼
+  Post-Test Code Optimization Loop
+  (PERF_REGRESSION · THROUGHPUT_DROP · hotspot scanner)
+```
+
+- **Greenfield projects:** Call `lab_init` before writing line 1 of product code. TestLab sets up `.testlab/` with domain invariants, hazards, tiered commands, and a strictness ratchet (`Level 1 → 4`) that only tightens as your codebase grows.
+- **Brownfield / existing repos:** Opt-in safely with `lab_init(brownfield: true)`. TestLab snapshots and SHA-256 locks your existing passing tests as the baseline floor, then enforces *Touch-It-Test-It* for every new change without blocking quick fixes on untouched legacy repos.
+
+---
+
+## Pillar 2: Built to Make AI Better & Save Tokens
+
+Every tight feedback loop in TestLab is engineered to **keep context small** and **eliminate wasted debug turns**:
+
+| Optimization | Without TestLab | With TestLab v1.2.0 |
+| :--- | :--- | :--- |
+| **Delta-Only Test Output** (`lab_run`) | Raw `pytest` / `vitest` / `cargo test` dumps **2,000–15,000 tokens** into context (re-sent on every subsequent turn). | **~35 tokens** compact JSON on `PASS`; caps concise failures on `FAIL` and saves the full log to `.testlab/last_run.log`. |
+| **Scoped Brief Memory** (`lab_memory_query`) | Agent re-reads 5–10 source files to remember old rules. | Defaults to `brief: true` with `target_files` filtering (~120–200 tokens) returning only relevant locked cases, invariants, and active checkpoint. |
+| **Compact-Proof Continuity** (`lab_checkpoint` + `PreInvocation`) | Users avoid `/compact` out of fear the agent will forget requirements, letting context bloat past 300k tokens. | Save a tiny `.testlab/checkpoint.json` (`<= 200` tokens) and compact early. `PreInvocation` detects the step-count drop and auto-rehydrates the lab digest once (debounced, zero spam). |
+| **Cold Archiving** (`.testlab/archive.jsonl`) | Retired tests bloat the active registry over months. | When `lab_supersede_case` approves a stronger replacement, the retired test moves automatically to append-only `.testlab/archive.jsonl`. |
+| **BLAKE3 Cache Skip & 4-Tier Runner** | Re-running full test suites after every tiny edit. | `fast` skips unchanged modules via BLAKE3 (`CACHE_HIT` in `1 ms`), `failed_only` isolates red tests, `regression` enforces the ratchet, and `stress` runs high-volume fuzzing. |
+| **Post-Test Optimization Engine** | Agent stops the moment tests turn green, leaving slow or sloppy code behind. | On `PASS`, TestLab flags `PERF_REGRESSION` (`>35%` slowdown), `THROUGHPUT_DROP` (`>30%`), and concrete hotspots (`.iterrows()`, `.apply(..., axis=1)`, sequential `await` in loops, `SELECT *`, uncached `Regex::new()`, `waitForTimeout()`), deduplicating domain hints so it never spams context. |
+| **Entity A → B Guard & Terminology Memory** | Same bug recurs across sibling entities, triggering 5–10 extra debug turns. | Fixes convert into reusable `lab_entity_family` invariants (explicit + implicit siblings via `lab_glossary`), catching regressions on the first `lab_run`. |
+
+---
+
+## Core Capabilities (v1.2.0)
+
+### 1. User Terminology & Requirement Traceability (`lab_glossary`, `lab_requirement`)
+- Records domain terminology explained by the user (`source: "user"` takes priority) so AI stops misclassifying project data.
+- Normalizes **Vietnamese diacritics**, Unicode **NFD** combining marks, **Cyrillic/Greek/fullwidth homoglyphs**, zero-width characters, and exotic whitespace — with **`negative_examples`** false-positive trap rejection.
+- Anti-fake-green requirement lifecycle: `lab_register_case` rejects unknown `requirement_ids` unless `auto_create_requirement: true`, keeps requirements `Active` until a real passing `lab_run` (`fast` / `regression` / `failed_only`, never built-in stress alone), and demotes them on regression.
+
+### 2. Cross-Entity Invariant Families (`lab_entity_family`)
+- Stops fixing a bug on **Entity A** only to break **Entity B** with the same flaw later.
+- Enforces structured `PayloadAssertion` rules (`non_negative`, `positive`, `required_field`, `forbidden_regex`, `sum_equals`, `max_length`, `min_length`, `range`, `monotonic_non_decreasing`), blocking `NaN`/`±Infinity`/missing fields across both explicit `covered_entities` and implicit sibling entities linked via `glossary_class`.
+- Runs automatically as part of `lab_run` / `cli run`.
+
+### 3. 6-Axis Horizontal Variants & Bounded Streaming Corpus (`lab_corpus`, `lab_stress`)
+- Generates deterministic `.testlab/corpus/*.jsonl` corpora across 6 orthogonal axes: `linguistic`, `terminology`, `boundary`, `structural`, `state_order`, and `extreme` (absurd/worst-case inputs).
+- Streams corpora in **bounded O(batch) memory** (`max_memory_mb`, `timeout_ms`, `max_file_bytes`) through either the built-in 3-layer oracle or external project commands via `TESTLAB_CORPUS_BATCH_FILE`.
+- Freezes minimal reproducers automatically so discovered bugs replay first on every future run.
+
+### 4. Sub-10ms Anti-Cheat Hooks & Autonomous Ratchet
+- Protects `.testlab/{registry.json,lab.manifest.json,audit.log,archive.jsonl,glossary.json,requirements.json,entity_families.json,corpus/}` from direct edits or shell tampering.
+- Blocks `.skip`, `.only`, `#[ignore]`, `@pytest.mark.skip`, `XCTSkip`, `DISABLED_`, `waitForTimeout`, empty test bodies, and commented assertions.
+- **`lab_supersede_case`** allows safe refactoring when old contracts legitimately change — auto-approving only if `reason >= 20 chars`, the replacement passes anti-cheat + multi-facet checks + real execution, and assertion/variant counts do not regress.
+- Adaptive Ratchet (`Level 1 → 4`) scales required facets, variants per case, assertion floor, and minimum executed variants automatically as source LOC grows.
+
+### 5. Built-in Hybrid Research Engine (`lab_research`)
+- When entering an unfamiliar domain without a local search tool, TestLab queries `TESTLAB_SEARXNG_URL` / `TAVILY_API_KEY` / `BRAVE_API_KEY` if configured, falling back to zero-key DuckDuckGo Lite + GitHub Search API + local cache.
+- `lab_save_domain_rubric` enforces an **Evidence Gate** (`>= 3` invariants, `>= 3` hazards, `oracle_command`, `min_variants >= 1000`, and `>= 2` `research_sources` unless `proprietary_offline: true`).
+
+---
+
+## 14 MCP Tools
+
+| Category | Tool | Purpose |
+| :--- | :--- | :--- |
+| **Setup & Memory** | `lab_init` | Initialize `.testlab/` (greenfield or `brownfield: true` baseline lock) |
+| | `lab_memory_query` | Scoped, low-token recall of locked cases, invariants, and checkpoint (`brief: true` default) |
+| | `lab_checkpoint` | `save` / `load` / `clear` compact working-state handoff across `/compact` |
+| **Tests & Integrity** | `lab_register_case` | Register test after Anti-Cheat + Multi-Faceted Variant Matrix checks |
+| | `lab_run` | Tiered test runner (`fast`, `regression`, `stress`, `failed_only`) with Delta-Only JSON |
+| | `lab_stress` | Parallel `rayon` deterministic invariant stress engine + external `TESTLAB_METRICS` support |
+| | `lab_audit_integrity` | Verify SHA-256 locks and scan test files for anti-cheat patterns |
+| | `lab_supersede_case` | Autonomous Ratchet Gate to replace obsolete locked tests and archive to `archive.jsonl` |
+| **Companion (v1.2)** | `lab_glossary` | Store, classify, and enforce user domain terms (Unicode/NFD/homoglyph/trap-safe) |
+| | `lab_requirement` | Register, link, and verify requirements against real passing test runs |
+| | `lab_entity_family` | Turn bug discoveries into cross-entity invariant checks (Entity A → Entity B) |
+| | `lab_corpus` | Generate, inspect, and stream-fuzz bounded 6-axis `.jsonl` variant corpora |
+| **Domain Discovery** | `lab_research` | Built-in hybrid web/GitHub search engine with local caching |
+| | `lab_save_domain_rubric` | Evidence-gated custom rubric saver for new or proprietary domains |
+
+---
+
+## 26 Shipped Domain Adapters (`adapters/*.json`)
+
+Every adapter ships as plain JSON with concrete `required_invariants`, `domain_hazards`, `optimization_signals`, `terminology`, `horizontal_variant_axes`, and `extreme_scenarios`:
+
+- **Engineering & Platforms (15):** `web-app`, `backend-api`, `python-core`, `generic-cli`, `mobile-android`, `mobile-ios`, `desktop-windows`, `devops-infra`, `embedded-gateway`, `robotics-control`, `game-dev`, `3d-cad-blender`, `cybersecurity`, `data-ml`, `ai-agent-llm`
+- **Regulated & Industry Verticals (11):** `quant-trading`, `fintech-accounting`, `healthcare-clinical`, `legal-contracts`, `ecommerce-logistics`, `edtech-lms`, `tax-audit`, `insurance-claims`, `agri-manufacturing`, `biotech-pharma`, `media-content`
+
+> **Add your domain in 1 PR:** Drop a new `adapters/<domain>.json` file and run `cargo test --release` — our test suite validates schema and rigor automatically. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+---
+
+## Verified Local Benchmarks
+
+Measured on TestLab v1.2.0 (`cargo test --release`, Windows x86_64):
+
+| Metric | Measured Result |
+| :--- | :--- |
+| Test suite (`cargo test --release`) | **53 / 53 PASS**, 0 warnings |
+| Release binary size (stripped) | **~4.5 MB**, single executable |
+| Warm `PreToolUse` hook deny latency | **~9 ms** (process spawn + JSON check + deny) |
+| Built-in parallel invariant stress (`rayon`) | **1,000,000 variants in ~10 ms** (~100M variants/s) |
+| Bounded streaming corpus fuzz (50k–100k `.jsonl`) | **~5.9–9.3 MB peak RSS** |
+| Pass output size (`lab_run`) | **~35 tokens** (Delta-Only JSON) |
+
+---
+
+## Honest Scope: What TestLab Does & Does Not Do
+
+- **Does:** Enforce Lab-First workflows, lock tests with SHA-256, block common test-cheating patterns deterministically, track user terminology & requirements, catch Entity A → B regressions, stream bounded 6-axis variant corpora, rehydrate compact context after `/compact`, and trim test-output tokens aggressively.
+- **Does not:** Magically invent perfect business-logic assertions with zero input. Built-in `lab_stress` checks TestLab's core invariants and deterministic PRNG/ratchet/scanner properties; for **your app's** custom domain fuzzing, connect your test script via `TESTLAB_CORPUS_BATCH_FILE` or emit `TESTLAB_METRICS:{"variants_executed":N}`.
+- **Web search note:** `lab_research` falls back to public DuckDuckGo Lite HTML and GitHub Search API when no API key/SearXNG server is configured; availability depends on upstream rate limits and network access.
+
+---
+
+## Quick Start
+
+### Build from Source
+
+```bash
+git clone https://github.com/uhg031486-hub/TestLab.git
+cd TestLab
+cargo test --release
+cargo build --release
+```
+
+*(On Ubuntu/Debian: install `pkg-config libssl-dev` first for `native-tls`.)*
+
+### Configure Any MCP Agent
+
+**Claude Code / Cursor / Codex CLI (`mcp.json`):**
+
+```json
+{
+  "mcpServers": {
+    "testlab": {
+      "command": "/path/to/testlab",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+**Lifecycle Hooks (`--host auto | antigravity | claude-code`):**
+
+```bash
+testlab hook session-start --host claude-code
+testlab hook pre-tool --host claude-code
+testlab hook pre-invoke --host antigravity
+testlab hook post-invoke --host antigravity
+```
+
+**Antigravity Plugin:** Copy `plugin/`, `adapters/`, and the compiled binary under `bin/testlab.exe` (or `bin/testlab`) into your Antigravity plugins directory.
+
+### CLI Quick Commands
+
+```bash
+# Greenfield or brownfield baseline init
+testlab cli init --path . --domain generic-cli --brownfield
+testlab cli status --path .
+testlab cli audit --path .
+testlab cli run --path . --tier regression
+testlab cli stress --path . --variants 1000000
+
+# Glossary, requirements, cross-entity families & bounded corpus fuzzing
+testlab cli glossary seed --path . --domain fintech-accounting
+testlab cli glossary register --path . --term "refund slip" --class settlement_payout --def "Refund document" --neg "draft refund slip"
+testlab cli glossary classify --path . --text "rеfund slір"
+
+testlab cli req register --path . --id REQ-101 --title "Non-negative payout" --desc "payout >= 0" --priority must
+testlab cli req link --path . --id REQ-101 --case case_1
+testlab cli req verify --path .
+
+testlab cli family record-bug --path . --id fam_payout --name Payouts --origin OrderInvoice --bug "negative payout" --invariant "payout.amount >= 0" --glossary-class settlement_payout
+testlab cli family verify --path .
+
+testlab cli corpus generate --path . --name horiz --count 50000 --max-memory-mb 64 --timeout-ms 15000
+testlab cli corpus inspect --path . --file .testlab/corpus/horiz.jsonl
+testlab cli corpus fuzz --path . --file .testlab/corpus/horiz.jsonl --target horiz_oracle
+```
+
+---
+
+## License
+
+[MIT](LICENSE) © 2026 Quang Huy.

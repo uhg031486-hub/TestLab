@@ -1,0 +1,142 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "baseline_001",
+      "file": "tests/integration_core.rs",
+      "module_scope": "tests",
+      "kind": "contract",
+      "status": "LOCKED",
+      "sha256": "20b923ad114e5f1fc071ef1d5be2c5e5f8c37872096b174896e6b7eefbd24fed",
+      "facets": [
+        "happy",
+        "boundary",
+        "negative",
+        "state_order",
+        "domain_hazard",
+        "invariant"
+      ],
+      "variant_count": 22,
+      "assertion_count": 22,
+      "summary": "Baseline locked test captured during lab_init",
+      "registered_at": "2026-12-25T11:05:42.690051100Z",
+      "locked_at": "2026-12-25T11:05:42.690056400Z",
+      "superseded_by": null,
+      "supersede_reason": null,
+      "requirement_ids": [],
+      "entity_family": null,
+      "glossary_terms": []
+    },
+    {
+      "id": "baseline_003",
+      "file": "tests/integration_v11_compact.rs",
+      "module_scope": "tests",
+      "kind": "contract",
+      "status": "LOCKED",
+      "sha256": "71dd2cf31bb8e4cc504ffa11f5da8d99ab09a3aa10246425ee53a50ff729c000",
+      "facets": [
+        "happy",
+        "boundary",
+        "negative",
+        "domain_hazard",
+        "invariant"
+      ],
+      "variant_count": 24,
+      "assertion_count": 24,
+      "summary": "Baseline locked test captured during lab_init",
+      "registered_at": "2026-12-25T11:05:42.690488200Z",
+      "locked_at": "2026-12-25T11:05:42.690488300Z",
+      "superseded_by": null,
+      "supersede_reason": null,
+      "requirement_ids": [],
+      "entity_family": null,
+      "glossary_terms": []
+    },
+    {
+      "id": "baseline_004",
+      "file": "tests/stress_million.rs",
+      "module_scope": "tests",
+      "kind": "contract",
+      "status": "LOCKED",
+      "sha256": "e9ef75730c0bf587c395b2cbbfdcf009aa43ece4059defa25fd909b308b5cc9f",
+      "facets": [
+        "happy",
+        "boundary",
+        "negative",
+        "invariant"
+      ],
+      "variant_count": 6,
+      "assertion_count": 6,
+      "summary": "Baseline locked test captured during lab_init",
+      "registered_at": "2026-12-25T11:05:42.690567100Z",
+      "locked_at": "2026-12-25T11:05:42.690567100Z",
+      "superseded_by": null,
+      "supersede_reason": null,
+      "requirement_ids": [],
+      "entity_family": null,
+      "glossary_terms": []
+    },
+    {
+      "id": "mcp_tools_v12",
+      "file": "tests/integration_hooks_mcp_v12.rs",
+      "module_scope": "tests",
+      "kind": "contract",
+      "status": "LOCKED",
+      "sha256": "a0e28eba7b02b693dfca1680f7fd889fe7c4d2de879ac6668ff6d9bbe01aa9ba",
+      "facets": [
+        "happy",
+        "boundary",
+        "negative",
+        "invariant",
+        "domain_hazard"
+      ],
+      "variant_count": 23,
+      "assertion_count": 23,
+      "summary": "Upgrade MCP server to 14 tools, v1.2 hook guards, and companion lifecycle tests per TestLab v1.2.0",
+      "registered_at": "2026-12-25T12:20:26.087378800Z",
+      "locked_at": "2026-12-25T12:20:26.087379Z",
+      "superseded_by": null,
+      "supersede_reason": null,
+      "requirement_ids": [],
+      "entity_family": null,
+      "glossary_terms": []
+    }
+  ],
+  "invariants": [
+    {
+      "id": "inv_01",
+      "module_scope": "*",
+      "rule": "POSIX exit code contract: 0 on success, 1 on runtime error, 2 on usage/syntax error (never 0 on failure)",
+      "source": "adapter:generic-cli",
+      "created_at": "2026-12-25T11:05:42.690568200Z"
+    },
+    {
+      "id": "inv_02",
+      "module_scope": "*",
+      "rule": "Strict stream separation: stdout carries pure data only; logs, spinners, and errors go exclusively to stderr",
+      "source": "adapter:generic-cli",
+      "created_at": "2026-12-25T11:05:42.690568800Z"
+    },
+    {
+      "id": "inv_03",
+      "module_scope": "*",
+      "rule": "Zero-panic invariant: empty stdin, invalid UTF-8, huge args, and deeply nested payloads exit cleanly with stderr diagnostics",
+      "source": "adapter:generic-cli",
+      "created_at": "2026-12-25T11:05:42.690569200Z"
+    },
+    {
+      "id": "inv_04",
+      "module_scope": "*",
+      "rule": "Deterministic round-trip invariant: decode(encode(x)) == x across randomized inputs and fixed seeds",
+      "source": "adapter:generic-cli",
+      "created_at": "2026-12-25T11:05:42.690569400Z"
+    },
+    {
+      "id": "inv_05",
+      "module_scope": "*",
+      "rule": "Golden snapshots match byte-for-byte after normalizing paths, timestamps, and CRLF/LF line endings",
+      "source": "adapter:generic-cli",
+      "created_at": "2026-12-25T11:05:42.690569600Z"
+    }
+  ]
+}

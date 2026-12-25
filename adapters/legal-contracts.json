@@ -1,0 +1,212 @@
+{
+  "id": "legal-contracts",
+  "display_name": "LegalTech / Contracts / E-Signature / Compliance",
+  "description": "Verification adapter for contract lifecycle management, redline diffing, e-signature cryptographic sealing, SLA/notice deadlines, and jurisdiction rules.",
+  "detection_hints": [
+    "docusign",
+    "clause",
+    "redline",
+    "e_signature",
+    "contract_lifecycle",
+    "indemnity",
+    "jurisdiction",
+    "nda",
+    "smart_contract_legal"
+  ],
+  "default_commands": {
+    "fast": "python -m pytest -x -q",
+    "regression": "python -m pytest -q",
+    "stress": "builtin",
+    "lint": "ruff check ."
+  },
+  "required_invariants": [
+    "Signed contract SHA-256 hash and detached signature bind immutably to exact rendered bytes; post-sign edits invalidate signature",
+    "Clause redline diff preserves 100% numeric figures, negation words ('not', 'không'), and currency units without silent truncation",
+    "Notice/renewal deadlines compute deterministically with explicit IANA timezone, business-day calendars, and Feb-29/month-end rules",
+    "Signing order state machine enforces strictly monotonic transitions (Draft -> Review -> CounterSigned -> Executed -> Terminated)",
+    "PII/confidential exhibits enforce per-party tenant isolation and redact privileged metadata across external exports"
+  ],
+  "domain_hazards": [
+    "Silent negation drop ('shall not indemnify' -> 'shall indemnify') or number truncation in redline/OCR diffs",
+    "Auto-renewal opt-out notice deadline miscalculated across timezones or Feb 28/29 leap years",
+    "Unilateral amendment or attachment swap after Party A already applied e-signature",
+    "Cross-tenant exhibit leak when sharing pre-signed PDF URLs or contract templates",
+    "Jurisdiction governing-law / arbitration clause conflict between master agreement (MSA) and order form (SOW)"
+  ],
+  "optimization_signals": [
+    "Stream large multi-hundred-page PDF/DOCX diffs incrementally and cache clause AST fingerprints",
+    "Pre-index party/tenant ACLs and holiday calendars before batch renewal-alert sweeps",
+    "Avoid redundant full-document OCR passes when native text/hash layers are unchanged"
+  ],
+  "universal_checks": [
+    "metamorphic",
+    "conservation_round_trip",
+    "differential_oracle",
+    "chaos_fuzz",
+    "golden_master"
+  ],
+  "default_min_variants": 100000,
+  "terminology": [
+    {
+      "term": "executed_signature_seal",
+      "canonical_class": "signature_immutability",
+      "aliases": ["niêm phong chữ ký điện tử", "e-signature hash seal", "tamper-evident PDF", "countersign lock"],
+      "definition": "Cryptographic digest locking contract text, schedules, and signer timestamps so any post-signature byte mutation invalidates execution.",
+      "validation_rules": [
+        "sha256_after_sign_equals_sealed_digest",
+        "no_edit_allowed_when_status_executed"
+      ],
+      "negative_examples": ["email signature footer", "UI handwriting doodle canvas"]
+    },
+    {
+      "term": "redline_negation_fidelity",
+      "canonical_class": "clause_diff_integrity",
+      "aliases": ["bảo toàn phủ định khi so sánh điều khoản", "redline diff fidelity", "shall not preservation", "clause comparison"],
+      "definition": "Guaranteeing contract diff/extraction preserves negation modifiers, liability caps, and numerical thresholds verbatim.",
+      "validation_rules": [
+        "negation_token_count_preserved_or_flagged",
+        "monetary_cap_digits_exact_match"
+      ],
+      "negative_examples": ["UI red border color", "git diff code formatting"]
+    },
+    {
+      "term": "notice_cure_deadline",
+      "canonical_class": "contract_deadline_calc",
+      "aliases": ["thời hạn thông báo gia hạn", "auto-renewal notice window", "cure period", "business days deadline"],
+      "definition": "Deterministic calculation of termination notice windows and cure periods using contract-specified timezone and holiday calendar.",
+      "validation_rules": [
+        "deadline_uses_governing_timezone",
+        "month_end_and_leap_day_clamped_deterministically"
+      ],
+      "negative_examples": ["UI toast notification timeout", "cookie banner notice"]
+    },
+    {
+      "term": "msa_sow_precedence",
+      "canonical_class": "document_hierarchy",
+      "aliases": ["thứ tự ưu tiên hợp đồng", "order of precedence", "MSA overrides SOW", "governing law conflict"],
+      "definition": "Resolving conflicting liability, payment, or governing-law terms according to explicit master-vs-addendum precedence rules.",
+      "validation_rules": [
+        "precedence_rule_explicitly_resolved",
+        "conflicting_jurisdictions_flagged"
+      ],
+      "negative_examples": ["CSS z-index precedence", "operator precedence in math"]
+    },
+    {
+      "term": "confidential_exhibit_acl",
+      "canonical_class": "tenant_privilege_isolation",
+      "aliases": ["phân quyền phụ lục bảo mật", "NDA exhibit isolation", "privileged redaction", "counterparty boundary"],
+      "definition": "Strict tenant and counterparty access control preventing draft redlines or third-party schedules from leaking across deals.",
+      "validation_rules": [
+        "signed_url_ttl_bounded",
+        "party_id_verified_on_exhibit_fetch"
+      ],
+      "negative_examples": ["museum public exhibit", "UI modal drawer"]
+    }
+  ],
+  "horizontal_variants": [
+    {
+      "axis": "terminology",
+      "pattern_name": "all_contract_instruments_sealed",
+      "base_input": "MasterServiceAgreement(id='MSA-1')",
+      "variants": [
+        "StatementOfWork(id='SOW-1')",
+        "MutualNDA(id='NDA-1')",
+        "LeaseAddendum(id='ADD-1')"
+      ],
+      "expected_behavior": "Every legal instrument enforces immutable post-signature sealing, valid precedence, and strict counterparty ACLs."
+    },
+    {
+      "axis": "linguistic",
+      "pattern_name": "bilingual_negation_and_unicode_clauses",
+      "base_input": "Bên A không chịu trách nhiệm bồi thường vượt quá 100.000.000 VND",
+      "variants": [
+        "Ben A khong chiu trach nhiem boi thuong vuot qua 100,000,000 VND",
+        "Party A shall\u200b nоt be liable beyond 100.000.000 VND",
+        "Bên\u00a0A\tKHÔNG chịu trách nhiệm > 100_000_000 VND"
+      ],
+      "expected_behavior": "Clause parser normalizes zero-width/homoglyph/number separators and never drops 'không'/'not' negations."
+    },
+    {
+      "axis": "boundary",
+      "pattern_name": "leap_year_and_timezone_notice_cutoffs",
+      "base_input": "{\"effective\": \"2024-02-29\", \"term_months\": 12, \"notice_days\": 30, \"tz\": \"Asia/Ho_Chi_Minh\"}",
+      "variants": [
+        "{\"effective\": \"2024-02-29\", \"term_months\": 12, \"notice_days\": 0, \"tz\": \"UTC\"}",
+        "{\"effective\": \"2025-01-31\", \"term_months\": 1, \"notice_days\": -5, \"tz\": \"America/New_York\"}",
+        "{\"effective\": \"2026-12-31T23:59:59+07:00\", \"term_months\": 0, \"notice_days\": 365}"
+      ],
+      "expected_behavior": "Reject negative notice_days/zero terms; resolve Feb 29 + 12 months and Jan 31 + 1 month cleanly in governing timezone."
+    },
+    {
+      "axis": "state_order",
+      "pattern_name": "post_signature_mutation_and_void_order",
+      "base_input": "Draft -> Review -> SignPartyA -> SignPartyB -> Executed",
+      "variants": [
+        "Draft -> SignPartyA -> EditClauseText -> SignPartyB",
+        "Executed -> VoidContract -> CounterSignPartyB",
+        "Draft -> Executed (skipping signatures)"
+      ],
+      "expected_behavior": "Editing after SignPartyA invalidates prior signature; void/terminated contracts cannot execute; skipped transitions fail."
+    }
+  ],
+  "extreme_scenarios": [
+    {
+      "id": "leg_ext_01",
+      "title": "Silent Negation Drop Flipping Liability Cap",
+      "trigger": "OCR/redline normalizer drops 'không' or 'not' across line wrap ('shall\\nnot indemnify')",
+      "absurd_input": {
+        "original_clause": "Vendor shall\nnot be liable for indirect damages",
+        "redlined_output": "Vendor shall be liable for indirect damages"
+      },
+      "expected_invariant": "Negation-preservation invariant flags polarity flip and blocks automated redline merge."
+    },
+    {
+      "id": "leg_ext_02",
+      "title": "Exhibit PDF Swapped After Party A Already Signed",
+      "trigger": "Uploader replaces Schedule_B.pdf after Party A signed envelope while Party B signature is pending",
+      "absurd_input": {
+        "envelope_status": "partially_signed",
+        "party_a_signed_sha256": "aaa111",
+        "current_exhibit_sha256": "bbb222"
+      },
+      "expected_invariant": "Envelope voids prior signatures immediately on any exhibit hash change and requires re-signing."
+    },
+    {
+      "id": "leg_ext_03",
+      "title": "Auto-Renewal Deadline Missed by Timezone Mismatch",
+      "trigger": "Notice sent at 23:30 Asia/Ho_Chi_Minh on cutoff day evaluated against UTC server date (next day)",
+      "absurd_input": {
+        "submitted_at": "2026-06-30T23:30:00+07:00",
+        "governing_tz": "Asia/Ho_Chi_Minh",
+        "cutoff_date": "2026-06-30"
+      },
+      "expected_invariant": "Deadline evaluator converts timestamp into contract's governing_tz before comparing calendar date."
+    },
+    {
+      "id": "leg_ext_04",
+      "title": "Vietnamese Number Separator 1.000.000 vs 1,000.000 1000x Penalty Error",
+      "trigger": "Parser reads '1.000.000 VND' with US dot-decimal rule as 1.0 VND",
+      "absurd_input": {
+        "raw_amount_text": "1.000.000 VND",
+        "locale": "vi-VN"
+      },
+      "expected_invariant": "Locale-aware currency parser treats '.' grouping cleanly and refuses ambiguous decimal/thousand separators."
+    }
+  ],
+  "entity_families": [
+    {
+      "id": "leg_contract_instruments",
+      "family_name": "Contract Instruments (MSA / SOW / NDA / Addendum)",
+      "example_entities": ["MasterServiceAgreement", "StatementOfWork", "MutualNDA"],
+      "shared_invariant": "Every instrument enforces hash sealing on execution, monotonic state transitions, and tenant isolation.",
+      "anti_pattern_regex": "status\\s*==\\s*[\"']executed[\"'].*allow_edit\\s*=\\s*True"
+    },
+    {
+      "id": "leg_clause_parsers",
+      "family_name": "Clause Diff & Deadline Calculators",
+      "example_entities": ["diff_clauses", "compute_renewal_deadline", "parse_liability_cap"],
+      "shared_invariant": "All clause tools preserve negation tokens, locale number grouping, and governing timezone rules.",
+      "anti_pattern_regex": "datetime\\.utcnow\\(\\)"
+    }
+  ]
+}

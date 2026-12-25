@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "project_name": "TestLab",
+  "domain": "generic-cli",
+  "mode": "enforce",
+  "brownfield": true,
+  "created_at": "2026-12-25T11:05:42.690575100Z",
+  "updated_at": "2026-12-25T11:06:08.544963600Z",
+  "profile": {
+    "languages": [
+      "rust"
+    ],
+    "test_frameworks": [
+      "cargo-test"
+    ],
+    "source_files": 12,
+    "source_loc": 4728,
+    "test_files": 4
+  },
+  "commands": {
+    "fast": "cargo test --lib",
+    "regression": "cargo test",
+    "stress": "builtin",
+    "lint": "cargo check --all-targets"
+  },
+  "ratchet": {
+    "level": 3,
+    "min_facets": 4,
+    "min_variants_per_case": 8,
+    "min_locked_cases": 4,
+    "min_assertions_total": 62,
+    "min_variants_executed": 100000,
+    "peak_passed": 30
+  }
+}

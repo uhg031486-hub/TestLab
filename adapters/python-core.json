@@ -1,0 +1,211 @@
+{
+  "id": "python-core",
+  "display_name": "Python Core / Automation / Services",
+  "description": "Optimized verification adapter for Python libraries, CLIs, and backend services using pytest, Hypothesis, ruff, and mypy strict.",
+  "detection_hints": [
+    "pyproject.toml",
+    "pytest.ini",
+    "ruff.toml",
+    "uv.lock",
+    "poetry.lock",
+    "conftest.py",
+    "hypothesis",
+    "atheris",
+    "pydantic"
+  ],
+  "default_commands": {
+    "fast": "python -m pytest -x -q",
+    "regression": "python -m pytest --cov --cov-fail-under=80 -q",
+    "stress": "builtin",
+    "lint": "ruff check . && mypy --strict ."
+  },
+  "required_invariants": [
+    "mypy --strict passes with 0 errors and 0 implicit None propagation into core logic",
+    "Hypothesis/property tests handle empty inputs, malformed Unicode, Windows UTF-8 BOM, Inf/NaN/0, and invalid schemas without crashes",
+    "100% external boundary inputs (JSON/env/webhooks) validate through Pydantic/schema before business logic",
+    "Zero unawaited coroutines, mutable default args (B006), or socket/connection/file descriptor leaks after teardown",
+    "Deterministic tests with zero real time.time()/time.sleep() dependencies and explicit encoding='utf-8' on all file IO"
+  ],
+  "domain_hazards": [
+    "Silent NoneType propagation causing AttributeError in production paths",
+    "Mutable default arguments (def f(tags=[])) leaking state across invocations",
+    "UTF-8 vs Windows cp1252 UnicodeEncodeError/DecodeError or PowerShell UTF-8 BOM (\\ufeff) breaking TOML/JSON parsers",
+    "Naive vs timezone-aware datetime comparison TypeError or subprocess.run pipe buffer deadlock",
+    "Silent exception swallowing (except Exception: pass) returning stale/empty data or pickle/yaml.load RCE"
+  ],
+  "optimization_signals": [
+    "Replace Python row loops / .iterrows() with vectorized NumPy/Polars or comprehensions",
+    "Avoid blocking IO or time.sleep() inside async paths and cache compiled regexes at module scope",
+    "Profile hot paths with py-spy/cProfile and swap heavy dict/JSON parsing to msgspec or orjson"
+  ],
+  "universal_checks": [
+    "metamorphic",
+    "conservation_round_trip",
+    "differential_oracle",
+    "chaos_fuzz",
+    "golden_master"
+  ],
+  "default_min_variants": 100000,
+  "terminology": [
+    {
+      "term": "explicit_utf8_file_io",
+      "canonical_class": "windows_encoding_safety",
+      "aliases": ["mã hóa UTF-8 tường minh", "encoding='utf-8'", "cp1252 crash", "BOM strip"],
+      "definition": "Passing encoding='utf-8' (or utf-8-sig when reading BOM-prone inputs) on all open()/read_text()/write_text() calls on Windows.",
+      "validation_rules": [
+        "open_and_path_read_specify_utf8",
+        "handle_utf8_sig_bom_cleanly"
+      ],
+      "negative_examples": ["binary mode rb/wb file read", "HTTP Content-Encoding gzip"]
+    },
+    {
+      "term": "mutable_default_guard",
+      "canonical_class": "function_purity",
+      "aliases": ["tham số mặc định khả biến", "B006 mutable default", "tags=[] bug", "shared default list"],
+      "definition": "Avoiding list/dict/set literals as Python function default values by using None + local initialization.",
+      "validation_rules": [
+        "no_mutable_list_or_dict_in_def_signature",
+        "repeated_calls_do_not_share_state"
+      ],
+      "negative_examples": ["dataclass field(default_factory=list)", "local list literal inside body"]
+    },
+    {
+      "term": "pydantic_boundary_validation",
+      "canonical_class": "schema_boundary",
+      "aliases": ["xác thực dữ liệu đầu vào", "Pydantic strict model", "schema validation", "reject NaN/Inf"],
+      "definition": "Validating untrusted dicts, webhooks, and configs with strict schemas that reject coerced garbage and non-finite floats.",
+      "validation_rules": [
+        "allow_inf_nan_false_for_strict_numbers",
+        "unknown_fields_handled_explicitly"
+      ],
+      "negative_examples": ["internal private helper typing", "unit test mock fixture"]
+    },
+    {
+      "term": "no_silent_except_swallow",
+      "canonical_class": "error_visibility",
+      "aliases": ["không nuốt ngoại lệ", "bare except pass", "silent error swallow", "explicit raise/log"],
+      "definition": "Forbidding broad except Exception handlers that silently return None/[]/{} and hide upstream failures.",
+      "validation_rules": [
+        "never_use_bare_except_pass",
+        "typed_exceptions_logged_or_propagated"
+      ],
+      "negative_examples": ["contextlib.suppress(FileNotFoundError) on cleanup", "intentional test pytest.raises"]
+    },
+    {
+      "term": "tz_aware_datetime_only",
+      "canonical_class": "datetime_consistency",
+      "aliases": ["thời gian có múi giờ", "timezone.utc", "naive vs aware TypeError", "UTC ISO-8601"],
+      "definition": "Enforcing timezone-aware UTC datetimes across modules so comparisons never raise TypeError: can't compare offset-naive and offset-aware.",
+      "validation_rules": [
+        "use_datetime_now_timezone_utc",
+        "reject_or_normalize_naive_datetimes_at_boundary"
+      ],
+      "negative_examples": ["date_of_birth calendar date", "duration timedelta"]
+    }
+  ],
+  "horizontal_variants": [
+    {
+      "axis": "terminology",
+      "pattern_name": "all_file_importers_encoding_and_error_parity",
+      "base_input": "load_csv_records(path)",
+      "variants": [
+        "load_json_records(path)",
+        "load_yaml_config(path)",
+        "load_toml_manifest(path)"
+      ],
+      "expected_behavior": "Every importer uses explicit UTF-8/utf-8-sig encoding, avoids mutable defaults, and never swallows parse errors silently."
+    },
+    {
+      "axis": "linguistic",
+      "pattern_name": "windows_cp1252_vietnamese_and_bom",
+      "base_input": "Tên dự án: Kiểm thử tự động",
+      "variants": [
+        "\ufeffTên dự án: Kiểm thử tự động",
+        "Ten du an: Kiem\u200b thu tu dong",
+        "Tên\u00a0dự\u00a0án\t\r\n"
+      ],
+      "expected_behavior": "Readers handle Vietnamese UTF-8 and PowerShell BOM without cp1252 UnicodeDecodeError."
+    },
+    {
+      "axis": "boundary",
+      "pattern_name": "python_nan_equality_and_empty_inputs",
+      "base_input": "{\"value\": 42.0, \"tags\": [\"a\"]}",
+      "variants": [
+        "{\"value\": \"NaN\", \"tags\": []}",
+        "{\"value\": null, \"tags\": null}",
+        "{\"value\": 1e309, \"tags\": [\"\"]}"
+      ],
+      "expected_behavior": "Validators use math.isfinite() instead of x == x and reject non-finite or None values cleanly."
+    },
+    {
+      "axis": "structural",
+      "pattern_name": "unsafe_deserialization_and_subprocess_pipe",
+      "base_input": "{\"format\": \"json\", \"data\": \"{}\"}",
+      "variants": [
+        "{\"format\": \"yaml\", \"data\": \"!!python/object/apply:os.system ['id']\"}",
+        "{\"format\": \"pickle\", \"data\": \"gASV...\"}",
+        "{\"format\": \"subprocess\", \"stdout_bytes\": 10485760}"
+      ],
+      "expected_behavior": "Use yaml.safe_load/json only (never pickle/unsafe yaml), and use subprocess.communicate() to prevent pipe deadlocks."
+    }
+  ],
+  "extreme_scenarios": [
+    {
+      "id": "py_ext_01",
+      "title": "Windows cp1252 Crash on Vietnamese Text Without encoding='utf-8'",
+      "trigger": "Path.read_text() or open(f) called without encoding='utf-8' on Windows locale cp1252",
+      "absurd_input": {
+        "os_default_encoding": "cp1252",
+        "file_content": "Báo cáo lỗi tiếng Việt: đ, ă, ơ, ư"
+      },
+      "expected_invariant": "All text IO specifies encoding='utf-8' (or utf-8-sig) and succeeds regardless of OS codepage."
+    },
+    {
+      "id": "py_ext_02",
+      "title": "Mutable Default List Contaminating Subsequent Calls",
+      "trigger": "def add_record(item, tags=[]): mutates shared default list across unrelated requests",
+      "absurd_input": {
+        "call_1": { "item": "A", "tags": "default" },
+        "call_2": { "item": "B", "tags": "default" }
+      },
+      "expected_invariant": "Second call receives an independent empty list, never items accumulated from call 1."
+    },
+    {
+      "id": "py_ext_03",
+      "title": "Naive vs Aware Datetime TypeError in Production Sort",
+      "trigger": "Mixing datetime.now() (naive) and datetime.now(timezone.utc) (aware) in sorted()",
+      "absurd_input": {
+        "ts_a": "2026-01-01T00:00:00",
+        "ts_b": "2026-01-01T00:00:00+00:00"
+      },
+      "expected_invariant": "All datetimes are normalized to timezone.utc at ingestion so comparisons never raise TypeError."
+    },
+    {
+      "id": "py_ext_04",
+      "title": "Silent except Exception Returning Empty List on Corrupt File",
+      "trigger": "Corrupt JSON file swallowed by except Exception: return [] masking total data loss",
+      "absurd_input": {
+        "entity": "load_json_records",
+        "file_content": "{corrupt_json",
+        "expected_behavior": "raise_or_report_error"
+      },
+      "expected_invariant": "Importers raise explicit typed ValidationError/DecodeError instead of silently returning empty records."
+    }
+  ],
+  "entity_families": [
+    {
+      "id": "py_data_importers",
+      "family_name": "File & Stream Importers (CSV / JSON / TOML / YAML)",
+      "example_entities": ["load_csv_records", "load_json_records", "load_yaml_config"],
+      "shared_invariant": "All importers pass encoding='utf-8', strip BOM, avoid mutable defaults, and never swallow exceptions.",
+      "anti_pattern_regex": "\\.read_text\\(\\s*\\)|yaml\\.load\\("
+    },
+    {
+      "id": "py_async_workers",
+      "family_name": "Async Tasks & Subprocess Runners",
+      "example_entities": ["run_worker_task", "execute_subprocess_job"],
+      "shared_invariant": "All async/subprocess workers avoid blocking time.sleep(), bound timeouts, and close resources cleanly.",
+      "anti_pattern_regex": "time\\.sleep\\("
+    }
+  ]
+}

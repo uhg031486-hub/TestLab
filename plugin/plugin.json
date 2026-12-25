@@ -1,0 +1,29 @@
+{
+  "name": "testlab",
+  "displayName": "TestLab",
+  "version": "1.2.0",
+  "description": "Agent-agnostic Rust testing laboratory with 14 MCP tools, 26 domain adapters, domain glossary & requirement traceability, cross-entity invariant family guards, bounded horizontal-variant corpus fuzzing, sub-5ms anti-cheat hooks, and persistent regression memory.",
+  "license": "MIT",
+  "homepage": "https://github.com/uhg031486-hub/TestLab",
+  "repository": "https://github.com/uhg031486-hub/TestLab",
+  "keywords": [
+    "testing",
+    "tdd",
+    "ratchet",
+    "regression",
+    "fuzzing",
+    "glossary",
+    "traceability",
+    "entity-families",
+    "corpus",
+    "mcp",
+    "hooks",
+    "rust",
+    "lab-first"
+  ],
+  "suggestedPrompts": [
+    "Initialize TestLab v1.2.0 and seed the domain glossary before writing code",
+    "Query invariants, glossary, requirements, and entity families for the target module",
+    "Generate a 10,000+ horizontal variant corpus and run fuzzing/stress checks"
+  ]
+}

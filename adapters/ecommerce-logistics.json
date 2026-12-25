@@ -1,0 +1,213 @@
+{
+  "id": "ecommerce-logistics",
+  "display_name": "E-Commerce / Inventory / Fulfillment / Logistics",
+  "description": "Verification adapter for carts, flash-sale inventory locks, promo stacking, warehouse picking, shipping rates, and COD/return reconciliation.",
+  "detection_hints": [
+    "inventory",
+    "fulfillment",
+    "shipment",
+    "waybill",
+    "warehouse",
+    "cart",
+    "promo_code",
+    "shopify",
+    "medusa"
+  ],
+  "default_commands": {
+    "fast": "python -m pytest -x -q",
+    "regression": "python -m pytest -q",
+    "stress": "builtin",
+    "lint": "ruff check ."
+  },
+  "required_invariants": [
+    "Inventory conservation: available + reserved + shipped == total_on_hand >= 0 (never oversell < 0 under flash-sale concurrency)",
+    "Pricing/discount invariant: 0 <= final_payable <= gross_total; promo stacking cannot yield negative prices or free-money glitches",
+    "Dimensional & weight shipping rates use positive finite kg/cm bounds; volumetric weight = max(actual_kg, L*W*H/divisor)",
+    "Order-fulfillment state machine enforces atomic reservation -> pick -> pack -> waybill -> deliver/return without duplicate refunds",
+    "COD collection and carrier webhook callbacks verify HMAC signatures and reconcile carrier payout == order COD amount"
+  ],
+  "domain_hazards": [
+    "Flash-sale race condition (check-then-decrement without atomic conditional UPDATE) overselling stock into negative inventory",
+    "Promo/voucher stacking bugs producing negative order totals or applying expired/single-use codes twice",
+    "Carrier volumetric vs actual weight unit confusion (grams vs kg, inches vs cm) causing massive shipping undercharges",
+    "Duplicate carrier webhook retries triggering double COD settlement or double return-stock restocking",
+    "Partial cancellation failing to release reserved inventory or miscalculating prorated shipping/discount refunds"
+  ],
+  "optimization_signals": [
+    "Use atomic conditional SQL updates (UPDATE stock SET qty = qty - n WHERE qty >= n) or Redis Lua locks for flash sales",
+    "Cache carrier rate tables and zone matrices instead of making synchronous HTTP calls inside cart totals",
+    "Batch warehouse wave-pick queries and pre-compute SKU dimensional weights"
+  ],
+  "universal_checks": [
+    "metamorphic",
+    "conservation_round_trip",
+    "differential_oracle",
+    "chaos_fuzz",
+    "golden_master"
+  ],
+  "default_min_variants": 100000,
+  "terminology": [
+    {
+      "term": "atomic_stock_reservation",
+      "canonical_class": "inventory_conservation",
+      "aliases": ["giữ chỗ tồn kho nguyên tử", "anti-oversell lock", "reserved stock", "flash sale stock guard"],
+      "definition": "Atomic stock decrement/reservation ensuring available inventory never drops below zero even under concurrent checkouts.",
+      "validation_rules": [
+        "available_qty >= 0",
+        "available + reserved + shipped == total_stock"
+      ],
+      "negative_examples": ["hotel room reservation UI", "stock market equity shares"]
+    },
+    {
+      "term": "promo_stacking_floor",
+      "canonical_class": "pricing_discount_guard",
+      "aliases": ["chống cộng dồn mã giảm giá âm tiền", "voucher floor zero", "discount cap", "coupon idempotency"],
+      "definition": "Clamping stacked coupons, tier discounts, and loyalty points so net payable never drops below zero and single-use codes lock atomically.",
+      "validation_rules": [
+        "net_payable >= 0",
+        "discount_total <= subtotal"
+      ],
+      "negative_examples": ["CSS z-index stacking", "warehouse pallet stacking"]
+    },
+    {
+      "term": "volumetric_weight_calc",
+      "canonical_class": "shipping_rate_bounds",
+      "aliases": ["trọng lượng quy đổi thể tích", "dimensional weight", "DIM weight", "billable weight"],
+      "definition": "Computing billable parcel weight as max(actual_kg, L*W*H / carrier_divisor) with consistent cm/kg units.",
+      "validation_rules": [
+        "dimensions_cm_positive_and_finite",
+        "billable_weight >= actual_weight_kg"
+      ],
+      "negative_examples": ["ML model weights", "CSS font-weight"]
+    },
+    {
+      "term": "waybill_cod_reconciliation",
+      "canonical_class": "carrier_settlement",
+      "aliases": ["đối soát vận đơn thu hộ COD", "waybill tracking", "COD payout match", "carrier webhook idempotency"],
+      "definition": "Matching carrier-collected COD amounts and return statuses against order totals via idempotent signed webhooks.",
+      "validation_rules": [
+        "cod_collected <= order_total",
+        "duplicate_webhook_event_id_ignored"
+      ],
+      "negative_examples": ["restaurant bill split", "HTML form input tracking"]
+    },
+    {
+      "term": "partial_return_restock",
+      "canonical_class": "rma_conservation",
+      "aliases": ["hoàn hàng một phần nhập lại kho", "RMA restock limit", "prorated refund", "return qty <= shipped qty"],
+      "definition": "Enforcing returned quantity <= shipped quantity per SKU and prorating voucher/shipping refunds without exceeding paid amount.",
+      "validation_rules": [
+        "cumulative_returned_qty <= shipped_qty",
+        "cumulative_refund <= net_paid"
+      ],
+      "negative_examples": ["function return statement", "REST API response return"]
+    }
+  ],
+  "horizontal_variants": [
+    {
+      "axis": "terminology",
+      "pattern_name": "all_stock_mutators_anti_oversell",
+      "base_input": "reserve_cart_stock(sku, qty)",
+      "variants": [
+        "confirm_order_allocation(sku, qty)",
+        "process_warehouse_pick(sku, qty)",
+        "restock_returned_item(sku, qty)"
+      ],
+      "expected_behavior": "Every stock mutator preserves available >= 0, rejects negative/zero qty, and updates totals atomically."
+    },
+    {
+      "axis": "boundary",
+      "pattern_name": "promo_and_parcel_dimension_extremes",
+      "base_input": "{\"subtotal\": 200000, \"discount\": 50000, \"weight_kg\": 1.5, \"dims_cm\": [20, 15, 10]}",
+      "variants": [
+        "{\"subtotal\": 100000, \"discount\": 150000, \"weight_kg\": 0.0, \"dims_cm\": [0, 10, 10]}",
+        "{\"subtotal\": 0, \"discount\": -50000, \"weight_kg\": -1.0, \"dims_cm\": [-5, 10, 10]}",
+        "{\"subtotal\": 500000, \"discount\": \"NaN\", \"weight_kg\": 99999.0, \"dims_cm\": [500, 500, 500]}"
+      ],
+      "expected_behavior": "Negative discounts and <=0 dimensions are rejected; discounts exceeding subtotal clamp payable at 0."
+    },
+    {
+      "axis": "state_order",
+      "pattern_name": "flash_sale_race_and_duplicate_return",
+      "base_input": "stock(1) -> reserve(1) -> ship(1) -> deliver",
+      "variants": [
+        "stock(1) -> 50_concurrent_checkouts(qty=1)",
+        "deliver(qty=2) -> return(qty=2) -> return_retry(qty=2)",
+        "cancel_order -> later_carrier_delivered_webhook"
+      ],
+      "expected_behavior": "Only 1 of 50 concurrent buyers succeeds; duplicate return webhook does not double-restock/double-refund."
+    },
+    {
+      "axis": "linguistic",
+      "pattern_name": "vietnamese_address_and_sku_normalization",
+      "base_input": "Số 12 Nguyễn Trãi, Thanh Xuân, Hà Nội",
+      "variants": [
+        "So 12 Nguyen Trai, Thanh Xuan, Ha Noi",
+        "Số\u200b 12 Nguyễn Trãi\u00a0, Q. Thanh Xuân",
+        "ＳＫＵ－ＡＯ－ＴＨＵＮ－０１"
+      ],
+      "expected_behavior": "Address/SKU normalizer resolves Vietnamese/NFD/fullwidth inputs without misrouting shipments or duplicating SKUs."
+    }
+  ],
+  "extreme_scenarios": [
+    {
+      "id": "ecom_ext_01",
+      "title": "Flash-Sale 1-Item Stock Sold to 20 Concurrent Buyers",
+      "trigger": "50 workers read stock==1 simultaneously and all decrement stock -= 1",
+      "absurd_input": {
+        "initial_stock": 1,
+        "concurrent_checkouts": 50,
+        "qty_each": 1
+      },
+      "expected_invariant": "Atomic compare-and-decrement lets exactly 1 checkout succeed and leaves stock == 0 (never -49)."
+    },
+    {
+      "id": "ecom_ext_02",
+      "title": "Negative Order Total via Stacked Fixed-Amount Vouchers",
+      "trigger": "Applying two 100k VND vouchers to a 120k VND item makes net_payable = -80,000 VND (free credit!)",
+      "absurd_input": {
+        "subtotal_vnd": 120000,
+        "vouchers": [100000, 100000]
+      },
+      "expected_invariant": "Pricing engine clamps net_payable >= 0 and caps total discount <= subtotal."
+    },
+    {
+      "id": "ecom_ext_03",
+      "title": "Grams vs Kilograms 1000x Shipping Rate Glitch",
+      "trigger": "Product weight stored as 500 (grams) passed directly as 500 kg to air-freight quote",
+      "absurd_input": {
+        "raw_weight": 500,
+        "unit_declared": "kg",
+        "actual_unit": "g"
+      },
+      "expected_invariant": "Rate calculator requires explicit weight_unit enum and flags single-parcel weights exceeding carrier max."
+    },
+    {
+      "id": "ecom_ext_04",
+      "title": "Repeated Return Webhook Double-Restocking Inventory",
+      "trigger": "Carrier delivers identical return_completed webhook 3 times during retry storm",
+      "absurd_input": {
+        "waybill_id": "WB-999",
+        "shipped_qty": 2,
+        "webhook_replays": 3
+      },
+      "expected_invariant": "Idempotency key on (waybill_id, event_type) ensures restock and refund run at most once."
+    }
+  ],
+  "entity_families": [
+    {
+      "id": "ecom_stock_operations",
+      "family_name": "Inventory & Order Allocation Entities (Reserve / Pick / Restock)",
+      "example_entities": ["reserve_cart_stock", "allocate_warehouse_pick", "restock_rma_return"],
+      "shared_invariant": "Every inventory mutation enforces atomic non-negative stock, positive qty, and conservation.",
+      "anti_pattern_regex": "stock\\s*-=\\s*qty"
+    },
+    {
+      "id": "ecom_pricing_calculators",
+      "family_name": "Checkout, Voucher & Shipping Calculators",
+      "example_entities": ["calculate_cart_total", "apply_promo_stack", "quote_carrier_shipping"],
+      "shared_invariant": "All pricing calculators clamp payable >= 0, validate finite non-negative dimensions, and prevent double discounts.",
+      "anti_pattern_regex": "\\bfloat\\("
+    }
+  ]
+}
