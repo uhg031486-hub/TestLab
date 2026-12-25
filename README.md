@@ -2,6 +2,15 @@
 
 **Build the testing laboratory *before* the product exists.**
 
+[![CI](https://github.com/uhg031486-hub/TestLab/actions/workflows/ci.yml/badge.svg)](https://github.com/uhg031486-hub/TestLab/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/tag/uhg031486-hub/TestLab?label=version&color=blue)](https://github.com/uhg031486-hub/TestLab/tags)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Rust](https://img.shields.io/badge/built%20with-Rust-orange.svg)](Cargo.toml)
+[![MCP Tools](https://img.shields.io/badge/MCP-14%20tools-purple.svg)](#14-mcp-tools)
+[![Domain Adapters](https://img.shields.io/badge/adapters-26%20domains-teal.svg)](#26-shipped-domain-adapters-adaptersjson)
+
+![TestLab Demo](assets/demo.gif)
+
 TestLab is a single-binary, agent-agnostic **Rust** testing laboratory (`MCP Server` + `~9 ms` lifecycle hooks + `CLI`) designed for AI coding agents (**Claude Code**, **Cursor**, **Codex CLI**, **Antigravity**, and any stdio MCP host).
 
 AI coding agents fail in predictable ways on real projects:
@@ -138,6 +147,19 @@ Measured on TestLab v1.2.0 (`cargo test --release`, Windows x86_64):
 | Bounded streaming corpus fuzz (50k–100k `.jsonl`) | **~5.9–9.3 MB peak RSS** |
 | Pass output size (`lab_run`) | **~35 tokens** (Delta-Only JSON) |
 
+### Real Output Preview
+
+```json
+// PreToolUse hook blocks direct edits to protected lab files (~9 ms, 0 LLM tokens)
+{"decision":"deny","reason":"TestLab BLOCKED direct edit to protected lab file '.testlab/registry.json'. Use TestLab MCP tools instead."}
+
+// Delta-Only PASS result from lab_run (~35 tokens instead of 2k-15k raw log tokens)
+{"status":"PASS","tier":"regression","passed":53,"failed":0,"ratchet":"LOCKED_UP","variants_executed":10000}
+
+// 1,000,000-variant parallel built-in invariant stress (rayon)
+{"status":"PASS","target":"core_invariants","variants_executed":1000000,"failures_found":0,"duration_ms":10,"variants_per_sec":100000000}
+```
+
 ---
 
 ## Honest Scope: What TestLab Does & Does Not Do
@@ -219,3 +241,7 @@ testlab cli corpus fuzz --path . --file .testlab/corpus/horiz.jsonl --target hor
 ## License
 
 [MIT](LICENSE) © 2026 Quang Huy.
+
+---
+
+If TestLab saves you debugging time or cuts your agent's token bill, consider giving it a ⭐ on GitHub — and feel free to open a PR adding your industry adapter under `adapters/`!
