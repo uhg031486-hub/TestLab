@@ -3,7 +3,7 @@ name: testlab
 description: Build and enforce a persistent, domain-aware testing laboratory (.testlab/) before coding, with 26 domain adapters, 14 MCP tools, terminology glossary & requirement traceability, cross-entity invariant families, bounded horizontal-variant corpus fuzzing, SHA-256 test locking, and adaptive strictness ratchets. Use when starting a new project, onboarding a legacy repo into TestLab, preventing Entity A -> Entity B regressions, or validating complex domains.
 ---
 
-# TestLab v1.4.0 — Lab-First Engineering Workflow
+# TestLab v1.5.0 — Lab-First Engineering Workflow
 
 TestLab is an agent-agnostic Rust testing laboratory (`testlab.exe`) that prevents context rot, terminology drift, shallow fake-green tests, Entity A -> Entity B sibling regressions, and silent failures across **26 real-world domains**.
 
@@ -67,4 +67,4 @@ For critical functions (payments, trading SL/TP, dosing, protocol checksums):
 
 ## 11. Compact-Proof Handoff (`lab_checkpoint`)
 Before long pauses or `/compact`, call **`lab_checkpoint(action: "save", ...)`** (~150 tokens). `PreInvocation` automatically rehydrates lab status, invariants, glossary/requirement counts, and checkpoint once after compaction.
-- **All 15 MCP Tools**: `lab_init`, `lab_memory_query`, `lab_register_case`, `lab_run`, `lab_stress`, `lab_audit_integrity`, `lab_supersede_case`, `lab_save_domain_rubric`, `lab_research`, `lab_checkpoint`, `lab_glossary`, `lab_requirement`, `lab_entity_family`, `lab_corpus`, `lab_contract`.
+- **All 16 MCP Tools**: `lab_init`, `lab_memory_query`, `lab_register_case`, `lab_run`, `lab_stress`, `lab_audit_integrity`, `lab_supersede_case`, `lab_save_domain_rubric`, `lab_research`, `lab_checkpoint`, `lab_glossary`, `lab_requirement`, `lab_entity_family`, `lab_corpus`, `lab_contract`, `lab_mutate`.

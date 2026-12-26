@@ -8,7 +8,7 @@
 [![Release](https://img.shields.io/github/v/tag/uhg031486-hub/TestLab?label=version&color=blue)](https://github.com/uhg031486-hub/TestLab/tags)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/built%20with-Rust-orange.svg)](Cargo.toml)
-[![MCP Tools](https://img.shields.io/badge/MCP-15%20tools-purple.svg)](#15-mcp-tools)
+[![MCP Tools](https://img.shields.io/badge/MCP-16%20tools-purple.svg)](#16-mcp-tools)
 [![Domain Adapters](https://img.shields.io/badge/adapters-26%20domains-teal.svg)](#26-shipped-domain-adapters-adaptersjson)
 
 ![TestLab Demo](assets/demo.gif)
@@ -73,7 +73,12 @@ Every tight feedback loop in TestLab is engineered to **keep context small** and
 | **Post-Test Optimization Engine** | Agent stops the moment tests turn green, leaving slow or sloppy code behind. | On `PASS`, TestLab flags `PERF_REGRESSION` (`>35%` slowdown), `THROUGHPUT_DROP` (`>30%`), and concrete hotspots (`.iterrows()`, `.apply(..., axis=1)`, sequential `await` in loops, `SELECT *`, uncached `Regex::new()`, `waitForTimeout()`), deduplicating domain hints so it never spams context. |
 | **Entity A → B Guard & Terminology Memory** | Same bug recurs across sibling entities, triggering 5–10 extra debug turns. | Fixes convert into reusable `lab_entity_family` invariants (explicit + implicit siblings via `lab_glossary`), catching regressions on the first `lab_run`. |
 
-### What's New in v1.4.0 — Real-World Production Hardening
+### What's New in v1.5.0 — Mutation Testing & Industrial Naughty Strings
+
+- **Safe Pure-Rust Mutation Testing (`lab_mutate` / `testlab cli mutate`)**: Inspired by `stryker-js`, `cargo-mutants`, and `mutmut`. Injects targeted logic faults (`rel_op`: `>=`/`>`, `<=`/`<`, `==`/`!=`; `bool_op`: `&&`/`||`; `arith_op`: `+`/`-`, `*`/`/`; `bool_lit`: `true`/`false`) outside comments, strings, imports, and tests — runs your test suite with per-mutant timeouts, detects surviving weak tests (`WEAK_TESTS` + mutation score %), and **guarantees byte-identical restoration via RAII `Drop` guard + SHA-256 verification**.
+- **Curated Industrial Naughty Strings Bank (`lab_corpus`)**: Inspired by `minimaxir/big-list-of-naughty-strings`. Ships **79 curated attack & edge-case strings** built directly into `VariantAxis::Extreme` (empty/invisible/ZWJ, bidi/RTL overrides, NFD/Cyrillic/Greek/fullwidth/Zalgo/CJK/emoji, reserved JS/Python keywords, numeric overflows, XSS/SQLi/SSTI, Windows device names `CON`/`NUL`/`COM1`, SSRF/punycode, CSV/JSON/shell traps).
+
+### Earlier in v1.4.x — Real-World Production Hardening
 
 - **Anti-Mock-Only Coverage (`MOCK_ONLY_COVERAGE`)**: Detects when source code performs network/API/DB calls (`fetch`, `axios`, `httpx`, `OkHttp`, `Retrofit`, `sqlx`, `prisma`, `wrangler`, etc.) while 100% of test files mock those boundaries with zero unmocked contract/integration/live tests and no fresh passing oracle run.
 - **Auto-Lock Drift Detection & `auto_lock_new`**: `lab_run` and `lab_audit_integrity` now report newly created valid test files missing from `.testlab/registry.json` (`unlocked_test_files` / `AUTO_LOCK_DRIFT`). Pass `auto_lock_new: true` (CLI: `--auto-lock-new`) on `lab_run` to automatically SHA-256 lock new passing tests.
@@ -82,7 +87,7 @@ Every tight feedback loop in TestLab is engineered to **keep context small** and
 
 ---
 
-## Core Capabilities (v1.4.0)
+## Core Capabilities (v1.5.0)
 
 ### 1. User Terminology & Requirement Traceability (`lab_glossary`, `lab_requirement`)
 - Records domain terminology explained by the user (`source: "user"` takes priority) so AI stops misclassifying project data.

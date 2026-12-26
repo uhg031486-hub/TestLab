@@ -111,6 +111,27 @@ enum CliSub {
         #[command(subcommand)]
         sub: ContractCmd,
     },
+    /// Safe pure-Rust Mutation Testing ("who tests the tests?")
+    Mutate {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long = "file")]
+        target_files: Vec<String>,
+        #[arg(long = "scope")]
+        module_scope: Option<String>,
+        #[arg(long = "cmd")]
+        command: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        max_mutants: usize,
+        #[arg(long, default_value_t = 15_000)]
+        timeout_ms: u64,
+        #[arg(long, default_value_t = 0.0)]
+        min_score: f64,
+        #[arg(long, default_value_t = 0x517cc1b727220a95)]
+        seed: u64,
+        #[arg(long, default_value_t = false)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -858,6 +879,38 @@ fn main() -> Result<()> {
                 let v: Value = serde_json::from_str(&raw)?;
                 println!("{}", serde_json::to_string_pretty(&v)?);
                 if check_pass && v.get("status").and_then(|s| s.as_str()) != Some("PASS") {
+                    std::process::exit(1);
+                }
+                Ok(())
+            }
+            CliSub::Mutate {
+                path,
+                target_files,
+                module_scope,
+                command,
+                max_mutants,
+                timeout_ms,
+                min_score,
+                seed,
+                dry_run,
+            } => {
+                let raw = dispatch_tool(
+                    "lab_mutate",
+                    &json!({
+                        "path": path.to_string_lossy(),
+                        "target_files": target_files,
+                        "module_scope": module_scope,
+                        "command": command,
+                        "max_mutants": max_mutants,
+                        "timeout_ms": timeout_ms,
+                        "min_score": min_score,
+                        "seed": seed,
+                        "dry_run": dry_run,
+                    }),
+                )?;
+                let v: Value = serde_json::from_str(&raw)?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
+                if v.get("status").and_then(|s| s.as_str()) == Some("WEAK_TESTS") {
                     std::process::exit(1);
                 }
                 Ok(())

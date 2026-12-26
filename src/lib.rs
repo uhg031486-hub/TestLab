@@ -5,6 +5,7 @@ pub mod glossary;
 pub mod hook;
 pub mod mcp;
 pub mod models;
+pub mod mutate;
 pub mod ratchet;
 pub mod research;
 pub mod runner;

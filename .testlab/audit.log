@@ -9,3 +9,5 @@
 {"timestamp":"2026-12-26T18:06:35.939704200Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=69 failed=0 skipped=0 variants=69 ratchet=LOCKED_UP","actor":"runner"}
 {"timestamp":"2026-12-26T18:24:58.662096600Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=71 failed=0 skipped=0 variants=71 ratchet=LOCKED_UP","actor":"runner"}
 {"timestamp":"2026-12-26T19:11:16.011703700Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=73 failed=0 skipped=0 variants=73 ratchet=LOCKED_UP","actor":"runner"}
+{"timestamp":"2026-12-26T19:40:14.903218100Z","action":"LAB_INIT","case_id":null,"detail":"domain=generic-cli brownfield=true locked=9 loc=16281","actor":"cli/mcp"}
+{"timestamp":"2026-12-26T19:40:54.709955900Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=77 failed=0 skipped=0 variants=77 ratchet=LOCKED_UP","actor":"runner"}

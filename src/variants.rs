@@ -493,7 +493,7 @@ pub fn generate_variant_item(
         }
         VariantAxis::Extreme => {
             if let Some(ad) = &ctx.adapter {
-                if !ad.extreme_scenarios.is_empty() && (idx / 6) % 2 == 0 {
+                if !ad.extreme_scenarios.is_empty() && (idx / 6) % 3 == 0 {
                     let es = &ad.extreme_scenarios[(r as usize) % ad.extreme_scenarios.len()];
                     return GeneratedCorpusItem {
                         id: format!("v_{idx}"),
@@ -504,6 +504,17 @@ pub fn generate_variant_item(
                         entity: None,
                     };
                 }
+            }
+            if (idx / 6) % 3 == 1 && !NAUGHTY_STRINGS.is_empty() {
+                let (label, payload) = NAUGHTY_STRINGS[(r as usize) % NAUGHTY_STRINGS.len()];
+                return GeneratedCorpusItem {
+                    id: format!("v_{idx}"),
+                    axis,
+                    pattern_name: label.to_string(),
+                    input: Value::String((*payload).to_string()),
+                    expected_class: None,
+                    entity: None,
+                };
             }
             let slot = (idx / 6) % 4;
             let (pat, val) = match slot {
@@ -541,6 +552,91 @@ pub fn generate_variant_item(
         }
     }
 }
+
+/// Curated industrial naughty-string corpus inspired by minimaxir/big-list-of-naughty-strings
+/// (empty/invisible, bidi/RTL, Unicode/homoglyphs/emoji, reserved keywords, numeric extremes,
+/// injections, path traversal/Windows device names, shell/CSV/JSON, URL/SSRF, length edges).
+pub const NAUGHTY_STRINGS: &[(&str, &str)] = &[
+    ("naughty_empty", ""),
+    ("naughty_space", " "),
+    ("naughty_tabs_crlf", "\t\r\n "),
+    ("naughty_nbsp", "\u{00A0}value\u{00A0}"),
+    ("naughty_zw_pack", "a\u{200B}b\u{200C}c\u{200D}d\u{2060}e"),
+    ("naughty_bom", "\u{FEFF}payload"),
+    ("naughty_soft_hyphen", "pass\u{00AD}word"),
+    ("naughty_bidi_lrm_rlm", "\u{200E}left\u{200F}right"),
+    ("naughty_bidi_rlo", "\u{202E}txe.gnp"),
+    ("naughty_bidi_isolate", "\u{2066}hidden\u{2069}"),
+    ("naughty_nfd_vn", "ho\u{0301}a \u{0111}o\u{031B}n"),
+    ("naughty_cyrillic_homoglyph", "p\u{0430}yp\u{0430}l \u{0435}x\u{0430}mple"),
+    ("naughty_greek_homoglyph", "\u{03b1}dmin \u{03bf}k"),
+    ("naughty_fullwidth_xss", "\u{FF1C}\u{FF53}\u{FF43}\u{FF52}\u{FF49}\u{FF50}\u{FF54}\u{FF1E}"),
+    ("naughty_zalgo", "T\u{0336}\u{0301}\u{0323}e\u{0337}\u{0302}\u{0327}s\u{0338}\u{0308}\u{0329}t"),
+    ("naughty_cjk_mix", "測試テスト테스트 tiếng Việt"),
+    ("naughty_emoji_zwj", "👨‍👩‍👧‍👦 🇻🇳 👍🏿"),
+    ("naughty_arabic_rtl", "مرحبا بالعالم"),
+    ("naughty_null_word", "null"),
+    ("naughty_none_word", "None"),
+    ("naughty_undefined_word", "undefined"),
+    ("naughty_nan_word", "NaN"),
+    ("naughty_inf_word", "Infinity"),
+    ("naughty_neg_inf_word", "-Infinity"),
+    ("naughty_true_word", "true"),
+    ("naughty_false_word", "false"),
+    ("naughty_proto", "__proto__"),
+    ("naughty_constructor", "constructor"),
+    ("naughty_prototype", "prototype"),
+    ("naughty_tostring", "toString"),
+    ("naughty_valueof", "valueOf"),
+    ("naughty_zero_str", "0"),
+    ("naughty_neg_zero_str", "-0"),
+    ("naughty_js_unsafe_int", "9007199254740993"),
+    ("naughty_i64_overflow", "9223372036854775808"),
+    ("naughty_i64_underflow", "-9223372036854775809"),
+    ("naughty_f64_overflow", "1e309"),
+    ("naughty_eu_decimal", "1.234,56"),
+    ("naughty_hex_max", "0x7fffffff"),
+    ("naughty_leading_zeros", "00000001"),
+    ("naughty_xss_script", "<script>alert(1)</script>"),
+    ("naughty_xss_svg", "<svg/onload=alert(1)>"),
+    ("naughty_js_uri", "javascript:alert(1)"),
+    ("naughty_data_uri", "data:text/html,<script>alert(1)</script>"),
+    ("naughty_sqli_classic", "' OR '1'='1' --"),
+    ("naughty_sqli_union", "1; DROP TABLE users; --"),
+    ("naughty_nosqli", "{\"$ne\": null}"),
+    ("naughty_ssti_jinja", "{{7*7}}"),
+    ("naughty_ssti_el", "${7*7}"),
+    ("naughty_fmt_str", "%s%s%s%n%x"),
+    ("naughty_null_escape", "abc\\0def"),
+    ("naughty_traversal_unix", "../../../../etc/passwd"),
+    ("naughty_traversal_win", "..\\..\\..\\windows\\system32\\config\\sam"),
+    ("naughty_win_con", "CON"),
+    ("naughty_win_prn", "PRN"),
+    ("naughty_win_aux", "AUX"),
+    ("naughty_win_nul", "NUL"),
+    ("naughty_win_com1", "COM1"),
+    ("naughty_win_lpt1", "LPT1"),
+    ("naughty_win_dot", "filename."),
+    ("naughty_win_trail_space", "filename "),
+    ("naughty_null_filename", "invoice\0.pdf"),
+    ("naughty_shell_sub", "$(id)"),
+    ("naughty_shell_tick", "`whoami`"),
+    ("naughty_shell_pipe", "foo | cat /etc/passwd"),
+    ("naughty_csv_formula", "=CMD|'/C calc'!A0"),
+    ("naughty_csv_plus", "+1+1"),
+    ("naughty_triple_quote", "\"\"\"'''"),
+    ("naughty_json_fragment", "{\"a\":[1,2,"),
+    ("naughty_yaml_bool", "no"),
+    ("naughty_newline_inject", "line1\nX-Header: evil\r\nline2"),
+    ("naughty_ssrf_loopback", "http://127.0.0.1:80/admin"),
+    ("naughty_ssrf_metadata", "http://169.254.169.254/latest/meta-data/"),
+    ("naughty_ssrf_ipv6", "http://[::1]:8080/"),
+    ("naughty_punycode", "xn--e1afmkfd.xn--p1ai"),
+    ("naughty_bad_email", "a@b@c.com"),
+    ("naughty_markdown_link", "[click](javascript:alert(1))"),
+    ("naughty_regex_dos", "aaaaaaaaaaaaaaaaaaaaaaaa!"),
+    ("naughty_deep_brackets", "[[[[[[[[[[[[[[[[[[[[[[[[["),
+];
 
 pub fn generate_corpus_jsonl(
     project_root: &Path,

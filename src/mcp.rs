@@ -427,6 +427,24 @@ pub fn tool_definitions() -> Value {
                     "tool": { "type": "string" }
                 }
             }
+        },
+        {
+            "name": "lab_mutate",
+            "description": "Safe pure-Rust Mutation Testing ('who tests the tests?'): injects targeted logic faults (rel_op, bool_op, arith_op, bool_lit) into source code, runs tests with per-mutant timeout, reports mutation score & surviving weak spots, and restores original bytes via RAII Drop guard.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" },
+                    "target_files": { "type": "array", "items": { "type": "string" } },
+                    "module_scope": { "type": "string" },
+                    "command": { "type": "string", "description": "Optional test command override (defaults to manifest.commands.fast)" },
+                    "max_mutants": { "type": "integer", "description": "Maximum mutants to execute (1..200, default 20)" },
+                    "timeout_ms": { "type": "integer", "description": "Per-mutant timeout in ms (default 15000)" },
+                    "min_score": { "type": "number", "description": "Optional minimum mutation score % threshold (0..100)" },
+                    "seed": { "type": "integer" },
+                    "dry_run": { "type": "boolean", "description": "Preview candidate mutants without editing any file" }
+                }
+            }
         }
     ])
 }
@@ -998,6 +1016,45 @@ pub fn dispatch_tool(name: &str, args: &Value) -> Result<String> {
         "lab_entity_family" => handle_entity_family_tool(&root, args),
         "lab_corpus" => handle_corpus_tool(&root, args),
         "lab_contract" => handle_contract_tool(&root, args),
+        "lab_mutate" => {
+            let opts = crate::mutate::MutationOptions {
+                target_files: string_vec(args.get("target_files")),
+                module_scope: args
+                    .get("module_scope")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string()),
+                command: args
+                    .get("command")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string()),
+                max_mutants: args
+                    .get("max_mutants")
+                    .and_then(|v| v.as_u64())
+                    .map(|n| n as usize)
+                    .unwrap_or(20),
+                timeout_ms: args
+                    .get("timeout_ms")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(15_000),
+                min_score: args
+                    .get("min_score")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0),
+                seed: args
+                    .get("seed")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0x517cc1b727220a95),
+                dry_run: args
+                    .get("dry_run")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
+            };
+            if opts.command.is_none() {
+                require_lab(&root)?;
+            }
+            let summary = crate::mutate::run_mutation_testing(&root, &opts)?;
+            Ok(serde_json::to_string(&summary)?)
+        }
         _ => bail!("Unknown tool: {name}"),
     }
 }
@@ -2152,9 +2209,9 @@ mod tests {
     fn mcp_defines_14_tools_and_enforces_requirement_lifecycle_and_scope() {
         let defs = tool_definitions();
         let arr = defs.as_array().unwrap();
-        assert_eq!(arr.len(), 15);
+        assert_eq!(arr.len(), 16);
         let names: Vec<&str> = arr.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for req_tool in ["lab_glossary", "lab_requirement", "lab_entity_family", "lab_corpus", "lab_contract"] {
+        for req_tool in ["lab_glossary", "lab_requirement", "lab_entity_family", "lab_corpus", "lab_contract", "lab_mutate"] {
             assert!(names.contains(&req_tool), "missing {req_tool}");
         }
 
