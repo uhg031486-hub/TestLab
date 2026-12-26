@@ -1,4 +1,6 @@
-use crate::models::{AntiCheatViolation, Facet, ProjectProfile, ScanReport};
+use crate::models::{
+    AntiCheatViolation, CaseStatus, Facet, MockCoverageReport, ProjectProfile, Registry, ScanReport,
+};
 use crate::storage::{normalize_rel_path, sha256_bytes};
 use regex::Regex;
 use std::collections::BTreeSet;
@@ -1346,6 +1348,175 @@ pub fn discover_test_files(project_root: &Path) -> Vec<std::path::PathBuf> {
     files
 }
 
+/// Finds discovered test files containing >=1 assertion that are not yet registered
+/// in `registry.cases` as `Locked` or `Red`.
+pub fn find_unlocked_test_files(project_root: &Path, registry: &Registry) -> Vec<String> {
+    let mut unlocked = Vec::new();
+    for tf in discover_test_files(project_root) {
+        let rel = normalize_rel_path(project_root, &tf);
+        let registered = registry.cases.iter().any(|c| {
+            matches!(c.status, CaseStatus::Locked | CaseStatus::Red)
+                && c.file.eq_ignore_ascii_case(&rel)
+        });
+        if registered {
+            continue;
+        }
+        if let Ok(content) = fs::read_to_string(&tf) {
+            if count_assertions(&content) > 0 {
+                unlocked.push(rel);
+            }
+        }
+    }
+    unlocked.sort();
+    unlocked
+}
+
+fn is_network_domain(domain: &str) -> bool {
+    matches!(
+        domain,
+        "web-app"
+            | "backend-api"
+            | "mobile-android"
+            | "mobile-ios"
+            | "ai-agent-llm"
+            | "ecommerce-logistics"
+            | "fintech-accounting"
+            | "healthcare-clinical"
+            | "media-content"
+            | "edtech-lms"
+            | "devops-infra"
+    )
+}
+
+/// Detects "mock-only blindness": source code performs network/API/DB calls,
+/// yet 100% of test files containing assertions mock those boundaries with zero
+/// unmocked contract/integration/live tests and no fresh passing oracle run.
+pub fn analyze_mock_coverage(
+    project_root: &Path,
+    domain: &str,
+    oracle_passed: bool,
+) -> MockCoverageReport {
+    static NETWORK_SRC_RE: OnceLock<Regex> = OnceLock::new();
+    static MOCK_TEST_RE: OnceLock<Regex> = OnceLock::new();
+    static REAL_CONTRACT_RE: OnceLock<Regex> = OnceLock::new();
+
+    let net_re = NETWORK_SRC_RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)\bfetch\s*\(|\baxios\b|\bXMLHttpRequest\b|\bWebSocket\b|\bhttps?\.request\b|\brequests\.(?:get|post|put|delete|patch|request)\b|\bhttpx\b|\baiohttp\b|\burllib\.request\b|\bOkHttpClient\b|\bRetrofit\b|\bHttpURLConnection\b|\breqwest\b|\bureq::|\bhttp\.(?:Get|Post|Do|Client)\b|\bprisma\.|\bsqlx::|\bsqlalchemy\b|\bpsycopg\b|\bsupabase\b|\bmongoose\b|\bopenai\b|\banthropic\b|\bwrangler\b",
+        )
+        .unwrap()
+    });
+    let mock_re = MOCK_TEST_RE.get_or_init(|| {
+        Regex::new(
+            r"\b(?:vi|jest)\.(?:mock|spyOn)\s*\(|global(?:This)?\.fetch\s*=|window\.fetch\s*=|\bmockResolvedValue\b|\bmockImplementation\b|\bstubGlobal\s*\(|\bunittest\.mock\b|@patch\b|\bMagicMock\b|\bAsyncMock\b|\bmonkeypatch\.setattr\b|\bresponses\.add\b|\brespx\.|\bMockWebServer\b|\bmockk\s*\(|\bMockito\.mock\b|\bwiremock\b|\bhttpmock\b|\bnock\s*\(|\bsetupServer\s*\(",
+        )
+        .unwrap()
+    });
+    let real_re = REAL_CONTRACT_RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)\b(?:playwright|supertest|TestClient|testcontainers|schemathesis|pact|live_api|real_server)\b|page\.goto\s*\(|@pytest\.mark\.(?:integration|e2e|live|contract)\b|https?://(?:127\.0\.0\.1|localhost|[\w.-]+\.[a-z]{2,})|\bfetch\s*\(\s*['\x22]https?://",
+        )
+        .unwrap()
+    });
+
+    let mut has_network_source_code = false;
+    let mut scanned_src = 0usize;
+    for entry in WalkDir::new(project_root)
+        .into_iter()
+        .filter_entry(|e| {
+            let name = e.file_name().to_string_lossy();
+            !(e.file_type().is_dir() && is_ignored_dir(&name))
+        })
+        .flatten()
+    {
+        if scanned_src >= 200 || has_network_source_code {
+            break;
+        }
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let p = entry.path();
+        if is_test_file(p) {
+            continue;
+        }
+        let ext = p
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        if !is_source_ext(&ext) {
+            continue;
+        }
+        let rel = normalize_rel_path(project_root, p);
+        if rel.ends_with("src/scanner.rs") || rel.ends_with("scanner.rs") {
+            continue;
+        }
+        scanned_src += 1;
+        if let Ok(content) = fs::read_to_string(p) {
+            for line in content.lines() {
+                let t = line.trim();
+                if t.starts_with("//") || t.starts_with('#') || t.starts_with('*') {
+                    continue;
+                }
+                if net_re.is_match(line) {
+                    has_network_source_code = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    let mut total_test_files = 0usize;
+    let mut mocked_test_files = 0usize;
+    let mut real_or_contract_test_files = 0usize;
+
+    for tf in discover_test_files(project_root) {
+        let Ok(content) = fs::read_to_string(&tf) else {
+            continue;
+        };
+        if count_assertions(&content) == 0 {
+            continue;
+        }
+        total_test_files += 1;
+        let rel_low = normalize_rel_path(project_root, &tf).to_lowercase();
+        let is_live_or_contract_path = ["e2e", "integration", "contract", "live"]
+            .iter()
+            .any(|k| rel_low.contains(k));
+        let has_mock = mock_re.is_match(&content);
+        let has_real = !has_mock && (real_re.is_match(&content) || is_live_or_contract_path);
+        if has_mock {
+            mocked_test_files += 1;
+        } else if has_real {
+            real_or_contract_test_files += 1;
+        }
+    }
+
+    let net_domain = is_network_domain(domain);
+    let mock_only_detected = has_network_source_code
+        && total_test_files > 0
+        && mocked_test_files == total_test_files
+        && real_or_contract_test_files == 0
+        && !oracle_passed;
+
+    let warning = if mock_only_detected {
+        Some(format!(
+            "MOCK_ONLY_COVERAGE: {mocked_test_files}/{total_test_files} test file(s) mock network/API calls (0 unmocked contract/integration/live tests) while source code calls network/API/DB. Add >=1 unmocked contract/integration test or run live oracle (`lab_run` tier=\"oracle\") to verify real latency & API responses."
+        ))
+    } else {
+        None
+    };
+
+    MockCoverageReport {
+        has_network_source_code,
+        is_network_domain: net_domain,
+        total_test_files,
+        mocked_test_files,
+        real_or_contract_test_files,
+        mock_only_detected,
+        warning,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1543,5 +1714,78 @@ fn valid_boundary_negative_roundtrip() {
 }
 "#;
         assert!(scan_content_anti_cheat("tests/clean.rs", clean).is_empty());
+    }
+
+    #[test]
+    fn mock_only_detection_and_unlocked_test_discovery() {
+        let dir = std::env::temp_dir().join(format!("testlab_mock_v14_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::create_dir_all(dir.join("tests")).unwrap();
+
+        fs::write(
+            dir.join("src/api.ts"),
+            "export async function load(url: string) { return await fetch(url); }\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("tests/api.test.ts"),
+            "import { vi, expect, it } from 'vitest';\nglobal.fetch = vi.fn().mockResolvedValue({ ok: true });\nit('loads', () => { expect(true).toBe(true); });\n",
+        )
+        .unwrap();
+        fs::write(dir.join("tests/helpers.test.ts"), "export const sample = { a: 1 };\n").unwrap();
+
+        let report_mock = analyze_mock_coverage(&dir, "web-app", false);
+        assert!(report_mock.has_network_source_code);
+        assert!(report_mock.is_network_domain);
+        assert_eq!(report_mock.total_test_files, 1);
+        assert_eq!(report_mock.mocked_test_files, 1);
+        assert_eq!(report_mock.real_or_contract_test_files, 0);
+        assert!(report_mock.mock_only_detected);
+        assert!(report_mock
+            .warning
+            .as_deref()
+            .unwrap()
+            .contains("MOCK_ONLY_COVERAGE"));
+
+        // Passing oracle clears mock_only_detected
+        let report_oracle = analyze_mock_coverage(&dir, "web-app", true);
+        assert!(!report_oracle.mock_only_detected);
+
+        // Adding 1 unmocked contract test clears mock_only_detected even without oracle
+        fs::write(
+            dir.join("tests/api.contract.test.ts"),
+            "import { expect, it } from 'vitest';\nit('hits local', async () => { const r = await fetch('http://127.0.0.1:8787/health'); expect(r.status).toBe(200); });\n",
+        )
+        .unwrap();
+        let report_contract = analyze_mock_coverage(&dir, "web-app", false);
+        assert_eq!(report_contract.total_test_files, 2);
+        assert_eq!(report_contract.real_or_contract_test_files, 1);
+        assert!(!report_contract.mock_only_detected);
+
+        // Unlocked test discovery ignores helpers.test.ts (0 assertions) and locked entries
+        let mut reg = Registry::default();
+        reg.cases.push(crate::models::TestCaseRecord {
+            id: "c1".into(),
+            file: "tests/api.test.ts".into(),
+            status: CaseStatus::Locked,
+            ..Default::default()
+        });
+        let unlocked = find_unlocked_test_files(&dir, &reg);
+        assert_eq!(unlocked, vec!["tests/api.contract.test.ts".to_string()]);
+
+        // Offline algorithm repo is never flagged as mock-only
+        let offline = std::env::temp_dir().join(format!("testlab_offline_v14_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&offline);
+        fs::create_dir_all(offline.join("src")).unwrap();
+        fs::create_dir_all(offline.join("tests")).unwrap();
+        fs::write(offline.join("src/math.ts"), "export function add(a: number, b: number) { return a + b; }\n").unwrap();
+        fs::write(offline.join("tests/math.test.ts"), "const m = vi.mock('./x'); expect(1).toBe(1);\n").unwrap();
+        let report_offline = analyze_mock_coverage(&offline, "generic-cli", false);
+        assert!(!report_offline.has_network_source_code);
+        assert!(!report_offline.mock_only_detected);
+
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&offline);
     }
 }

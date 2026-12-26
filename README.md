@@ -73,9 +73,16 @@ Every tight feedback loop in TestLab is engineered to **keep context small** and
 | **Post-Test Optimization Engine** | Agent stops the moment tests turn green, leaving slow or sloppy code behind. | On `PASS`, TestLab flags `PERF_REGRESSION` (`>35%` slowdown), `THROUGHPUT_DROP` (`>30%`), and concrete hotspots (`.iterrows()`, `.apply(..., axis=1)`, sequential `await` in loops, `SELECT *`, uncached `Regex::new()`, `waitForTimeout()`), deduplicating domain hints so it never spams context. |
 | **Entity A → B Guard & Terminology Memory** | Same bug recurs across sibling entities, triggering 5–10 extra debug turns. | Fixes convert into reusable `lab_entity_family` invariants (explicit + implicit siblings via `lab_glossary`), catching regressions on the first `lab_run`. |
 
+### What's New in v1.4.0 — Real-World Production Hardening
+
+- **Anti-Mock-Only Coverage (`MOCK_ONLY_COVERAGE`)**: Detects when source code performs network/API/DB calls (`fetch`, `axios`, `httpx`, `OkHttp`, `Retrofit`, `sqlx`, `prisma`, `wrangler`, etc.) while 100% of test files mock those boundaries with zero unmocked contract/integration/live tests and no fresh passing oracle run.
+- **Auto-Lock Drift Detection & `auto_lock_new`**: `lab_run` and `lab_audit_integrity` now report newly created valid test files missing from `.testlab/registry.json` (`unlocked_test_files` / `AUTO_LOCK_DRIFT`). Pass `auto_lock_new: true` (CLI: `--auto-lock-new`) on `lab_run` to automatically SHA-256 lock new passing tests.
+- **Strict Repo-Scoped Hook Tracking**: `PreToolUse` ignores files outside the `.testlab/` repo root (e.g., temporary agent `scratch/` scripts, `%TEMP%`, `/tmp/`) so `dirty_code_edits` never pollutes unrelated repos. `PostInvocation` automatically self-heals stale out-of-repo entries from prior versions.
+- **Pre-Deploy / Release Gate & `tier: "oracle"`**: Blocks production deploy/release/push commands (`wrangler pages deploy`, `vercel --prod`, `gradlew assembleRelease`, `cargo publish`, `npm publish`, `git push`, etc.) when source edits are unverified, the last test run failed, or `domain_rubric.json`'s `oracle_command` has not passed since the last edit. Run `lab_run(tier: "oracle")` to execute live/real-latency checks before shipping.
+
 ---
 
-## Core Capabilities (v1.2.0)
+## Core Capabilities (v1.4.0)
 
 ### 1. User Terminology & Requirement Traceability (`lab_glossary`, `lab_requirement`)
 - Records domain terminology explained by the user (`source: "user"` takes priority) so AI stops misclassifying project data.

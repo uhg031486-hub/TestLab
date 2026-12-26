@@ -7,7 +7,7 @@ use testlab::hook::{handle_hook, HostFormat};
 use testlab::mcp::{audit_integrity, dispatch_tool, init_lab, run_mcp_stdio};
 use testlab::models::{EnforcementMode, RunTier};
 use testlab::research::search_web_hybrid;
-use testlab::runner::{execute_run, format_delta_json};
+use testlab::runner::{auto_lock_new_test_files, execute_run, format_delta_json};
 use testlab::storage::{load_manifest, load_registry};
 use testlab::stress::{run_builtin_stress, run_external_stress};
 
@@ -60,6 +60,8 @@ enum CliSub {
         tier: String,
         #[arg(long)]
         variants: Option<u64>,
+        #[arg(long, default_value_t = false)]
+        auto_lock_new: bool,
     },
     Audit {
         #[arg(long, default_value = ".")]
@@ -413,15 +415,37 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&out)?);
                 Ok(())
             }
-            CliSub::Run { path, tier, variants } => {
+            CliSub::Run { path, tier, variants, auto_lock_new } => {
                 let t = match tier.to_lowercase().as_str() {
                     "regression" => RunTier::Regression,
                     "stress" => RunTier::Stress,
                     "failed_only" => RunTier::FailedOnly,
                     "formal" => RunTier::Formal,
+                    "oracle" => RunTier::Oracle,
                     _ => RunTier::Fast,
                 };
-                let summary = execute_run(&path, t, None, variants)?;
+                let mut summary = execute_run(&path, t, None, variants)?;
+                if auto_lock_new
+                    && summary.status == "PASS"
+                    && matches!(t, RunTier::Fast | RunTier::Regression | RunTier::FailedOnly)
+                {
+                    let (locked, rejected) = auto_lock_new_test_files(&path)?;
+                    let reg = load_registry(&path)?;
+                    summary.unlocked_test_files =
+                        testlab::scanner::find_unlocked_test_files(&path, &reg)
+                            .into_iter()
+                            .take(5)
+                            .collect();
+                    let mut v: Value = serde_json::from_str(&format_delta_json(&summary))?;
+                    if !locked.is_empty() {
+                        v["auto_locked_files"] = json!(locked);
+                    }
+                    if !rejected.is_empty() {
+                        v["auto_lock_rejected"] = json!(rejected);
+                    }
+                    println!("{v}");
+                    return Ok(());
+                }
                 println!("{}", format_delta_json(&summary));
                 if summary.status != "PASS" {
                     std::process::exit(1);

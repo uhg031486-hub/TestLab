@@ -3,3 +3,5 @@
 {"timestamp":"2026-12-25T12:20:26.091021600Z","action":"CASE_SUPERSEDED","case_id":"baseline_002","detail":"replaced_by=mcp_tools_v12 reason=Upgrade MCP server to 14 tools, v1.2 hook guards, and companion lifecycle tests per TestLab v1.2.0","actor":"autonomous-ratchet-gate"}
 {"timestamp":"2026-12-26T08:52:11.340702400Z","action":"LAB_INIT","case_id":null,"detail":"domain=generic-cli brownfield=true locked=6 loc=11803","actor":"cli/mcp"}
 {"timestamp":"2026-12-26T09:37:49.972510700Z","action":"LAB_INIT","case_id":null,"detail":"domain=generic-cli brownfield=true locked=7 loc=13911","actor":"cli/mcp"}
+{"timestamp":"2026-12-26T12:35:22.226761800Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=67 failed=0 skipped=0 variants=10000 ratchet=LOCKED_UP","actor":"runner"}
+{"timestamp":"2026-12-26T12:35:22.234424800Z","action":"CASE_AUTO_LOCKED","case_id":"auto_integration_v14_hardening_1","detail":"file=tests/integration_v14_hardening.rs variants=27 assertions=27","actor":"auto-lock"}

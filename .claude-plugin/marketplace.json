@@ -9,7 +9,7 @@
       "name": "testlab",
       "source": "./",
       "description": "Lab-first Rust MCP + sub-10ms Hook testing laboratory with 26 domain adapters, SHA-256 test locking, Entity A->B regression guards, and bounded 6-axis corpus fuzzing.",
-      "version": "1.3.0",
+      "version": "1.4.0",
       "author": {
         "name": "Quang Huy"
       },

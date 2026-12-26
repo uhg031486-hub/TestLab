@@ -3,7 +3,7 @@ name: testlab
 description: Build and enforce a persistent, domain-aware testing laboratory (.testlab/) before coding, with 26 domain adapters, 14 MCP tools, terminology glossary & requirement traceability, cross-entity invariant families, bounded horizontal-variant corpus fuzzing, SHA-256 test locking, and adaptive strictness ratchets. Use when starting a new project, onboarding a legacy repo into TestLab, preventing Entity A -> Entity B regressions, or validating complex domains.
 ---
 
-# TestLab v1.3.0 — Lab-First Engineering Workflow
+# TestLab v1.4.0 — Lab-First Engineering Workflow
 
 TestLab is an agent-agnostic Rust testing laboratory (`testlab.exe`) that prevents context rot, terminology drift, shallow fake-green tests, Entity A -> Entity B sibling regressions, and silent failures across **26 real-world domains**.
 
@@ -45,7 +45,8 @@ Register with `lab_register_case` (starts `RED`, can link `requirement_ids`, `en
   - Streams large corpora (`10,000 – 250,000+` items) in bounded O(batch) memory (`max_memory_mb`, `timeout_ms`, `max_file_bytes`) through the built-in determinism/glossary/entity-family oracle or an external command (`TESTLAB_CORPUS_BATCH_FILE`), freezing minimal reproducers on failure.
 - **`lab_run` & `lab_stress`**:
   - `fast`: changed-scope / unit tests + entity-family checks (~1–5s).
-  - `regression`: full locked suite + ratchet floor check + requirement verification (~15–45s).
+  - `regression`: full locked suite + ratchet floor check + requirement verification (~15–45s). Pass `auto_lock_new: true` to automatically SHA-256 lock newly created passing test files (`AUTO_LOCK_DRIFT`).
+  - `oracle`: executes `domain_rubric.json`'s `oracle_command` (live API/latency checks) required by the Pre-Deploy Gate before production deploy/release/push commands and clears `MOCK_ONLY_COVERAGE` warnings.
   - `stress` / `lab_stress`: `100,000 – 10,000,000+` parallel variants (`core_invariants` or `horizontal_variants`). Note: `builtin` stress alone does NOT clear `dirty_code_edits` or satisfy `PostInvocation` without a real project test run.
 
 ## 8. Autonomous Supersede (When Refactoring Changes Old Contracts)

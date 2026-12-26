@@ -91,6 +91,7 @@ pub enum RunTier {
     Stress,
     FailedOnly,
     Formal,
+    Oracle,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -256,6 +257,10 @@ pub struct SessionState {
     pub last_stress_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub last_stress_passed: Option<bool>,
+    #[serde(default)]
+    pub last_oracle_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub last_oracle_passed: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -540,6 +545,20 @@ pub struct RunSummary {
     pub log_path: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub optimization_hints: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unlocked_test_files: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct MockCoverageReport {
+    pub has_network_source_code: bool,
+    pub is_network_domain: bool,
+    pub total_test_files: usize,
+    pub mocked_test_files: usize,
+    pub real_or_contract_test_files: usize,
+    pub mock_only_detected: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

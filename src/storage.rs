@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, BufWriter, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -386,9 +386,120 @@ pub fn blake3_file(path: &Path) -> Result<String> {
     Ok(blake3_bytes(&bytes))
 }
 
+fn strip_windows_verbatim(path: &Path) -> PathBuf {
+    let s = path.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        path.to_path_buf()
+    }
+}
+
+fn lexical_normalize(path: &Path) -> PathBuf {
+    let cleaned = strip_windows_verbatim(path);
+    let mut out = PathBuf::new();
+    for comp in cleaned.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(comp.as_os_str());
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn resolve_canonicalish(path: &Path) -> PathBuf {
+    let lex = lexical_normalize(path);
+    let mut cur = lex.as_path();
+    let mut tail = Vec::new();
+    while !cur.exists() {
+        if let Some(name) = cur.file_name() {
+            tail.push(name.to_os_string());
+        } else {
+            break;
+        }
+        if let Some(parent) = cur.parent() {
+            cur = parent;
+        } else {
+            break;
+        }
+    }
+    let mut base = if cur.exists() {
+        fs::canonicalize(cur)
+            .map(|p| strip_windows_verbatim(&p))
+            .unwrap_or_else(|_| cur.to_path_buf())
+    } else {
+        lex.clone()
+    };
+    if cur.exists() {
+        for part in tail.into_iter().rev() {
+            base.push(part);
+        }
+    }
+    lexical_normalize(&base)
+}
+
+fn components_match(a: &Component<'_>, b: &Component<'_>) -> bool {
+    #[cfg(windows)]
+    {
+        a.as_os_str()
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&b.as_os_str().to_string_lossy())
+    }
+    #[cfg(not(windows))]
+    {
+        a.as_os_str() == b.as_os_str()
+    }
+}
+
+/// Returns true iff `target_path` resolves inside `project_root` (or equals it),
+/// handling relative paths, `..` traversal, Windows verbatim prefixes, slash styles,
+/// and Windows drive-letter/path case insensitivity — even for files not yet created.
+pub fn is_path_inside_root(project_root: &Path, target_path: &Path) -> bool {
+    let abs_target = if target_path.is_absolute() {
+        target_path.to_path_buf()
+    } else {
+        project_root.join(target_path)
+    };
+    let norm_root = resolve_canonicalish(project_root);
+    let norm_target = resolve_canonicalish(&abs_target);
+    let root_comps: Vec<Component<'_>> = norm_root.components().collect();
+    let target_comps: Vec<Component<'_>> = norm_target.components().collect();
+    if target_comps.len() < root_comps.len() {
+        return false;
+    }
+    root_comps
+        .iter()
+        .zip(target_comps.iter())
+        .all(|(r, t)| components_match(r, t))
+}
+
 pub fn normalize_rel_path(project_root: &Path, path: &Path) -> String {
-    let rel = path.strip_prefix(project_root).unwrap_or(path);
-    rel.to_string_lossy().replace('\\', "/")
+    if let Ok(rel) = path.strip_prefix(project_root) {
+        return rel.to_string_lossy().replace('\\', "/");
+    }
+    if is_path_inside_root(project_root, path) {
+        let abs_target = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            project_root.join(path)
+        };
+        let norm_root = resolve_canonicalish(project_root);
+        let norm_target = resolve_canonicalish(&abs_target);
+        let root_len = norm_root.components().count();
+        let mut rel = PathBuf::new();
+        for comp in norm_target.components().skip(root_len) {
+            rel.push(comp.as_os_str());
+        }
+        return rel.to_string_lossy().replace('\\', "/");
+    }
+    path.to_string_lossy().replace('\\', "/")
 }
 
 pub fn compute_module_hash(project_root: &Path, scope_prefix: &str) -> String {
@@ -618,5 +729,54 @@ mod tests {
         assert_eq!(batches, 3);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn path_containment_handles_relative_case_traversal_and_scratch() {
+        let dir = temp_dir("containment");
+        let outside = temp_dir("containment_outside");
+        let src_dir = dir.join("src");
+        fs::create_dir_all(&src_dir).unwrap();
+        let in_repo_existing = src_dir.join("app.py");
+        fs::write(&in_repo_existing, "print('ok')\n").unwrap();
+
+        assert!(is_path_inside_root(&dir, Path::new("src/app.py")));
+        assert!(is_path_inside_root(&dir, Path::new("src/new_uncreated.py")));
+        assert!(is_path_inside_root(&dir, &in_repo_existing));
+        assert_eq!(normalize_rel_path(&dir, &in_repo_existing), "src/app.py");
+
+        // Windows drive-letter / casing variation
+        #[cfg(windows)]
+        {
+            let dir_str = dir.to_string_lossy();
+            let swapped = if let Some(first) = dir_str.chars().next() {
+                let flipped = if first.is_ascii_uppercase() {
+                    first.to_ascii_lowercase()
+                } else {
+                    first.to_ascii_uppercase()
+                };
+                format!("{flipped}{}", &dir_str[first.len_utf8()..])
+            } else {
+                dir_str.to_string()
+            };
+            let alt_file = PathBuf::from(swapped).join("src").join("app.py");
+            assert!(is_path_inside_root(&dir, &alt_file));
+            assert_eq!(normalize_rel_path(&dir, &alt_file), "src/app.py");
+        }
+
+        // Out-of-repo scratch path and traversal
+        let scratch = outside
+            .join(".gemini")
+            .join("antigravity")
+            .join("brain")
+            .join("123")
+            .join("scratch")
+            .join("tmp.py");
+        assert!(!is_path_inside_root(&dir, &scratch));
+        assert!(!is_path_inside_root(&dir, Path::new("../containment_outside/foo.py")));
+        assert!(!is_path_inside_root(&dir, Path::new("src/../../containment_outside/foo.py")));
+
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&outside);
     }
 }

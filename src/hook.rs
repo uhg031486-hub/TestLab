@@ -3,8 +3,9 @@ use crate::scanner::{
     is_source_ext, is_test_file, scan_content_anti_cheat, scan_inline_rust_tests_content,
 };
 use crate::storage::{
-    lab_exists, load_checkpoint, load_entity_families, load_glossary, load_manifest,
-    load_registry, load_requirements, load_state, normalize_rel_path, save_state,
+    is_path_inside_root, lab_exists, load_checkpoint, load_entity_families, load_glossary,
+    load_manifest, load_registry, load_requirements, load_rubric, load_state, normalize_rel_path,
+    save_state,
 };
 use chrono::Utc;
 use serde_json::{json, Value};
@@ -289,6 +290,9 @@ fn handle_pre_tool(host: HostFormat, cwd: &Path, payload: &Value) -> (String, i3
         if let Some(reason) = check_command_tamper(cmd) {
             return enforce_decision(host, mode, &reason);
         }
+        if let Some(reason) = check_deploy_gate(&root, cmd) {
+            return enforce_decision(host, mode, &reason);
+        }
         return (empty_allow(host), 0);
     }
 
@@ -297,10 +301,13 @@ fn handle_pre_tool(host: HostFormat, cwd: &Path, payload: &Value) -> (String, i3
         let registry = load_registry(&root).unwrap_or_default();
 
         for (raw_path, new_content) in &targets {
-            let norm = normalize_rel_path(&root, Path::new(raw_path)).to_lowercase();
+            let p = Path::new(raw_path);
+            let inside_repo = is_path_inside_root(&root, p);
+            let rel = normalize_rel_path(&root, p);
+            let norm = rel.to_lowercase();
 
-            // 1. Protect core TestLab state files from direct agent tampering.
-            if is_protected_lab_file(&norm) {
+            // 1. Protect core TestLab state files from direct agent tampering (in-repo only).
+            if inside_repo && is_protected_lab_file(&norm) {
                 return enforce_decision(
                     host,
                     mode,
@@ -310,9 +317,12 @@ fn handle_pre_tool(host: HostFormat, cwd: &Path, payload: &Value) -> (String, i3
                 );
             }
 
+            // Strictly ignore files outside this repo (e.g. .gemini/antigravity/brain/.../scratch/*, %TEMP%, /tmp/).
+            if !inside_repo {
+                continue;
+            }
+
             // 2. Anti-cheat scan on test file edits & protection of LOCKED test files.
-            let p = Path::new(raw_path);
-            let rel = normalize_rel_path(&root, p);
             let locked_case = registry
                 .cases
                 .iter()
@@ -389,6 +399,14 @@ fn handle_post_invoke(host: HostFormat, cwd: &Path, _payload: &Value) -> (String
     }
 
     let mut state = load_state(&root);
+    // Self-healing cleanup: prune any stale out-of-repo scratch paths saved by older versions.
+    let before_len = state.dirty_code_edits.len();
+    state
+        .dirty_code_edits
+        .retain(|entry| is_path_inside_root(&root, Path::new(entry)));
+    if state.dirty_code_edits.len() != before_len {
+        let _ = save_state(&root, &state);
+    }
     if state.dirty_code_edits.is_empty() {
         return (json!({}).to_string(), 0);
     }
@@ -649,6 +667,206 @@ fn check_command_tamper(cmd: &str) -> Option<String> {
     None
 }
 
+fn split_shell_segments(cmd: &str) -> Vec<String> {
+    let mut segments = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = cmd.chars().peekable();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(q) => {
+                cur.push(c);
+                if c == q {
+                    quote = None;
+                }
+            }
+            None => {
+                if c == '"' || c == '\'' {
+                    quote = Some(c);
+                    cur.push(c);
+                } else if c == ';' || c == '\n' || c == '|' {
+                    if c == '|' && chars.peek() == Some(&'|') {
+                        chars.next();
+                    }
+                    let t = cur.trim();
+                    if !t.is_empty() {
+                        segments.push(t.to_string());
+                    }
+                    cur.clear();
+                } else if c == '&' && chars.peek() == Some(&'&') {
+                    chars.next();
+                    let t = cur.trim();
+                    if !t.is_empty() {
+                        segments.push(t.to_string());
+                    }
+                    cur.clear();
+                } else {
+                    cur.push(c);
+                }
+            }
+        }
+    }
+    let t = cur.trim();
+    if !t.is_empty() {
+        segments.push(t.to_string());
+    }
+    segments
+}
+
+fn unquoted_prefix(seg: &str) -> String {
+    let mut out = String::new();
+    let mut quote: Option<char> = None;
+    for c in seg.chars() {
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                }
+            }
+            None => {
+                if c == '"' || c == '\'' {
+                    quote = Some(c);
+                } else {
+                    out.push(c);
+                }
+            }
+        }
+    }
+    out.to_lowercase()
+}
+
+pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
+    for raw_seg in split_shell_segments(cmd) {
+        let seg = unquoted_prefix(&raw_seg);
+        let t = seg.trim();
+        if t.is_empty()
+            || t.starts_with("echo ")
+            || t.starts_with("printf ")
+            || t.starts_with("write-output ")
+            || t.contains("--dry-run")
+            || t.contains("--help")
+            || t.ends_with(" -h")
+            || t.contains("--version")
+        {
+            continue;
+        }
+        // Ignore git commit / tag / log / status mentioning deploy keywords inside arguments.
+        let tokens: Vec<&str> = t.split_whitespace().collect();
+        if tokens.first() == Some(&"git") {
+            let mut idx = 1;
+            while idx < tokens.len() {
+                if matches!(tokens[idx], "-c" | "-C" | "--git-dir" | "--work-tree") {
+                    idx += 2;
+                } else if tokens[idx].starts_with('-') {
+                    idx += 1;
+                } else {
+                    break;
+                }
+            }
+            if tokens.get(idx) == Some(&"push") {
+                return Some("git push");
+            }
+            continue;
+        }
+
+        let patterns = [
+            "wrangler pages deploy",
+            "wrangler deploy",
+            "wrangler publish",
+            "vercel --prod",
+            "vercel deploy",
+            "firebase deploy",
+            "fly deploy",
+            "flyctl deploy",
+            "railway up",
+            "amplify publish",
+            "serverless deploy",
+            "sls deploy",
+            "cdk deploy",
+            "terraform apply",
+            "helm upgrade",
+            "kubectl apply",
+            "npm publish",
+            "pnpm publish",
+            "yarn publish",
+            "cargo publish",
+            "twine upload",
+            "poetry publish",
+            "uv publish",
+            "docker push",
+            "assemblerelease",
+            "bundlerelease",
+            "flutter build apk",
+            "flutter build appbundle",
+            "flutter build ipa",
+            "eas build",
+            "eas submit",
+            "fastlane release",
+            "fastlane deploy",
+            "tauri build",
+        ];
+        for p in patterns {
+            if t.contains(p) {
+                return Some(p);
+            }
+        }
+        if t.contains("netlify deploy") && t.contains("--prod") {
+            return Some("netlify deploy --prod");
+        }
+    }
+    None
+}
+
+fn check_deploy_gate(root: &Path, cmd: &str) -> Option<String> {
+    let matched = detect_deploy_command(cmd)?;
+    let state = load_state(root);
+    let effective_dirty: Vec<&String> = state
+        .dirty_code_edits
+        .iter()
+        .filter(|e| is_path_inside_root(root, Path::new(e)))
+        .collect();
+
+    let edit_newer_than_run = match (state.last_edit_at, state.last_run_at) {
+        (Some(edit_t), Some(run_t)) => edit_t > run_t,
+        (Some(_), None) => true,
+        _ => false,
+    };
+
+    if !effective_dirty.is_empty() || state.last_run_passed == Some(false) || edit_newer_than_run {
+        let preview = if effective_dirty.is_empty() {
+            "latest run failed or missing".to_string()
+        } else {
+            effective_dirty
+                .iter()
+                .take(4)
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        return Some(format!(
+            "TestLab PRE-DEPLOY GATE blocked '{matched}': unverified source edits ({preview}) or last test run failed. Run TestLab MCP lab_run(tier: \"regression\") before deploying."
+        ));
+    }
+
+    if let Some(rubric) = load_rubric(root) {
+        let oracle_cmd = rubric.oracle_command.trim();
+        if !oracle_cmd.is_empty() {
+            let oracle_fresh = state.last_oracle_passed == Some(true)
+                && match (state.last_edit_at, state.last_oracle_at) {
+                    (Some(e), Some(o)) => o >= e,
+                    (None, Some(_)) => true,
+                    _ => false,
+                };
+            if !oracle_fresh {
+                return Some(format!(
+                    "TestLab PRE-DEPLOY GATE blocked '{matched}': domain oracle_command ('{oracle_cmd}') has not passed since the last code edit. Run TestLab MCP lab_run(tier: \"oracle\") before deploying."
+                ));
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -892,5 +1110,131 @@ mod tests {
         assert!(ss_msg.contains("terms=0 reqs=0/0 families=0"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn v14_ignores_scratch_files_self_heals_and_enforces_pre_deploy_gate() {
+        let dir = setup_temp_lab("v14_gate");
+        let outside = std::env::temp_dir().join(format!("testlab_scratch_v14_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&outside);
+        let scratch_file = outside
+            .join(".gemini")
+            .join("antigravity")
+            .join("brain")
+            .join("abc")
+            .join("scratch")
+            .join("helper.py");
+
+        // 1. Out-of-repo scratch edit does NOT dirty repo state
+        let scratch_edit = json!({
+            "hookEventName": "PreToolUse",
+            "cwd": dir.to_string_lossy(),
+            "toolCall": {
+                "name": "write_file",
+                "args": { "Path": scratch_file.to_string_lossy(), "Content": "print(1)\n" }
+            }
+        })
+        .to_string();
+        let (o_sc, _) = handle_hook("pre-tool", HostFormat::Antigravity, &scratch_edit);
+        assert_eq!(serde_json::from_str::<Value>(&o_sc).unwrap()["decision"], "allow");
+        assert!(load_state(&dir).dirty_code_edits.is_empty());
+
+        // 2. Self-healing purges stale out-of-repo path from state.json on PostInvocation
+        let mut st = load_state(&dir);
+        st.dirty_code_edits = vec![scratch_file.to_string_lossy().replace('\\', "/")];
+        st.last_edit_at = Some(Utc::now());
+        save_state(&dir, &st).unwrap();
+        let (o_pi, _) = handle_hook(
+            "post-invoke",
+            HostFormat::Antigravity,
+            &json!({"cwd": dir.to_string_lossy()}).to_string(),
+        );
+        assert_eq!(o_pi, "{}");
+        assert!(load_state(&dir).dirty_code_edits.is_empty());
+
+        // 3. In-repo source edit marks dirty and blocks deploy/push commands
+        let in_repo_edit = json!({
+            "hookEventName": "PreToolUse",
+            "cwd": dir.to_string_lossy(),
+            "toolCall": {
+                "name": "write_file",
+                "args": { "Path": dir.join("src/app.py").to_string_lossy(), "Content": "x = 1\n" }
+            }
+        })
+        .to_string();
+        let _ = handle_hook("pre-tool", HostFormat::Antigravity, &in_repo_edit);
+        assert_eq!(load_state(&dir).dirty_code_edits, vec!["src/app.py".to_string()]);
+
+        for cmd in [
+            "wrangler pages deploy dist",
+            "./gradlew assembleRelease",
+            "git push origin main",
+        ] {
+            let payload = json!({
+                "hookEventName": "PreToolUse",
+                "cwd": dir.to_string_lossy(),
+                "toolCall": { "name": "run_command", "args": { "CommandLine": cmd } }
+            })
+            .to_string();
+            let (out, _) = handle_hook("pre-tool", HostFormat::Antigravity, &payload);
+            let v: Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(v["decision"], "deny", "expected deny for {cmd}");
+            assert!(v["reason"].as_str().unwrap().contains("PRE-DEPLOY GATE"));
+        }
+
+        // Commit message mentioning deploy keywords and --dry-run remain allowed
+        for safe_cmd in [
+            "git commit -m \"support wrangler pages deploy && git push\"",
+            "wrangler pages deploy dist --dry-run",
+        ] {
+            let payload = json!({
+                "hookEventName": "PreToolUse",
+                "cwd": dir.to_string_lossy(),
+                "toolCall": { "name": "run_command", "args": { "CommandLine": safe_cmd } }
+            })
+            .to_string();
+            let (out, _) = handle_hook("pre-tool", HostFormat::Antigravity, &payload);
+            assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["decision"], "allow", "expected allow for {safe_cmd}");
+        }
+
+        // 4. Clean passing run unlocks deploy when no oracle_command, but rubric oracle_command holds gate until oracle passes
+        let now = Utc::now();
+        let mut clean_st = load_state(&dir);
+        clean_st.dirty_code_edits.clear();
+        clean_st.last_edit_at = Some(now - chrono::Duration::seconds(5));
+        clean_st.last_run_at = Some(now);
+        clean_st.last_run_passed = Some(true);
+        save_state(&dir, &clean_st).unwrap();
+
+        let rubric = crate::models::DomainRubric {
+            domain: "web-app".into(),
+            display_name: "Web App".into(),
+            invariants: vec!["i1".into(), "i2".into(), "i3".into()],
+            domain_hazards: vec!["h1".into(), "h2".into(), "h3".into()],
+            oracle_command: "echo oracle-ok".into(),
+            min_variants: 1000,
+            proprietary_offline: true,
+            research_sources: vec![],
+            updated_at: now,
+        };
+        crate::storage::save_rubric(&dir, &rubric).unwrap();
+
+        let deploy_payload = json!({
+            "hookEventName": "PreToolUse",
+            "cwd": dir.to_string_lossy(),
+            "toolCall": { "name": "run_command", "args": { "CommandLine": "wrangler pages deploy dist" } }
+        })
+        .to_string();
+        let (o_no_oracle, _) = handle_hook("pre-tool", HostFormat::Antigravity, &deploy_payload);
+        assert_eq!(serde_json::from_str::<Value>(&o_no_oracle).unwrap()["decision"], "deny");
+
+        clean_st.last_oracle_at = Some(now);
+        clean_st.last_oracle_passed = Some(true);
+        save_state(&dir, &clean_st).unwrap();
+        let (o_ok, _) = handle_hook("pre-tool", HostFormat::Antigravity, &deploy_payload);
+        assert_eq!(serde_json::from_str::<Value>(&o_ok).unwrap()["decision"], "allow");
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 }

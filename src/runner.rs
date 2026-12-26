@@ -1,12 +1,15 @@
 use crate::adapters::load_adapter;
 use crate::families::verify_entity_families;
-use crate::models::{CaseStatus, RequirementStatus, RunFailure, RunSummary, RunTier};
+use crate::models::{CaseStatus, RequirementStatus, RunFailure, RunSummary, RunTier, TestCaseRecord, TestKind};
 use crate::ratchet::{check_run_ratchet, escalate_ratchet};
-use crate::scanner::{detect_project_profile, scan_optimization_hotspots};
+use crate::scanner::{
+    analyze_mock_coverage, detect_project_profile, find_unlocked_test_files, infer_scope,
+    scan_optimization_hotspots, scan_test_file,
+};
 use crate::storage::{
     append_audit, compute_module_hash, load_corpus_entries, load_entity_families, load_manifest,
-    load_registry, load_requirements, load_state, save_manifest, save_requirements, save_state,
-    write_last_run_log,
+    load_registry, load_requirements, load_rubric, load_state, save_manifest, save_registry,
+    save_requirements, save_state, write_last_run_log,
 };
 use crate::stress::{run_builtin_stress, run_shell};
 use anyhow::{bail, Result};
@@ -138,6 +141,7 @@ pub fn execute_run(
                         failures: vec![],
                         log_path: ".testlab/last_run.log".into(),
                         optimization_hints: vec![],
+                        unlocked_test_files: vec![],
                     });
                 }
             }
@@ -145,6 +149,66 @@ pub fn execute_run(
     }
 
     let start = Instant::now();
+    // Oracle tier: runs domain_rubric.json's oracle_command (live latency / real API / server check)
+    // and records last_oracle_at / last_oracle_passed for the Pre-Deploy Gate.
+    if tier == RunTier::Oracle {
+        let oracle_cmd = load_rubric(project_root)
+            .map(|r| r.oracle_command.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "NO_ORACLE_COMMAND: Configure oracle_command via lab_save_domain_rubric before running tier='oracle'."
+                )
+            })?;
+        let out = run_command_capture(
+            project_root,
+            &oracle_cmd,
+            &[("TESTLAB_TIER", "oracle".to_string())],
+        )?;
+        let duration_ms = start.elapsed().as_millis() as u64;
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let log_path = write_last_run_log(project_root, &combined)?;
+        let ok = out.status.success();
+        let mut fresh_state = load_state(project_root);
+        fresh_state.last_oracle_at = Some(Utc::now());
+        fresh_state.last_oracle_passed = Some(ok);
+        save_state(project_root, &fresh_state)?;
+        let _ = append_audit(
+            project_root,
+            if ok { "ORACLE_PASS" } else { "ORACLE_FAIL" },
+            None,
+            &format!("cmd={oracle_cmd} duration_ms={duration_ms}"),
+            "runner",
+        );
+        return Ok(RunSummary {
+            status: if ok { "PASS".into() } else { "FAIL".into() },
+            tier,
+            passed: if ok { 1 } else { 0 },
+            failed: if ok { 0 } else { 1 },
+            skipped: 0,
+            variants_executed: variants_override.unwrap_or(1),
+            corpus_replayed,
+            cache_hits: 0,
+            duration_ms,
+            ratchet: if ok { "ORACLE_OK".into() } else { "ORACLE_FAIL".into() },
+            failures: if ok {
+                vec![]
+            } else {
+                vec![RunFailure {
+                    test_name: "oracle_command".into(),
+                    location: None,
+                    message: tail_lines(&combined, 12),
+                }]
+            },
+            log_path: crate::storage::normalize_rel_path(project_root, &log_path),
+            optimization_hints: vec![],
+            unlocked_test_files: vec![],
+        });
+    }
     // Formal Verification / Design-by-Contract tier: runs manifest.commands.formal if configured,
     // or verifies all registered contracts in .testlab/contracts.json with bounded-exhaustive proving.
     if tier == RunTier::Formal {
@@ -185,6 +249,7 @@ pub fn execute_run(
                     },
                     log_path: crate::storage::normalize_rel_path(project_root, &log_path),
                     optimization_hints: vec![],
+                    unlocked_test_files: vec![],
                 });
             }
         }
@@ -227,6 +292,7 @@ pub fn execute_run(
             failures,
             log_path: ".testlab/last_run.log".into(),
             optimization_hints: vec![],
+            unlocked_test_files: vec![],
         });
     }
 
@@ -245,7 +311,7 @@ pub fn execute_run(
                 build_failed_only_cmd(&manifest.commands.fast, &state.last_failed_ids)
             }
         }
-        RunTier::Formal => unreachable!(),
+        RunTier::Formal | RunTier::Oracle => unreachable!(),
     };
 
     // Built-in stress fallback when no external stress command is configured.
@@ -309,6 +375,7 @@ pub fn execute_run(
                 .unwrap_or_default(),
             log_path: ".testlab/last_run.log".into(),
             optimization_hints: s.optimization_hints,
+            unlocked_test_files: vec![],
         });
     }
 
@@ -319,6 +386,7 @@ pub fn execute_run(
         RunTier::Stress => manifest.ratchet.min_variants_executed.max(100_000),
         RunTier::FailedOnly => 1_000,
         RunTier::Formal => 50_000,
+        RunTier::Oracle => 1,
     });
 
     let mut env_vars = vec![
@@ -535,6 +603,7 @@ pub fn execute_run(
 
     state.total_runs = state.total_runs.saturating_add(1);
     let mut optimization_hints = Vec::new();
+    let mut unlocked_test_files = Vec::new();
     if overall_ok {
         if let Some(prev_ms) = state.last_duration_by_tier.get(&tier_key).copied() {
             if prev_ms >= 500
@@ -564,6 +633,31 @@ pub fn execute_run(
                 }
                 if emitted {
                     state.last_domain_opt_run = state.total_runs;
+                }
+            }
+        }
+        if matches!(tier, RunTier::Fast | RunTier::Regression | RunTier::FailedOnly) {
+            let unlocked = find_unlocked_test_files(project_root, &registry);
+            if !unlocked.is_empty() {
+                let total = unlocked.len();
+                unlocked_test_files = unlocked.iter().take(5).cloned().collect();
+                let preview = unlocked_test_files.join(", ");
+                if optimization_hints.len() < 8 {
+                    optimization_hints.push(format!(
+                        "AUTO_LOCK_DRIFT: {total} passing test file(s) not locked in registry.json ({preview}). Lock via lab_register_case(lock: true) or lab_run(auto_lock_new: true)."
+                    ));
+                }
+            }
+            let oracle_fresh = state.last_oracle_passed == Some(true)
+                && match (state.last_edit_at, state.last_oracle_at) {
+                    (Some(e), Some(o)) => o >= e,
+                    (None, Some(_)) => true,
+                    _ => false,
+                };
+            let mock_report = analyze_mock_coverage(project_root, &manifest.domain, oracle_fresh);
+            if let Some(warn) = mock_report.warning {
+                if optimization_hints.len() < 8 {
+                    optimization_hints.push(warn);
                 }
             }
         }
@@ -625,7 +719,77 @@ pub fn execute_run(
         failures,
         log_path: crate::storage::normalize_rel_path(project_root, &log_path),
         optimization_hints,
+        unlocked_test_files,
     })
+}
+
+/// Scans newly created test files missing from `registry.json` and locks valid,
+/// violation-free files with >=1 assertion. Returns `(locked_files, rejected_files)`.
+pub fn auto_lock_new_test_files(project_root: &Path) -> Result<(Vec<String>, Vec<String>)> {
+    let mut registry = load_registry(project_root)?;
+    let unlocked = find_unlocked_test_files(project_root, &registry);
+    let mut locked_files = Vec::new();
+    let mut rejected_files = Vec::new();
+    let mut changed = false;
+
+    for rel in unlocked {
+        let abs = project_root.join(&rel);
+        let Ok(scan) = scan_test_file(project_root, &abs) else {
+            rejected_files.push(format!("{rel}: unreadable"));
+            continue;
+        };
+        if !scan.violations.is_empty() {
+            let v = &scan.violations[0];
+            rejected_files.push(format!("{rel}: {} at line {}", v.rule, v.line));
+            continue;
+        }
+        if scan.assertions == 0 {
+            continue;
+        }
+        let stem_raw = Path::new(&scan.file)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("test");
+        let stem: String = stem_raw
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c.to_ascii_lowercase() } else { '_' })
+            .collect();
+        let mut idx = 1usize;
+        let mut id = format!("auto_{stem}_{idx}");
+        while registry.cases.iter().any(|c| c.id == id) {
+            idx += 1;
+            id = format!("auto_{stem}_{idx}");
+        }
+        registry.cases.push(TestCaseRecord {
+            id: id.clone(),
+            file: scan.file.clone(),
+            module_scope: infer_scope(project_root, &scan.file),
+            kind: TestKind::Contract,
+            status: CaseStatus::Locked,
+            sha256: scan.sha256,
+            facets: scan.facets_detected,
+            variant_count: scan.variants,
+            assertion_count: scan.assertions,
+            summary: "Auto-locked passing test file on lab_run".into(),
+            registered_at: Utc::now(),
+            locked_at: Some(Utc::now()),
+            ..Default::default()
+        });
+        let _ = append_audit(
+            project_root,
+            "CASE_AUTO_LOCKED",
+            Some(&id),
+            &format!("file={} variants={} assertions={}", scan.file, scan.variants, scan.assertions),
+            "auto-lock",
+        );
+        locked_files.push(scan.file);
+        changed = true;
+    }
+
+    if changed {
+        save_registry(project_root, &registry)?;
+    }
+    Ok((locked_files, rejected_files))
 }
 
 fn compute_cache_hash(project_root: &Path, scope: &str) -> String {
@@ -930,6 +1094,9 @@ pub fn format_delta_json(summary: &RunSummary) -> String {
         if !summary.optimization_hints.is_empty() {
             obj["optimization_hints"] = serde_json::json!(summary.optimization_hints);
         }
+        if !summary.unlocked_test_files.is_empty() {
+            obj["unlocked_test_files"] = serde_json::json!(summary.unlocked_test_files);
+        }
         obj.to_string()
     } else {
         serde_json::to_string(summary).unwrap_or_else(|_| "{}".into())
@@ -1080,6 +1247,7 @@ mod tests {
             failures: vec![],
             log_path: ".testlab/last_run.log".into(),
             optimization_hints: vec![],
+            unlocked_test_files: vec![],
         };
         let j = format_delta_json(&s);
         assert!(j.len() < 200);

@@ -13,11 +13,13 @@ use crate::models::{
 use crate::ratchet::{escalate_ratchet, floor_for_level, level_for_loc, validate_new_case, validate_supersede};
 use crate::research::search_web_hybrid;
 use crate::runner::{
-    execute_run, format_delta_json, parse_test_output, require_lab, resolve_python_pytest_cmd,
+    auto_lock_new_test_files, execute_run, format_delta_json, parse_test_output, require_lab,
+    resolve_python_pytest_cmd,
 };
 use crate::scanner::{
-    detect_domain, detect_project_profile, discover_test_files, infer_scope, is_ignored_dir,
-    scan_inline_rust_tests_content, scan_test_file,
+    analyze_mock_coverage, detect_domain, detect_project_profile, discover_test_files,
+    find_unlocked_test_files, infer_scope, is_ignored_dir, scan_inline_rust_tests_content,
+    scan_test_file,
 };
 use crate::storage::{
     append_archive_case, append_audit, clear_checkpoint, lab_exists, load_checkpoint,
@@ -185,14 +187,15 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_run",
-            "description": "Run tests by tier (fast, regression, stress, failed_only, formal) with BLAKE3 cache skipping and Delta-Only compact JSON output (~35 tokens on PASS).",
+            "description": "Run tests by tier (fast, regression, stress, failed_only, formal, oracle) with BLAKE3 cache skipping, auto-lock drift / mock-only checks, and Delta-Only compact JSON output (~35 tokens on PASS).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "path": { "type": "string" },
-                    "tier": { "type": "string", "enum": ["fast", "regression", "stress", "failed_only", "formal"] },
+                    "tier": { "type": "string", "enum": ["fast", "regression", "stress", "failed_only", "formal", "oracle"] },
                     "module_filter": { "type": "string" },
-                    "variants": { "type": "integer" }
+                    "variants": { "type": "integer" },
+                    "auto_lock_new": { "type": "boolean", "description": "When true and run PASSes, automatically scans and locks newly created valid test files into registry.json" }
                 }
             }
         },
@@ -701,7 +704,15 @@ pub fn dispatch_tool(name: &str, args: &Value) -> Result<String> {
                 &format!("file={} variants={} assertions={}", scan.file, scan.variants, scan.assertions),
                 "mcp",
             )?;
-            Ok(json!({
+            let st_now = load_state(&root);
+            let oracle_fresh = st_now.last_oracle_passed == Some(true)
+                && match (st_now.last_edit_at, st_now.last_oracle_at) {
+                    (Some(e), Some(o)) => o >= e,
+                    (None, Some(_)) => true,
+                    _ => false,
+                };
+            let mock_report = analyze_mock_coverage(&root, &manifest.domain, oracle_fresh);
+            let mut resp = json!({
                 "status": if lock { "LOCKED" } else { "RED" },
                 "id": id,
                 "file": scan.file,
@@ -710,8 +721,11 @@ pub fn dispatch_tool(name: &str, args: &Value) -> Result<String> {
                 "requirement_ids": requirement_ids,
                 "entity_family": entity_family,
                 "glossary_terms": glossary_terms
-            })
-            .to_string())
+            });
+            if let Some(w) = mock_report.warning {
+                resp["warning"] = json!(w);
+            }
+            Ok(resp.to_string())
         }
         "lab_run" => {
             require_lab(&root)?;
@@ -720,11 +734,35 @@ pub fn dispatch_tool(name: &str, args: &Value) -> Result<String> {
                 Some("stress") => RunTier::Stress,
                 Some("failed_only") => RunTier::FailedOnly,
                 Some("formal") => RunTier::Formal,
+                Some("oracle") => RunTier::Oracle,
                 _ => RunTier::Fast,
             };
             let filter = args.get("module_filter").and_then(|v| v.as_str());
             let variants = args.get("variants").and_then(|v| v.as_u64());
-            let summary = execute_run(&root, tier, filter, variants)?;
+            let auto_lock_new = args
+                .get("auto_lock_new")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let mut summary = execute_run(&root, tier, filter, variants)?;
+            if auto_lock_new
+                && summary.status == "PASS"
+                && matches!(tier, RunTier::Fast | RunTier::Regression | RunTier::FailedOnly)
+            {
+                let (locked, rejected) = auto_lock_new_test_files(&root)?;
+                let reg_after = load_registry(&root)?;
+                summary.unlocked_test_files = find_unlocked_test_files(&root, &reg_after)
+                    .into_iter()
+                    .take(5)
+                    .collect();
+                let mut v: Value = serde_json::from_str(&format_delta_json(&summary))?;
+                if !locked.is_empty() {
+                    v["auto_locked_files"] = json!(locked);
+                }
+                if !rejected.is_empty() {
+                    v["auto_lock_rejected"] = json!(rejected);
+                }
+                return Ok(v.to_string());
+            }
             Ok(format_delta_json(&summary))
         }
         "lab_stress" => {
@@ -1996,13 +2034,46 @@ pub fn audit_integrity(project_root: &Path) -> Result<Value> {
         }
     }
 
+    let unlocked_test_files = find_unlocked_test_files(project_root, &registry);
+    let domain = load_manifest(project_root)
+        .map(|m| m.domain)
+        .unwrap_or_else(|_| "generic-cli".to_string());
+    let st = load_state(project_root);
+    let oracle_fresh = st.last_oracle_passed == Some(true)
+        && match (st.last_edit_at, st.last_oracle_at) {
+            (Some(e), Some(o)) => o >= e,
+            (None, Some(_)) => true,
+            _ => false,
+        };
+    let mock_coverage = analyze_mock_coverage(project_root, &domain, oracle_fresh);
+    let mut warnings = Vec::new();
+    if !unlocked_test_files.is_empty() {
+        let preview: Vec<&str> = unlocked_test_files
+            .iter()
+            .take(5)
+            .map(|s| s.as_str())
+            .collect();
+        warnings.push(format!(
+            "AUTO_LOCK_DRIFT: {} unlocked test file(s) ({}). Lock via lab_register_case(lock: true) or lab_run(auto_lock_new: true).",
+            unlocked_test_files.len(),
+            preview.join(", ")
+        ));
+    }
+    if let Some(w) = &mock_coverage.warning {
+        warnings.push(w.clone());
+    }
+
     let ok = hash_mismatches.is_empty() && missing_files.is_empty() && anti_cheat_violations.is_empty();
     Ok(json!({
         "status": if ok { "CLEAN" } else { "VIOLATION" },
         "locked_cases": registry.cases.iter().filter(|c| c.status == CaseStatus::Locked).count(),
+        "unlocked_count": unlocked_test_files.len(),
+        "unlocked_test_files": unlocked_test_files,
         "hash_mismatches": hash_mismatches,
         "missing_files": missing_files,
-        "anti_cheat_violations": anti_cheat_violations
+        "anti_cheat_violations": anti_cheat_violations,
+        "mock_coverage": mock_coverage,
+        "warnings": warnings
     }))
 }
 

@@ -1,7 +1,7 @@
 ---
 trigger: always_on
 ---
-# TestLab Guardrails (Always On — v1.3.0)
+# TestLab Guardrails (Always On — v1.4.0)
 
 When working in a repository containing `.testlab/` (or when building a new product/feature):
 0. **Lab-First on new projects**: When creating a new project, app, service, library, or product (not a tiny one-off throwaway script), proactively call MCP `lab_init` to create `.testlab/` BEFORE writing the first product source file.
@@ -9,7 +9,7 @@ When working in a repository containing `.testlab/` (or when building a new prod
 2. **Never tamper or cheat**: Never edit `.testlab/registry.json`, `.testlab/lab.manifest.json`, `.testlab/audit.log`, `.testlab/archive.jsonl`, `.testlab/glossary.json`, `.testlab/requirements.json`, `.testlab/entity_families.json`, `.testlab/contracts.json`, or `.testlab/corpus/` directly (nor bypass via scripting runtimes), and never add `.skip`, `.only`, `#[ignore]`, `@pytest.mark.skip`, `XCTSkip`, `DISABLED_`, `waitForTimeout`, empty tests, or commented assertions.
 3. **Prevent Entity A -> Entity B Regressions**: When fixing a bug on Entity A, call `lab_entity_family(action: "record_bug")` (and `verify` against sibling entities + `lab_corpus` for horizontal/extreme variants) so identical bugs cannot survive on Entity B.
 4. **Evolve safely**: To replace an obsolete locked test after an intentional refactor/spec change, use MCP `lab_supersede_case` (requires reason >= 20 chars, stronger multi-facet replacement, and real execution; retired cases archive automatically).
-5. **Verify before finishing**: After editing source files, call MCP `lab_run` (`fast` during iteration, `regression` before finishing, `formal` for `requires`/`ensures` contracts, `lab_stress` / `lab_corpus` for core/algorithmic changes) and `lab_requirement(action: "verify")`. Note: `builtin` stress alone never clears dirty code edits; report real pass/fail metrics — never guess.
+5. **Verify before finishing & deploying**: After editing source files, call MCP `lab_run` (`fast` during iteration, `regression` before finishing, `formal` for `requires`/`ensures` contracts, `oracle` for live `domain_rubric.json` `oracle_command` checks before deploy/release/push, `auto_lock_new: true` to lock newly created passing test files, `lab_stress` / `lab_corpus` for core/algorithmic changes) and `lab_requirement(action: "verify")`. Address `MOCK_ONLY_COVERAGE` (add >=1 unmocked contract/integration test or passing `oracle` run) and `AUTO_LOCK_DRIFT` warnings. Note: `builtin` stress alone never clears dirty code edits; report real pass/fail metrics — never guess.
 6. **Design-by-Contract (`lab_contract`)**: For critical financial, trading, dosing, or protocol functions, register `requires`/`ensures` contracts via `lab_contract` (`verify` for bounded-exhaustive proving, `prove` for `Kani`/`CrossHair+Z3`). Never claim `smt_proven` when a solver reports `TOOL_NOT_INSTALLED`.
 7. **Compact-proof handoff**: Before `/compact` or switching sessions on a long task, call MCP `lab_checkpoint(action: "save", task, next_step, active_modules)`. `PreInvocation` auto-rehydrates it after compaction.
 8. **Legacy projects (opt-in)**: Untouched repositories without `.testlab/` are NOT auto-blocked or polluted with `.testlab/` on tiny quick edits. For substantial feature work or refactoring on a legacy repo, proactively suggest (or run once when requested) `lab_init(brownfield: true)` to snapshot baseline tests; from then on, TestLab stays permanently enforced on that repo.
