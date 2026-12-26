@@ -591,6 +591,7 @@ fn is_protected_lab_file(norm_lower: &str) -> bool {
         || norm_lower.ends_with(".testlab/requirements.json")
         || norm_lower.ends_with(".testlab/entity_families.json")
         || norm_lower.ends_with(".testlab/contracts.json")
+        || norm_lower.ends_with(".testlab/state_machines.json")
         || norm_lower.contains("/.testlab/corpus/")
         || norm_lower.starts_with(".testlab/corpus/")
 }
@@ -683,6 +684,8 @@ fn check_command_tamper_single(cmd: &str) -> Option<String> {
         ".testlab\\entity_families.json",
         ".testlab/contracts.json",
         ".testlab\\contracts.json",
+        ".testlab/state_machines.json",
+        ".testlab\\state_machines.json",
         ".testlab/corpus/",
         ".testlab\\corpus\\",
     ];
@@ -695,6 +698,7 @@ fn check_command_tamper_single(cmd: &str) -> Option<String> {
         "requirements.json",
         "entity_families.json",
         "contracts.json",
+        "state_machines.json",
     ];
     let dir_destroy_verbs = [
         "shutil.rmtree",

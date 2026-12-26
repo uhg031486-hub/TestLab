@@ -11,3 +11,7 @@
 {"timestamp":"2026-12-26T19:11:16.011703700Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=73 failed=0 skipped=0 variants=73 ratchet=LOCKED_UP","actor":"runner"}
 {"timestamp":"2026-12-26T19:40:14.903218100Z","action":"LAB_INIT","case_id":null,"detail":"domain=generic-cli brownfield=true locked=9 loc=16281","actor":"cli/mcp"}
 {"timestamp":"2026-12-26T19:40:54.709955900Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=77 failed=0 skipped=0 variants=77 ratchet=LOCKED_UP","actor":"runner"}
+{"timestamp":"2026-12-26T19:56:36.375225100Z","action":"LAB_INIT","case_id":null,"detail":"domain=generic-cli brownfield=true locked=9 loc=18619","actor":"cli/mcp"}
+{"timestamp":"2026-12-26T19:57:27.283227600Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=81 failed=0 skipped=0 variants=81 ratchet=LOCKED_UP","actor":"runner"}
+{"timestamp":"2026-12-26T19:58:01.435236900Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=81 failed=0 skipped=0 variants=81 ratchet=LOCKED_UP","actor":"runner"}
+{"timestamp":"2026-12-26T19:58:01.443861200Z","action":"CASE_AUTO_LOCKED","case_id":"auto_integration_v16_stateful_redteam_openapi_1","detail":"file=tests/integration_v16_stateful_redteam_openapi.rs variants=36 assertions=36","actor":"auto-lock"}

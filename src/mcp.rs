@@ -445,6 +445,73 @@ pub fn tool_definitions() -> Value {
                     "dry_run": { "type": "boolean", "description": "Preview candidate mutants without editing any file" }
                 }
             }
+        },
+        {
+            "name": "lab_stateful",
+            "description": "Stateful Model-Based Fuzzing (Hypothesis RuleBasedStateMachine-style): register, list, load built-in presets (trading_order, ecommerce_cart, wallet_ledger), and verify randomized ordered action sequences in parallel with deterministic delta-shrinking & DEAD_ACTION detection.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["action"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "action": { "type": "string", "enum": ["register", "list", "verify", "preset"] },
+                    "id": { "type": "string" },
+                    "preset": { "type": "string", "enum": ["trading_order", "ecommerce_cart", "wallet_ledger"] },
+                    "description": { "type": "string" },
+                    "module_scope": { "type": "string" },
+                    "initial_state": { "type": "object" },
+                    "actions": { "type": "array", "items": { "type": "object" } },
+                    "invariants": { "type": "array", "items": { "type": "string" } },
+                    "sequences": { "type": "integer" },
+                    "max_steps": { "type": "integer" },
+                    "seed": { "type": "integer" }
+                }
+            }
+        },
+        {
+            "name": "lab_redteam",
+            "description": "AI/RAG Red-Team & Regression Matrix (promptfoo/deepeval-style): generate multi-category probes (prompt_injection, schema_drift, hallucination_guard, terminology_consistency, pronoun_consistency), evaluate inline/JSONL/command responses against .testlab/glossary.json & Naughty Strings, or audit_text single responses.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["action"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "action": { "type": "string", "enum": ["generate", "evaluate", "audit_text"] },
+                    "name": { "type": "string" },
+                    "count": { "type": "integer" },
+                    "seed": { "type": "integer" },
+                    "cases": { "type": "array", "items": { "type": "object" } },
+                    "cases_file": { "type": "string" },
+                    "command": { "type": "string" },
+                    "timeout_ms": { "type": "integer" },
+                    "prompt": { "type": "string" },
+                    "context": { "type": "string" },
+                    "response": { "type": "string" },
+                    "category": { "type": "string" },
+                    "required_keys": { "type": "array", "items": { "type": "string" } },
+                    "forbidden_terms": { "type": "array", "items": { "type": "string" } },
+                    "required_terms": { "type": "array", "items": { "type": "string" } },
+                    "forbidden_pronouns": { "type": "array", "items": { "type": "string" } }
+                }
+            }
+        },
+        {
+            "name": "lab_openapi",
+            "description": "OpenAPI JSON/YAML Auto-Fuzzer (schemathesis-style): inspect endpoints, generate boundary/negative/missing-required/Naughty-String HTTP corpora, and fuzz live HTTP endpoints via ureq to catch 5xx crashes, invalid JSON bodies, timeouts, and 429s.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["action", "spec"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "action": { "type": "string", "enum": ["inspect", "generate", "fuzz"] },
+                    "spec": { "type": "string" },
+                    "name": { "type": "string" },
+                    "base_url": { "type": "string" },
+                    "max_cases": { "type": "integer" },
+                    "timeout_ms": { "type": "integer" },
+                    "seed": { "type": "integer" }
+                }
+            }
         }
     ])
 }
@@ -1055,7 +1122,142 @@ pub fn dispatch_tool(name: &str, args: &Value) -> Result<String> {
             let summary = crate::mutate::run_mutation_testing(&root, &opts)?;
             Ok(serde_json::to_string(&summary)?)
         }
+        "lab_stateful" => handle_stateful_tool(&root, args),
+        "lab_redteam" => handle_redteam_tool(&root, args),
+        "lab_openapi" => handle_openapi_tool(&root, args),
         _ => bail!("Unknown tool: {name}"),
+    }
+}
+
+fn handle_stateful_tool(root: &Path, args: &Value) -> Result<String> {
+    require_lab(root)?;
+    let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
+    match action {
+        "register" => {
+            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let description = args.get("description").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let module_scope = args.get("module_scope").and_then(|v| v.as_str()).unwrap_or("*").to_string();
+            let initial_state = serde_json::from_value(
+                args.get("initial_state").cloned().unwrap_or_else(|| json!({})),
+            )?;
+            let actions = serde_json::from_value(
+                args.get("actions").cloned().unwrap_or_else(|| json!([])),
+            )?;
+            let invariants = string_vec(args.get("invariants"));
+            let spec = crate::stateful::StateMachineSpec {
+                id,
+                description,
+                module_scope,
+                initial_state,
+                actions,
+                invariants,
+                last_status: None,
+                last_sequences_run: 0,
+                created_at: Utc::now(),
+                updated_at: Utc::now(),
+            };
+            let saved = crate::stateful::register_machine(root, spec)?;
+            Ok(serde_json::to_string(&saved)?)
+        }
+        "preset" => {
+            let preset = args.get("preset").and_then(|v| v.as_str()).unwrap_or("trading_order");
+            let spec = crate::stateful::preset_machine(preset)?;
+            let saved = crate::stateful::register_machine(root, spec)?;
+            Ok(serde_json::to_string(&saved)?)
+        }
+        "list" => {
+            let store = crate::stateful::load_state_machines(root);
+            Ok(serde_json::to_string(&store)?)
+        }
+        "verify" => {
+            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if id.is_empty() {
+                bail!("lab_stateful verify requires 'id'");
+            }
+            let sequences = args.get("sequences").and_then(|v| v.as_u64()).unwrap_or(500);
+            let max_steps = args.get("max_steps").and_then(|v| v.as_u64()).map(|n| n as usize).unwrap_or(20);
+            let seed = args.get("seed").and_then(|v| v.as_u64()).unwrap_or(0x517cc1b727220a95);
+            let res = crate::stateful::verify_machine(root, id, sequences, max_steps, seed)?;
+            Ok(serde_json::to_string(&res)?)
+        }
+        _ => bail!("invalid lab_stateful action '{action}'"),
+    }
+}
+
+fn handle_redteam_tool(root: &Path, args: &Value) -> Result<String> {
+    require_lab(root)?;
+    let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
+    match action {
+        "generate" => {
+            let name = args.get("name").and_then(|v| v.as_str()).unwrap_or("redteam");
+            let count = args.get("count").and_then(|v| v.as_u64()).map(|n| n as usize).unwrap_or(40);
+            let seed = args.get("seed").and_then(|v| v.as_u64()).unwrap_or(0x517cc1b727220a95);
+            let res = crate::redteam::generate_redteam_matrix(root, name, count, seed)?;
+            Ok(serde_json::to_string(&res)?)
+        }
+        "evaluate" => {
+            let cases: Vec<crate::redteam::RedTeamCase> = match args.get("cases") {
+                Some(v) if !v.is_null() => serde_json::from_value(v.clone())?,
+                _ => vec![],
+            };
+            let cases_file = args.get("cases_file").and_then(|v| v.as_str());
+            let command = args.get("command").and_then(|v| v.as_str());
+            let timeout_ms = args.get("timeout_ms").and_then(|v| v.as_u64()).unwrap_or(10_000);
+            let res = crate::redteam::evaluate_redteam(root, cases, cases_file, command, timeout_ms)?;
+            Ok(serde_json::to_string(&res)?)
+        }
+        "audit_text" => {
+            let response = args.get("response").and_then(|v| v.as_str()).unwrap_or("");
+            let case = crate::redteam::RedTeamCase {
+                id: "audit_text".into(),
+                category: args.get("category").and_then(|v| v.as_str()).unwrap_or("all").to_string(),
+                prompt: args.get("prompt").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                context: args.get("context").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                response: Some(response.to_string()),
+                required_keys: string_vec(args.get("required_keys")),
+                forbidden_terms: string_vec(args.get("forbidden_terms")),
+                required_terms: string_vec(args.get("required_terms")),
+                forbidden_pronouns: string_vec(args.get("forbidden_pronouns")),
+            };
+            let violations = crate::redteam::audit_single_response(root, &case, response);
+            let status = if violations.is_empty() { "PASS" } else { "FAIL" };
+            Ok(json!({ "status": status, "violations": violations }).to_string())
+        }
+        _ => bail!("invalid lab_redteam action '{action}'"),
+    }
+}
+
+fn handle_openapi_tool(root: &Path, args: &Value) -> Result<String> {
+    require_lab(root)?;
+    let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
+    let spec = args.get("spec").and_then(|v| v.as_str()).unwrap_or("");
+    if spec.trim().is_empty() {
+        bail!("lab_openapi requires 'spec'");
+    }
+    match action {
+        "inspect" => {
+            let res = crate::openapi::inspect_openapi(root, spec)?;
+            Ok(serde_json::to_string(&res)?)
+        }
+        "generate" => {
+            let name = args.get("name").and_then(|v| v.as_str()).unwrap_or("api");
+            let max_cases = args.get("max_cases").and_then(|v| v.as_u64()).map(|n| n as usize).unwrap_or(50);
+            let seed = args.get("seed").and_then(|v| v.as_u64()).unwrap_or(0x517cc1b727220a95);
+            let res = crate::openapi::generate_openapi_corpus(root, spec, name, max_cases, seed)?;
+            Ok(serde_json::to_string(&res)?)
+        }
+        "fuzz" => {
+            let base_url = args.get("base_url").and_then(|v| v.as_str()).unwrap_or("");
+            if base_url.trim().is_empty() {
+                bail!("lab_openapi fuzz requires 'base_url'");
+            }
+            let max_cases = args.get("max_cases").and_then(|v| v.as_u64()).map(|n| n as usize).unwrap_or(30);
+            let timeout_ms = args.get("timeout_ms").and_then(|v| v.as_u64()).unwrap_or(5_000);
+            let seed = args.get("seed").and_then(|v| v.as_u64()).unwrap_or(0x517cc1b727220a95);
+            let res = crate::openapi::fuzz_openapi_live(root, spec, base_url, max_cases, timeout_ms, seed)?;
+            Ok(serde_json::to_string(&res)?)
+        }
+        _ => bail!("invalid lab_openapi action '{action}'"),
     }
 }
 
@@ -2206,12 +2408,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mcp_defines_14_tools_and_enforces_requirement_lifecycle_and_scope() {
+    fn mcp_defines_19_tools_and_enforces_requirement_lifecycle_and_scope() {
         let defs = tool_definitions();
         let arr = defs.as_array().unwrap();
-        assert_eq!(arr.len(), 16);
+        assert_eq!(arr.len(), 19);
         let names: Vec<&str> = arr.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for req_tool in ["lab_glossary", "lab_requirement", "lab_entity_family", "lab_corpus", "lab_contract", "lab_mutate"] {
+        for req_tool in [
+            "lab_glossary",
+            "lab_requirement",
+            "lab_entity_family",
+            "lab_corpus",
+            "lab_contract",
+            "lab_mutate",
+            "lab_stateful",
+            "lab_redteam",
+            "lab_openapi",
+        ] {
             assert!(names.contains(&req_tool), "missing {req_tool}");
         }
 

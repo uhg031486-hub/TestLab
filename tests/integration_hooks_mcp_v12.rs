@@ -99,8 +99,8 @@ fn run_hook_cmd(subcmd: &str, host: &str, payload: &Value) -> Value {
 }
 
 #[test]
-fn mcp_stdio_lists_and_dispatches_all_14_tools_with_error_handling() {
-    let guard = TempDirGuard::new("all_14_tools");
+fn mcp_stdio_lists_and_dispatches_all_19_tools_with_error_handling() {
+    let guard = TempDirGuard::new("all_19_tools");
     let root = guard.path().to_string_lossy().to_string();
 
     let expected_tools = [
@@ -120,6 +120,9 @@ fn mcp_stdio_lists_and_dispatches_all_14_tools_with_error_handling() {
         "lab_corpus",
         "lab_contract",
         "lab_mutate",
+        "lab_stateful",
+        "lab_redteam",
+        "lab_openapi",
     ];
 
     let reqs = vec![
@@ -146,7 +149,7 @@ fn mcp_stdio_lists_and_dispatches_all_14_tools_with_error_handling() {
     assert_eq!(replies[0]["result"]["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
 
     let tools = replies[1]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 16, "expected 16 MCP tools in v1.5.0");
+    assert_eq!(tools.len(), 19, "expected 19 MCP tools in v1.6.0");
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     for tool_name in expected_tools {
         assert!(names.contains(&tool_name), "missing MCP tool {tool_name}");

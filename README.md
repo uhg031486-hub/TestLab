@@ -8,7 +8,7 @@
 [![Release](https://img.shields.io/github/v/tag/uhg031486-hub/TestLab?label=version&color=blue)](https://github.com/uhg031486-hub/TestLab/tags)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/built%20with-Rust-orange.svg)](Cargo.toml)
-[![MCP Tools](https://img.shields.io/badge/MCP-16%20tools-purple.svg)](#16-mcp-tools)
+[![MCP Tools](https://img.shields.io/badge/MCP-19%20tools-purple.svg)](#19-mcp-tools)
 [![Domain Adapters](https://img.shields.io/badge/adapters-26%20domains-teal.svg)](#26-shipped-domain-adapters-adaptersjson)
 
 ![TestLab Demo](assets/demo.gif)
@@ -73,7 +73,15 @@ Every tight feedback loop in TestLab is engineered to **keep context small** and
 | **Post-Test Optimization Engine** | Agent stops the moment tests turn green, leaving slow or sloppy code behind. | On `PASS`, TestLab flags `PERF_REGRESSION` (`>35%` slowdown), `THROUGHPUT_DROP` (`>30%`), and concrete hotspots (`.iterrows()`, `.apply(..., axis=1)`, sequential `await` in loops, `SELECT *`, uncached `Regex::new()`, `waitForTimeout()`), deduplicating domain hints so it never spams context. |
 | **Entity A → B Guard & Terminology Memory** | Same bug recurs across sibling entities, triggering 5–10 extra debug turns. | Fixes convert into reusable `lab_entity_family` invariants (explicit + implicit siblings via `lab_glossary`), catching regressions on the first `lab_run`. |
 
-### What's New in v1.5.0 — Mutation Testing & Industrial Naughty Strings
+### What's New in v1.6.0 — Stateful Fuzzing, AI/RAG Red-Team, OpenAPI Fuzzer & Real-Bug Replay
+
+- **Stateful Model-Based Fuzzing (`lab_stateful` / `testlab cli stateful`)**: Inspired by `Hypothesis`'s `RuleBasedStateMachine`. Runs randomized ordered action sequences in parallel (`rayon`) against pre-compiled guards/updates/invariants with built-in presets (`trading_order`, `ecommerce_cart`, `wallet_ledger`), deterministic **delta-shrinking** to minimal reproducer traces, frozen `.testlab/corpus/stateful_*_repro.jsonl`, and `DEAD_ACTION` warnings.
+- **AI/RAG Red-Team & Regression Matrix (`lab_redteam` / `testlab cli redteam`)**: Inspired by `promptfoo` and `deepeval`. Pure-Rust deterministic scoring across 5 categories (`prompt_injection`, `schema_drift`, `hallucination_guard`, `terminology_consistency`, `pronoun_consistency`), wired directly into `.testlab/glossary.json` negative traps and the 79-entry `NAUGHTY_STRINGS` bank. Supports `generate`, `evaluate` (inline/JSONL/live command), and single-shot `audit_text`.
+- **OpenAPI JSON/YAML Auto-Fuzzer (`lab_openapi` / `testlab cli openapi`)**: Inspired by `schemathesis`. Parses `openapi.json` and `openapi.yaml` specs, generates boundary/negative/missing-required/`NAUGHTY_STRINGS` HTTP corpora, and fuzzes live HTTP endpoints via `ureq` to catch `5xx` crashes, invalid JSON bodies, timeouts, and `429`s (Docker/DB services stay cleanly outside the binary via `oracle_command`).
+- **Real-Bug Replay Benchmark (`benchmarks/real_bug_replay.py`)**: Standalone red→green benchmark suite outside the product binary covering 5 realistic defects (off-by-one mutation, double-refund stateful trace, RAG pronoun/hallucination/trap regression, live HTTP 500→400 OpenAPI replay, and `pytest.param(..., marks=skipif)` bypass).
+- **Hardened Anti-Cheat**: Closed `pytest.param(..., marks=pytest.mark.skipif/skip/xfail)` bypasses while preserving legitimate platform `@pytest.mark.skipif` decorators, and added tamper guards for `.testlab/state_machines.json`.
+
+### Earlier in v1.5.0 — Mutation Testing & Industrial Naughty Strings
 
 - **Safe Pure-Rust Mutation Testing (`lab_mutate` / `testlab cli mutate`)**: Inspired by `stryker-js`, `cargo-mutants`, and `mutmut`. Injects targeted logic faults (`rel_op`: `>=`/`>`, `<=`/`<`, `==`/`!=`; `bool_op`: `&&`/`||`; `arith_op`: `+`/`-`, `*`/`/`; `bool_lit`: `true`/`false`) outside comments, strings, imports, and tests — runs your test suite with per-mutant timeouts, detects surviving weak tests (`WEAK_TESTS` + mutation score %), and **guarantees byte-identical restoration via RAII `Drop` guard + SHA-256 verification**.
 - **Curated Industrial Naughty Strings Bank (`lab_corpus`)**: Inspired by `minimaxir/big-list-of-naughty-strings`. Ships **79 curated attack & edge-case strings** built directly into `VariantAxis::Extreme` (empty/invisible/ZWJ, bidi/RTL overrides, NFD/Cyrillic/Greek/fullwidth/Zalgo/CJK/emoji, reserved JS/Python keywords, numeric overflows, XSS/SQLi/SSTI, Windows device names `CON`/`NUL`/`COM1`, SSRF/punycode, CSV/JSON/shell traps).
@@ -87,7 +95,7 @@ Every tight feedback loop in TestLab is engineered to **keep context small** and
 
 ---
 
-## Core Capabilities (v1.5.0)
+## Core Capabilities (v1.6.0)
 
 ### 1. User Terminology & Requirement Traceability (`lab_glossary`, `lab_requirement`)
 - Records domain terminology explained by the user (`source: "user"` takes priority) so AI stops misclassifying project data.

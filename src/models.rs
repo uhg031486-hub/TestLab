@@ -19,6 +19,7 @@ pub const GLOSSARY_FILE: &str = "glossary.json";
 pub const REQUIREMENTS_FILE: &str = "requirements.json";
 pub const FAMILIES_FILE: &str = "entity_families.json";
 pub const CONTRACTS_FILE: &str = "contracts.json";
+pub const STATE_MACHINES_FILE: &str = "state_machines.json";
 
 fn default_wildcard() -> String {
     "*".to_string()

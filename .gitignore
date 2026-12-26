@@ -5,3 +5,5 @@ rust-toolchain.toml
 .testlab/research_cache.json
 .testlab/corpus/*.jsonl
 *.tmp.*
+__pycache__/
+*.pyc

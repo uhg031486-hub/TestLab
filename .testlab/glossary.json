@@ -21,8 +21,8 @@
       ],
       "domain": "generic-cli",
       "source": "adapter:generic-cli",
-      "created_at": "2026-12-26T19:40:14.892428800Z",
-      "updated_at": "2026-12-26T19:40:14.892428900Z"
+      "created_at": "2026-12-26T19:56:36.365529100Z",
+      "updated_at": "2026-12-26T19:56:36.365529300Z"
     },
     {
       "term": "sigpipe_broken_pipe_handling",
@@ -44,8 +44,8 @@
       ],
       "domain": "generic-cli",
       "source": "adapter:generic-cli",
-      "created_at": "2026-12-26T19:40:14.892432200Z",
-      "updated_at": "2026-12-26T19:40:14.892432300Z"
+      "created_at": "2026-12-26T19:56:36.365536200Z",
+      "updated_at": "2026-12-26T19:56:36.365536300Z"
     },
     {
       "term": "utf8_bom_stripping",
@@ -67,8 +67,8 @@
       ],
       "domain": "generic-cli",
       "source": "adapter:generic-cli",
-      "created_at": "2026-12-26T19:40:14.892433600Z",
-      "updated_at": "2026-12-26T19:40:14.892433600Z"
+      "created_at": "2026-12-26T19:56:36.365537700Z",
+      "updated_at": "2026-12-26T19:56:36.365537700Z"
     },
     {
       "term": "end_of_options_separator",
@@ -90,8 +90,8 @@
       ],
       "domain": "generic-cli",
       "source": "adapter:generic-cli",
-      "created_at": "2026-12-26T19:40:14.892435400Z",
-      "updated_at": "2026-12-26T19:40:14.892435400Z"
+      "created_at": "2026-12-26T19:56:36.365539600Z",
+      "updated_at": "2026-12-26T19:56:36.365539600Z"
     },
     {
       "term": "osstring_non_utf8_arg",
@@ -113,8 +113,8 @@
       ],
       "domain": "generic-cli",
       "source": "adapter:generic-cli",
-      "created_at": "2026-12-26T19:40:14.892437100Z",
-      "updated_at": "2026-12-26T19:40:14.892437100Z"
+      "created_at": "2026-12-26T19:56:36.365541300Z",
+      "updated_at": "2026-12-26T19:56:36.365541300Z"
     }
   ]
 }

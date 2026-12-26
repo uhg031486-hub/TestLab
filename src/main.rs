@@ -132,6 +132,107 @@ enum CliSub {
         #[arg(long, default_value_t = false)]
         dry_run: bool,
     },
+    /// Stateful Model-Based Fuzzing (ordered action traces + shrinking)
+    Stateful {
+        #[command(subcommand)]
+        sub: StatefulCmd,
+    },
+    /// AI/RAG Red-Team & Regression Matrix
+    Redteam {
+        #[command(subcommand)]
+        sub: RedteamCmd,
+    },
+    /// OpenAPI JSON/YAML Auto-Fuzzer
+    Openapi {
+        #[command(subcommand)]
+        sub: OpenapiCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum StatefulCmd {
+    Preset {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        name: String,
+    },
+    List {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+    },
+    Verify {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        id: String,
+        #[arg(long, default_value_t = 500)]
+        sequences: u64,
+        #[arg(long, default_value_t = 20)]
+        max_steps: usize,
+        #[arg(long, default_value_t = 0x517cc1b727220a95)]
+        seed: u64,
+    },
+}
+
+#[derive(Subcommand)]
+enum RedteamCmd {
+    Generate {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long, default_value = "redteam")]
+        name: String,
+        #[arg(long, default_value_t = 40)]
+        count: usize,
+        #[arg(long, default_value_t = 0x517cc1b727220a95)]
+        seed: u64,
+    },
+    Evaluate {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long = "cases-file")]
+        cases_file: String,
+        #[arg(long = "cmd")]
+        command: Option<String>,
+        #[arg(long, default_value_t = 10_000)]
+        timeout_ms: u64,
+    },
+}
+
+#[derive(Subcommand)]
+enum OpenapiCmd {
+    Inspect {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        spec: String,
+    },
+    Generate {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        spec: String,
+        #[arg(long, default_value = "api")]
+        name: String,
+        #[arg(long, default_value_t = 50)]
+        max_cases: usize,
+        #[arg(long, default_value_t = 0x517cc1b727220a95)]
+        seed: u64,
+    },
+    Fuzz {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        spec: String,
+        #[arg(long = "base-url")]
+        base_url: String,
+        #[arg(long, default_value_t = 30)]
+        max_cases: usize,
+        #[arg(long, default_value_t = 5_000)]
+        timeout_ms: u64,
+        #[arg(long, default_value_t = 0x517cc1b727220a95)]
+        seed: u64,
+    },
 }
 
 #[derive(Subcommand)]
@@ -911,6 +1012,71 @@ fn main() -> Result<()> {
                 let v: Value = serde_json::from_str(&raw)?;
                 println!("{}", serde_json::to_string_pretty(&v)?);
                 if v.get("status").and_then(|s| s.as_str()) == Some("WEAK_TESTS") {
+                    std::process::exit(1);
+                }
+                Ok(())
+            }
+            CliSub::Stateful { sub } => {
+                let (check_pass, args) = match sub {
+                    StatefulCmd::Preset { path, name } => (
+                        false,
+                        json!({ "path": path.to_string_lossy(), "action": "preset", "preset": name }),
+                    ),
+                    StatefulCmd::List { path } => (
+                        false,
+                        json!({ "path": path.to_string_lossy(), "action": "list" }),
+                    ),
+                    StatefulCmd::Verify { path, id, sequences, max_steps, seed } => (
+                        true,
+                        json!({ "path": path.to_string_lossy(), "action": "verify", "id": id, "sequences": sequences, "max_steps": max_steps, "seed": seed }),
+                    ),
+                };
+                let raw = dispatch_tool("lab_stateful", &args)?;
+                let v: Value = serde_json::from_str(&raw)?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
+                if check_pass && v.get("status").and_then(|s| s.as_str()) != Some("PASS") {
+                    std::process::exit(1);
+                }
+                Ok(())
+            }
+            CliSub::Redteam { sub } => {
+                let (check_pass, args) = match sub {
+                    RedteamCmd::Generate { path, name, count, seed } => (
+                        false,
+                        json!({ "path": path.to_string_lossy(), "action": "generate", "name": name, "count": count, "seed": seed }),
+                    ),
+                    RedteamCmd::Evaluate { path, cases_file, command, timeout_ms } => (
+                        true,
+                        json!({ "path": path.to_string_lossy(), "action": "evaluate", "cases_file": cases_file, "command": command, "timeout_ms": timeout_ms }),
+                    ),
+                };
+                let raw = dispatch_tool("lab_redteam", &args)?;
+                let v: Value = serde_json::from_str(&raw)?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
+                if check_pass && v.get("status").and_then(|s| s.as_str()) != Some("PASS") {
+                    std::process::exit(1);
+                }
+                Ok(())
+            }
+            CliSub::Openapi { sub } => {
+                let (check_pass, args) = match sub {
+                    OpenapiCmd::Inspect { path, spec } => (
+                        false,
+                        json!({ "path": path.to_string_lossy(), "action": "inspect", "spec": spec }),
+                    ),
+                    OpenapiCmd::Generate { path, spec, name, max_cases, seed } => (
+                        false,
+                        json!({ "path": path.to_string_lossy(), "action": "generate", "spec": spec, "name": name, "max_cases": max_cases, "seed": seed }),
+                    ),
+                    OpenapiCmd::Fuzz { path, spec, base_url, max_cases, timeout_ms, seed } => (
+                        true,
+                        json!({ "path": path.to_string_lossy(), "action": "fuzz", "spec": spec, "base_url": base_url, "max_cases": max_cases, "timeout_ms": timeout_ms, "seed": seed }),
+                    ),
+                };
+                let raw = dispatch_tool("lab_openapi", &args)?;
+                let v: Value = serde_json::from_str(&raw)?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
+                if check_pass && v.get("status").and_then(|s| s.as_str()) != Some("PASS") {
                     std::process::exit(1);
                 }
                 Ok(())

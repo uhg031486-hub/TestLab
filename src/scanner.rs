@@ -36,13 +36,13 @@ fn cheat_rules() -> &'static [CheatRule] {
             CheatRule {
                 name: "skip_python",
                 regex: Regex::new(
-                    r"@pytest\.mark\.(?:skip|xfail)\b|@unittest\.skip\b|@unittest\.expectedFailure\b|\.skipTest\s*\(",
+                    r"\bpytest\.mark\.(?:skip|xfail)\b|@unittest\.skip\b|@unittest\.expectedFailure\b|\.skipTest\s*\(",
                 )
                 .unwrap(),
             },
             CheatRule {
                 name: "skipif_python",
-                regex: Regex::new(r"@pytest\.mark\.skipif\b").unwrap(),
+                regex: Regex::new(r"\bpytest\.mark\.skipif\b").unwrap(),
             },
             CheatRule {
                 name: "skip_pytest_call",
@@ -114,6 +114,9 @@ fn cheat_rules() -> &'static [CheatRule] {
 }
 
 fn is_exempt_conditional_skipif(line: &str) -> bool {
+    if line.contains("marks=") || line.contains("marks =") || line.contains("pytest.param(") {
+        return false;
+    }
     static SKIPIF_ARGS_RE: OnceLock<Regex> = OnceLock::new();
     static REASON_RE: OnceLock<Regex> = OnceLock::new();
     let args_re = SKIPIF_ARGS_RE
