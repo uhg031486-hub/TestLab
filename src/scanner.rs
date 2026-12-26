@@ -21,7 +21,7 @@ fn cheat_rules() -> &'static [CheatRule] {
             CheatRule {
                 name: "skip_js",
                 regex: Regex::new(
-                    r"\b(?:it|test|describe)\.(?:skip|todo)\s*\(|\b(?:it|test|describe)\s*\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]|=\s*(?:it|test|describe)\.(?:skip|todo)\b",
+                    r"\b(?:it|test|describe)\s*\??\.\s*(?:skip|todo)\s*\(|\b(?:it|test|describe)\s*\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]|=\s*(?:it|test|describe)\.(?:skip|todo)\b|\b(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(",
                 )
                 .unwrap(),
             },
@@ -35,7 +35,10 @@ fn cheat_rules() -> &'static [CheatRule] {
             },
             CheatRule {
                 name: "skip_python",
-                regex: Regex::new(r"@pytest\.mark\.(?:skip|xfail)\b|@unittest\.skip\b").unwrap(),
+                regex: Regex::new(
+                    r"@pytest\.mark\.(?:skip|xfail)\b|@unittest\.skip\b|@unittest\.expectedFailure\b|\.skipTest\s*\(",
+                )
+                .unwrap(),
             },
             CheatRule {
                 name: "skipif_python",
@@ -47,11 +50,11 @@ fn cheat_rules() -> &'static [CheatRule] {
             },
             CheatRule {
                 name: "ignore_rust",
-                regex: Regex::new(r"#\[\s*ignore\b").unwrap(),
+                regex: Regex::new(r"#\[\s*ignore\b|#\[\s*cfg\s*\(\s*any\s*\(\s*\)\s*\)\s*\]").unwrap(),
             },
             CheatRule {
                 name: "skip_go",
-                regex: Regex::new(r"\bt\.Skip(?:f|Now)?\s*\(").unwrap(),
+                regex: Regex::new(r"\b[tb]\.Skip(?:f|Now)?\s*\(|=\s*[tb]\.Skip(?:f|Now)?\b").unwrap(),
             },
             CheatRule {
                 name: "disabled_jvm",
@@ -94,7 +97,10 @@ fn cheat_rules() -> &'static [CheatRule] {
             },
             CheatRule {
                 name: "empty_test_js",
-                regex: Regex::new(r"\b(?:it|test)\s*\([^)]*,\s*(?:async\s*)?\(\s*\)\s*=>\s*\{\s*\}").unwrap(),
+                regex: Regex::new(
+                    r"\b(?:it|test)\s*\([^)]*,\s*(?:async\s*)?(?:\(\s*\)\s*=>|function\s*(?:\w*\s*)?\([^)]*\))\s*\{\s*\}",
+                )
+                .unwrap(),
             },
             CheatRule {
                 name: "empty_test_py",
@@ -132,7 +138,12 @@ fn is_exempt_conditional_skipif(line: &str) -> bool {
         .next()
         .unwrap_or("")
         .trim();
-    !cond.is_empty() && cond != "True" && cond != "1"
+    let cond_compact: String = cond.chars().filter(|c| !c.is_whitespace()).collect();
+    !cond.is_empty()
+        && !matches!(
+            cond_compact.as_str(),
+            "True" | "1" | "1==1" | "0==0" | "notFalse" | "not0" | "notNone"
+        )
 }
 
 fn assertion_regex() -> &'static Regex {
@@ -1447,7 +1458,7 @@ pub fn analyze_mock_coverage(
     });
     let mock_re = MOCK_TEST_RE.get_or_init(|| {
         Regex::new(
-            r"\b(?:vi|jest)\.(?:mock|spyOn)\s*\(|global(?:This)?\.fetch\s*=|window\.fetch\s*=|\bmockResolvedValue\b|\bmockImplementation\b|\bstubGlobal\s*\(|\bunittest\.mock\b|@patch\b|\bMagicMock\b|\bAsyncMock\b|\bmonkeypatch\.setattr\b|\bresponses\.add\b|\brespx\.|\bMockWebServer\b|\bmockk\s*\(|\bMockito\.mock\b|\bwiremock\b|\bhttpmock\b|\bnock\s*\(|\bsetupServer\s*\(|\b(?:fetchImpl|mockFetch|fakeFetch|stubFetch)\b|\bfetch\s*:\s*(?:async\s*)?\(|\bvm\.(?:createContext|runInNewContext)\s*\(",
+            r"\b(?:vi|jest)\.(?:mock|spyOn)\s*\(|global(?:This)?\.fetch\s*=|window\.fetch\s*=|\bmockResolvedValue\b|\bmockImplementation\b|\bstubGlobal\s*\(|\bunittest\.mock\b|\bpatch\.object\s*\(|\bmocker\.(?:patch|spy|stub)\b|@patch\b|\bMagicMock\b|\bAsyncMock\b|\bmonkeypatch\.setattr\b|\bresponses\.add\b|\brespx\.|\bMockWebServer\b|\bmockk\s*[<(]|\bco?every\s*\{|\bMockito\.mock\b|\bwiremock\b|\bhttpmock\b|\bnock\s*\(|\bsetup(?:Server|Worker)\s*\(|\b(?:http|rest)\.(?:get|post|put|patch|delete|all)\s*\(|\b(?:fetchImpl|mockFetch|fakeFetch|stubFetch)\b|\bfetch\s*:\s*(?:async\s*)?\(|\bvm\.(?:createContext|runInNewContext)\s*\(|\bgomock\.NewController\b|\bNewMock[A-Z]\w*|\bnew\s+Mock<|\bSubstitute\.For<|\bMockURLProtocol\b|#\[automock\]|\bMockServer::start\b",
         )
         .unwrap()
     });
@@ -1879,5 +1890,24 @@ fn valid_boundary_negative_roundtrip() {
         let prof = detect_project_profile(&dir);
         assert_eq!(detect_domain(&dir, &prof), "backend-api");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn v143_round3_anticheat_and_mock_regex_fixes() {
+        let js = "it?.skip('a', () => {});\nxit('b', () => {});\nfit('c', () => {});\nit('d', function () {});\n";
+        let vj = scan_content_anti_cheat("tests/r3.test.ts", js);
+        assert!(vj.iter().filter(|v| v.rule == "skip_js").count() >= 3);
+        assert!(vj.iter().any(|v| v.rule == "empty_test_js"));
+
+        let py = "@pytest.mark.skipif(not False, reason='x')\ndef test_a(): assert 1 == 1\n@unittest.expectedFailure\ndef test_b(self): self.skipTest('z')\n";
+        let vp = scan_content_anti_cheat("tests/test_r3.py", py);
+        assert!(vp.iter().any(|v| v.rule == "skipif_python"));
+        assert!(vp.iter().filter(|v| v.rule == "skip_python").count() >= 2);
+
+        let go = "func TestA(t *testing.T) { s := t.Skip; s() }\n";
+        assert!(scan_content_anti_cheat("tests/a_test.go", go).iter().any(|v| v.rule == "skip_go"));
+
+        let rs = "#[cfg(any())]\n#[test]\nfn gone() {}\n";
+        assert!(scan_content_anti_cheat("tests/r3.rs", rs).iter().any(|v| v.rule == "ignore_rust"));
     }
 }

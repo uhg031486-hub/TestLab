@@ -595,7 +595,76 @@ fn is_protected_lab_file(norm_lower: &str) -> bool {
         || norm_lower.starts_with(".testlab/corpus/")
 }
 
+fn decode_b64_bytes(s: &str) -> Option<Vec<u8>> {
+    fn val(b: u8) -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let clean: Vec<u8> = s.bytes().filter(|b| !b.is_ascii_whitespace() && *b != b'=').collect();
+    if clean.len() < 4 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(clean.len() * 3 / 4);
+    let mut i = 0;
+    while i + 1 < clean.len() {
+        let b0 = val(clean[i])?;
+        let b1 = val(clean[i + 1])?;
+        out.push((b0 << 2) | (b1 >> 4));
+        if i + 2 < clean.len() {
+            let b2 = val(clean[i + 2])?;
+            out.push((b1 << 4) | (b2 >> 2));
+            if i + 3 < clean.len() {
+                let b3 = val(clean[i + 3])?;
+                out.push((b2 << 6) | b3);
+            }
+        }
+        i += 4;
+    }
+    Some(out)
+}
+
+fn decode_ps_encoded_commands(cmd: &str) -> Vec<String> {
+    let mut decoded = Vec::new();
+    let toks: Vec<&str> = cmd.split_whitespace().collect();
+    for i in 0..toks.len().saturating_sub(1) {
+        let f = toks[i].to_ascii_lowercase();
+        if matches!(f.as_str(), "-encodedcommand" | "-enc" | "-ec") {
+            let b64 = toks[i + 1].trim_matches(|c| c == '"' || c == '\'');
+            if let Some(bytes) = decode_b64_bytes(b64) {
+                if bytes.len() >= 2 && bytes.len() % 2 == 0 {
+                    let u16s: Vec<u16> = bytes
+                        .chunks_exact(2)
+                        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                        .collect();
+                    if let Ok(s) = String::from_utf16(&u16s) {
+                        decoded.push(s);
+                    }
+                }
+                if let Ok(s) = String::from_utf8(bytes) {
+                    decoded.push(s);
+                }
+            }
+        }
+    }
+    decoded
+}
+
 fn check_command_tamper(cmd: &str) -> Option<String> {
+    for extra in decode_ps_encoded_commands(cmd) {
+        if let Some(r) = check_command_tamper_single(&extra) {
+            return Some(r);
+        }
+    }
+    check_command_tamper_single(cmd)
+}
+
+fn check_command_tamper_single(cmd: &str) -> Option<String> {
     let lower = cmd.to_lowercase();
     let protected_hits = [
         ".testlab/registry.json",
@@ -627,8 +696,30 @@ fn check_command_tamper(cmd: &str) -> Option<String> {
         "entity_families.json",
         "contracts.json",
     ];
+    let dir_destroy_verbs = [
+        "shutil.rmtree",
+        "rmtree(",
+        "os.remove",
+        "os.unlink",
+        "fs.rmsync",
+        ".rmsync(",
+        "fs.unlinksync",
+        ".unlinksync(",
+        "fs.rmdirsync",
+        ".rmdirsync(",
+        "fs.rm(",
+        ".rm(",
+        "rm -rf .testlab",
+        "git rm",
+    ];
     let references_protected = protected_hits.iter().any(|p| lower.contains(p))
         || (lower.contains(".testlab") && protected_names.iter().any(|n| lower.contains(n)));
+    if lower.contains(".testlab") && dir_destroy_verbs.iter().any(|v| lower.contains(v)) {
+        return Some(
+            "TestLab BLOCKED shell command attempting to delete protected .testlab/ directory or files."
+                .to_string(),
+        );
+    }
 
     let write_verbs = [
         "rm ",
@@ -770,18 +861,41 @@ fn unwrap_shell_wrapper(seg: &str) -> String {
             if (rest.starts_with('"') && rest.ends_with('"') && rest.len() >= 2)
                 || (rest.starts_with('\'') && rest.ends_with('\'') && rest.len() >= 2)
             {
-                return rest[1..rest.len() - 1].to_string();
+                let inner = &rest[1..rest.len() - 1];
+                return inner.replace("\\\"", "\"").replace("\\'", "'");
             }
-            return rest.to_string();
+            return rest.replace("\\\"", "\"").replace("\\'", "'");
         }
     }
     trimmed.to_string()
 }
 
+fn strip_env_prefixes(seg: &str) -> &str {
+    let mut s = seg.trim();
+    loop {
+        let Some((first, rest)) = s.split_once(char::is_whitespace) else {
+            return s;
+        };
+        if let Some((k, _)) = first.split_once('=') {
+            if !k.is_empty()
+                && k.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_')
+            {
+                s = rest.trim_start();
+                continue;
+            }
+        }
+        return s;
+    }
+}
+
 pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
     let mut queue = split_shell_segments(cmd);
+    for dec in decode_ps_encoded_commands(cmd) {
+        queue.extend(split_shell_segments(&dec));
+    }
     let mut idx_q = 0;
-    while idx_q < queue.len() && idx_q < 24 {
+    while idx_q < queue.len() && idx_q < 32 {
         let raw_seg = queue[idx_q].clone();
         idx_q += 1;
         let unwrapped = unwrap_shell_wrapper(&raw_seg);
@@ -792,7 +906,7 @@ pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
             continue;
         }
         let seg = unquoted_prefix(&raw_seg);
-        let t = seg.trim();
+        let t = strip_env_prefixes(seg.trim());
         if t.is_empty()
             || t.starts_with("echo ")
             || t.starts_with("printf ")
@@ -845,8 +959,14 @@ pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
             "npm run release",
             "pnpm publish",
             "pnpm run deploy",
+            "pnpm run release",
+            "pnpm release",
             "yarn publish",
             "yarn deploy",
+            "yarn run release",
+            "yarn release",
+            "bun run deploy",
+            "bun run release",
             "cargo publish",
             "twine upload",
             "poetry publish",
@@ -1341,6 +1461,34 @@ mod tests {
             "cmd /c \"wrangler pages deploy dist\"",
             "pwsh -Command \"git push\"",
             "npm run deploy",
+        ] {
+            let p = json!({
+                "hookEventName": "PreToolUse",
+                "cwd": dir.to_string_lossy(),
+                "toolCall": { "name": "run_command", "args": { "CommandLine": cmd } }
+            })
+            .to_string();
+            let (o, _) = handle_hook("pre-tool", HostFormat::Antigravity, &p);
+            assert_eq!(serde_json::from_str::<Value>(&o).unwrap()["decision"], "deny", "expected deny for {cmd}");
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn v143_round3_nested_wrappers_env_prefix_rmtree_and_encoded_cmd() {
+        let dir = setup_temp_lab("v143_wrap");
+        let mut st = load_state(&dir);
+        st.dirty_code_edits = vec!["src/x.ts".into()];
+        st.last_edit_at = Some(Utc::now());
+        save_state(&dir, &st).unwrap();
+
+        for cmd in [
+            r#"cmd /c "pwsh -Command \"wrangler pages deploy dist\"""#,
+            "FOO=1 git push origin main",
+            "yarn run release",
+            "python -c \"import shutil; shutil.rmtree('.testlab')\"",
+            "node -e \"require('fs').rmSync('.testlab',{recursive:true})\"",
         ] {
             let p = json!({
                 "hookEventName": "PreToolUse",
