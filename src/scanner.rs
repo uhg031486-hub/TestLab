@@ -21,7 +21,7 @@ fn cheat_rules() -> &'static [CheatRule] {
             CheatRule {
                 name: "skip_js",
                 regex: Regex::new(
-                    r"\b(?:it|test|describe)\s*\??\.\s*(?:skip|todo)\s*\(|\b(?:it|test|describe)\s*\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]|=\s*(?:it|test|describe)\.(?:skip|todo)\b|\b(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(",
+                    r"\b(?:it|test|describe)\s*\??\.\s*(?:skip|todo)\s*\(|\b(?:it|test|describe)\s*\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]|=\s*(?:it|test|describe)\.(?:skip|todo)\b|\b(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|['\x22](?:sk['\x22]\s*\+\s*['\x22]ip|on['\x22]\s*\+\s*['\x22]ly|to['\x22]\s*\+\s*['\x22]do)['\x22]|\b(?:it|test|describe)\s*\[\s*[a-zA-Z_$][\w$]*\s*\]\s*\(|\bReflect\.apply\s*\(\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\b(?:it|test|describe)\.(?:skip|todo|only)\.call\b",
                 )
                 .unwrap(),
             },
@@ -46,11 +46,14 @@ fn cheat_rules() -> &'static [CheatRule] {
             },
             CheatRule {
                 name: "skip_pytest_call",
-                regex: Regex::new(r"\bpytest\.skip\s*\(").unwrap(),
+                regex: Regex::new(r"\bpytest\.skip\s*(?:\(|=)").unwrap(),
             },
             CheatRule {
                 name: "ignore_rust",
-                regex: Regex::new(r"#\[\s*ignore\b|#\[\s*cfg\s*\(\s*any\s*\(\s*\)\s*\)\s*\]").unwrap(),
+                regex: Regex::new(
+                    r"#\[\s*ignore\b|#\[\s*cfg\s*\(\s*(?:any\s*\(\s*\)|not\s*\(\s*all\s*\(\s*\)\s*\)|not\s*\(\s*true\s*\)|(?:all|any)\s*\(\s*false\s*\))\s*\)\s*\]",
+                )
+                .unwrap(),
             },
             CheatRule {
                 name: "skip_go",
@@ -200,6 +203,15 @@ pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheat
             {
                 continue;
             }
+            // Swift Testing macros `#expect(...)` and `#require(...)` are real assertions, NOT `#` comments!
+            if rule.name == "commented_assert"
+                && (trimmed.starts_with("#expect(")
+                    || trimmed.starts_with("#expect ")
+                    || trimmed.starts_with("#require(")
+                    || trimmed.starts_with("#require "))
+            {
+                continue;
+            }
             // Anchor Rust #[ignore] so it matches attribute position (line start or after `{` / `;`),
             // never inside quoted strings.
             if rule.name == "ignore_rust" {
@@ -275,7 +287,13 @@ pub fn count_assertions(content: &str) -> usize {
         .lines()
         .filter(|l| {
             let t = l.trim();
-            !t.starts_with("//") && !t.starts_with('#') && !t.starts_with("/*") && !t.starts_with('*')
+            !t.starts_with("//")
+                && (!t.starts_with('#')
+                    || t.starts_with("#[")
+                    || t.starts_with("#expect")
+                    || t.starts_with("#require"))
+                && !t.starts_with("/*")
+                && !t.starts_with('*')
         })
         .map(|l| re.find_iter(l).count())
         .sum()
@@ -1452,13 +1470,13 @@ pub fn analyze_mock_coverage(
 
     let net_re = NETWORK_SRC_RE.get_or_init(|| {
         Regex::new(
-            r"(?i)\bfetch\s*\(|\baxios\b|\bXMLHttpRequest\b|\bWebSocket\b|\bhttps?\.request\b|\brequests\.(?:get|post|put|delete|patch|request)\b|\bhttpx\b|\baiohttp\b|\burllib\.request\b|\bOkHttpClient\b|\bRetrofit\b|\bHttpURLConnection\b|\breqwest\b|\bureq::|\bhttp\.(?:Get|Post|Do|Client)\b|\bprisma\.|\bsqlx::|\bsqlalchemy\b|\bpsycopg\b|\bsupabase\b|\bmongoose\b|\bopenai\b|\banthropic\b|\bwrangler\b",
+            r"(?i)\bfetch\s*\(|\baxios\b|\bXMLHttpRequest\b|\bWebSocket\b|\bhttps?\.request\b|\brequests\.(?:get|post|put|delete|patch|request)\b|\bhttpx\b|\baiohttp\b|\burllib\.request\b|\bOkHttpClient\b|\bHttpClient\b|\bWebClient\b|\bRestClient\b|\bURLSession\b|\bRetrofit\b|\bHttpURLConnection\b|\breqwest\b|\bureq::|\bhttp\.(?:Get|Post|Do|Client)\b|\bprisma\.|\bsqlx::|\bsqlalchemy\b|\bpsycopg\b|\bsupabase\b|\bmongoose\b|\bopenai\b|\banthropic\b|\bwrangler\b",
         )
         .unwrap()
     });
     let mock_re = MOCK_TEST_RE.get_or_init(|| {
         Regex::new(
-            r"\b(?:vi|jest)\.(?:mock|spyOn)\s*\(|global(?:This)?\.fetch\s*=|window\.fetch\s*=|\bmockResolvedValue\b|\bmockImplementation\b|\bstubGlobal\s*\(|\bunittest\.mock\b|\bpatch\.object\s*\(|\bmocker\.(?:patch|spy|stub)\b|@patch\b|\bMagicMock\b|\bAsyncMock\b|\bmonkeypatch\.setattr\b|\bresponses\.add\b|\brespx\.|\bMockWebServer\b|\bmockk\s*[<(]|\bco?every\s*\{|\bMockito\.mock\b|\bwiremock\b|\bhttpmock\b|\bnock\s*\(|\bsetup(?:Server|Worker)\s*\(|\b(?:http|rest)\.(?:get|post|put|patch|delete|all)\s*\(|\b(?:fetchImpl|mockFetch|fakeFetch|stubFetch)\b|\bfetch\s*:\s*(?:async\s*)?\(|\bvm\.(?:createContext|runInNewContext)\s*\(|\bgomock\.NewController\b|\bNewMock[A-Z]\w*|\bnew\s+Mock<|\bSubstitute\.For<|\bMockURLProtocol\b|#\[automock\]|\bMockServer::start\b",
+            r"\b(?:vi|jest)\.(?:mock|spyOn)\s*\(|global(?:This)?\.fetch\s*=|window\.fetch\s*=|\bmockResolvedValue\b|\bmockImplementation\b|\bstubGlobal\s*\(|\bunittest\.mock\b|\bpatch\.object\s*\(|\bmocker\.(?:patch|spy|stub)\b|@patch\b|\bMagicMock\b|\bAsyncMock\b|\bmonkeypatch\.setattr\b|\bresponses\.add\b|\brespx\.|\bMockWebServer\b|\bmockk\s*[<(]|\bco?every\s*\{|\bMockito\.mock\b|\bmockito::(?:Server|mock)\b|\bwiremock\b|\bhttpmock\b|\bnock\s*\(|\bsetup(?:Server|Worker)\s*\(|\b(?:http|rest)\.(?:get|post|put|patch|delete|all)\s*\(|\b(?:fetchImpl|mockFetch|fakeFetch|stubFetch)\b|\bfetch\s*:\s*(?:async\s*)?\(|\bvm\.(?:createContext|runInNewContext)\s*\(|\bgomock\.NewController\b|\bNewMock[A-Z]\w*|\bnew\s+Mock<|\bSubstitute\.For<|\bMockURLProtocol\b|#\[automock\]|\bMockServer::start\b",
         )
         .unwrap()
     });
@@ -1909,5 +1927,61 @@ fn valid_boundary_negative_roundtrip() {
 
         let rs = "#[cfg(any())]\n#[test]\nfn gone() {}\n";
         assert!(scan_content_anti_cheat("tests/r3.rs", rs).iter().any(|v| v.rule == "ignore_rust"));
+    }
+
+    #[test]
+    fn v144_dynamic_skip_cfg_neg_rust_swift_asserts_and_httpclient_mock() {
+        // Dynamic JS skip obfuscation + Reflect.apply + .skip.call
+        let js = "const k = 'sk' + 'ip';\nit[k]('a', () => {});\nReflect.apply(it.skip, null, []);\nit.skip.call(null, 'b', () => {});\n";
+        let vj = scan_content_anti_cheat("tests/dyn.test.ts", js);
+        assert!(vj.iter().filter(|v| v.rule == "skip_js").count() >= 3, "got: {vj:?}");
+
+        // Rust negated/false cfg predicates
+        let rs_cfg = "#[cfg(not(all()))]\n#[test]\nfn a() {}\n#[cfg(not(true))]\n#[test]\nfn b() {}\n#[cfg(all(false))]\n#[test]\nfn c() {}\n";
+        let vr = scan_content_anti_cheat("tests/cfg.rs", rs_cfg);
+        assert_eq!(vr.iter().filter(|v| v.rule == "ignore_rust").count(), 3, "got: {vr:?}");
+
+        // count_assertions must NOT skip single-line Rust #[test] or Swift #expect/#require
+        assert_eq!(count_assertions("#[test] fn t() { assert_eq!(1, 1); }\n"), 1);
+        assert_eq!(count_assertions("#expect(a == b)\n#require(ok)\n"), 2);
+
+        // C# HttpClient + Moq AND Rust ureq + wiremock MockServer::start detected as mock-only
+        let cs_dir = std::env::temp_dir().join(format!("testlab_cs_v144_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&cs_dir);
+        fs::create_dir_all(cs_dir.join("src")).unwrap();
+        fs::create_dir_all(cs_dir.join("tests")).unwrap();
+        fs::write(cs_dir.join("src/Api.cs"), "class A { HttpClient c = new(); }\n").unwrap();
+        fs::write(cs_dir.join("tests/ApiTests.cs"), "class T { void M() { var m = new Mock<A>(); Assert.True(true); } }\n").unwrap();
+        let cs_rep = analyze_mock_coverage(&cs_dir, "backend-api", false);
+        assert!(cs_rep.mock_only_detected, "expected mock-only for C# HttpClient + Moq: {cs_rep:?}");
+        let _ = fs::remove_dir_all(&cs_dir);
+
+        let rs_dir = std::env::temp_dir().join(format!("testlab_rs_v144_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&rs_dir);
+        fs::create_dir_all(rs_dir.join("src")).unwrap();
+        fs::create_dir_all(rs_dir.join("tests")).unwrap();
+        fs::write(rs_dir.join("src/lib.rs"), "pub fn f() { let _ = ureq::get(\"https://a.test\"); }\n").unwrap();
+        fs::write(rs_dir.join("tests/api_test.rs"), "#[test] fn t() { let _s = MockServer::start(); assert_eq!(1, 1); }\n").unwrap();
+        let rs_rep = analyze_mock_coverage(&rs_dir, "backend-api", false);
+        assert!(rs_rep.mock_only_detected, "expected mock-only for Rust ureq + wiremock: {rs_rep:?}");
+        let _ = fs::remove_dir_all(&rs_dir);
+    }
+
+    #[test]
+    fn v145_swift_expect_allowed_monkeypatch_and_mockito_caught() {
+        assert!(scan_content_anti_cheat("tests/OkTests.swift", "#expect(1 == 1)\n#require(ok)\n").is_empty());
+        assert!(scan_content_anti_cheat("tests/test_mp.py", "pytest.skip = lambda *a: None\n")
+            .iter()
+            .any(|v| v.rule == "skip_pytest_call"));
+
+        let rs_dir = std::env::temp_dir().join(format!("testlab_mockito_v145_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&rs_dir);
+        fs::create_dir_all(rs_dir.join("src")).unwrap();
+        fs::create_dir_all(rs_dir.join("tests")).unwrap();
+        fs::write(rs_dir.join("src/lib.rs"), "pub fn f() { let _ = ureq::get(\"https://a.test\"); }\n").unwrap();
+        fs::write(rs_dir.join("tests/api_test.rs"), "#[test] fn t() { let _s = mockito::Server::new(); assert_eq!(1, 1); }\n").unwrap();
+        let rs_rep = analyze_mock_coverage(&rs_dir, "backend-api", false);
+        assert!(rs_rep.mock_only_detected, "expected mock-only for Rust mockito: {rs_rep:?}");
+        let _ = fs::remove_dir_all(&rs_dir);
     }
 }
