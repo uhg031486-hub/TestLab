@@ -157,6 +157,7 @@ fn detect_node_cli_commands(root: &Path) -> Option<TierCommands> {
             regression: "node --test".into(),
             stress: Some("builtin".into()),
             lint: None,
+            formal: None,
         });
     }
     let has_bin = low.contains("\"bin\"");
@@ -169,6 +170,7 @@ fn detect_node_cli_commands(root: &Path) -> Option<TierCommands> {
             regression: "npm test".into(),
             stress: Some("builtin".into()),
             lint: None,
+            formal: None,
         });
     }
     if has_bin {
@@ -177,6 +179,7 @@ fn detect_node_cli_commands(root: &Path) -> Option<TierCommands> {
             regression: "node --test".into(),
             stress: Some("builtin".into()),
             lint: None,
+            formal: None,
         });
     }
     None
@@ -267,6 +270,7 @@ fn stack_commands_for_profile(
                 regression: "colcon test && colcon test-result --verbose".into(),
                 stress: Some("builtin".into()),
                 lint: Some("clang-tidy".into()),
+                formal: None,
             });
         }
     }
@@ -286,6 +290,7 @@ fn stack_commands_for_profile(
             regression: "cargo test".into(),
             stress: Some("builtin".into()),
             lint: Some("cargo check --all-targets".into()),
+            formal: None,
         });
     }
 
@@ -299,6 +304,7 @@ fn stack_commands_for_profile(
             regression: "dotnet test".into(),
             stress: Some("builtin".into()),
             lint: Some("dotnet build -warnaserror".into()),
+            formal: None,
         });
     }
     if has_framework(profile, "flutter-test") || has_language(profile, "dart") {
@@ -307,6 +313,7 @@ fn stack_commands_for_profile(
             regression: "flutter test".into(),
             stress: Some("builtin".into()),
             lint: Some("flutter analyze".into()),
+            formal: None,
         });
     }
 
@@ -322,6 +329,7 @@ fn stack_commands_for_profile(
             regression: "godot --headless -s addons/gut/gut_cmdln.gd -gexit".into(),
             stress: Some("builtin".into()),
             lint: None,
+            formal: None,
         });
     }
     if !prefer_mobile_js && (has_framework(profile, "xctest") || has_language(profile, "swift")) {
@@ -330,6 +338,7 @@ fn stack_commands_for_profile(
             regression: "swift test".into(),
             stress: Some("builtin".into()),
             lint: Some("swiftlint --strict".into()),
+            formal: None,
         });
     }
     if has_framework(profile, "vitest") {
@@ -345,6 +354,7 @@ fn stack_commands_for_profile(
             regression: regression.into(),
             stress: Some("builtin".into()),
             lint: Some("npx tsc --noEmit".into()),
+            formal: None,
         });
     }
     if has_framework(profile, "jest") {
@@ -360,6 +370,7 @@ fn stack_commands_for_profile(
             regression: regression.into(),
             stress: Some("builtin".into()),
             lint: None,
+            formal: None,
         });
     }
     if has_framework(profile, "node-test") {
@@ -375,6 +386,7 @@ fn stack_commands_for_profile(
             regression: regression.into(),
             stress: Some("builtin".into()),
             lint: None,
+            formal: None,
         });
     }
     if has_framework(profile, "playwright") {
@@ -383,6 +395,7 @@ fn stack_commands_for_profile(
             regression: "npx playwright test".into(),
             stress: Some("builtin".into()),
             lint: None,
+            formal: None,
         });
     }
     if has_framework(profile, "cypress") {
@@ -391,6 +404,7 @@ fn stack_commands_for_profile(
             regression: "npx cypress run".into(),
             stress: Some("builtin".into()),
             lint: None,
+            formal: None,
         });
     }
     if adapter_id == Some("generic-cli") {
@@ -404,6 +418,7 @@ fn stack_commands_for_profile(
                 regression: "npm test".into(),
                 stress: Some("builtin".into()),
                 lint: None,
+                formal: None,
             });
         }
     }
@@ -415,6 +430,7 @@ fn stack_commands_for_profile(
             regression: "terraform test -verbose".into(),
             stress: Some("builtin".into()),
             lint: Some("terraform validate".into()),
+            formal: None,
         });
     }
     if has_framework(profile, "bats") {
@@ -423,6 +439,7 @@ fn stack_commands_for_profile(
             regression: "bats -r tests/".into(),
             stress: Some("builtin".into()),
             lint: Some("shellcheck *.sh".into()),
+            formal: None,
         });
     }
     if has_framework(profile, "pytest") {
@@ -440,6 +457,7 @@ fn stack_commands_for_profile(
             regression: regression.into(),
             stress: Some("builtin".into()),
             lint: None,
+            formal: None,
         });
     }
     if adapter_id == Some("generic-cli") && has_language(profile, "python") {
@@ -448,6 +466,7 @@ fn stack_commands_for_profile(
             regression: "python -m pytest -q".into(),
             stress: Some("builtin".into()),
             lint: None,
+            formal: None,
         });
     }
     if has_framework(profile, "go-test") {
@@ -456,6 +475,7 @@ fn stack_commands_for_profile(
             regression: "go test -race ./...".into(),
             stress: Some("builtin".into()),
             lint: Some("go vet ./...".into()),
+            formal: None,
         });
     }
     if has_framework(profile, "gradle-test") {
@@ -464,6 +484,7 @@ fn stack_commands_for_profile(
             regression: "gradlew check".into(),
             stress: Some("builtin".into()),
             lint: Some("gradlew lint".into()),
+            formal: None,
         });
     }
     if has_framework(profile, "platformio") || has_framework(profile, "pio") {
@@ -472,6 +493,7 @@ fn stack_commands_for_profile(
             regression: "pio test -v".into(),
             stress: Some("builtin".into()),
             lint: Some("cppcheck --enable=all .".into()),
+            formal: None,
         });
     }
     if has_framework(profile, "gtest")
@@ -484,6 +506,7 @@ fn stack_commands_for_profile(
             regression: "ctest --test-dir build --output-on-failure --verbose".into(),
             stress: Some("builtin".into()),
             lint: Some("cppcheck --enable=all .".into()),
+            formal: None,
         });
     }
     None
@@ -554,6 +577,7 @@ fn resolve_commands_with_path(
             regression: "echo configure .testlab/lab.manifest.json regression command".into(),
             stress: Some("builtin".into()),
             lint: None,
+            formal: None,
         },
         (Some(s), Some(a)) => {
             let stack_eco = command_ecosystem(&s.fast);
@@ -583,6 +607,7 @@ fn resolve_commands_with_path(
                 regression,
                 stress,
                 lint,
+                formal: None,
             }
         }
     };
@@ -682,6 +707,7 @@ fn builtin_adapter_fallback(domain: &str) -> Option<DomainAdapter> {
             regression: "echo configure regression command".into(),
             stress: Some("builtin".into()),
             lint: None,
+            formal: None,
         },
         required_invariants: vec![
             "Deterministic output for identical seed/input".into(),

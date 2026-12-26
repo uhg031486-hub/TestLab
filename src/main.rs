@@ -104,6 +104,69 @@ enum CliSub {
         #[command(subcommand)]
         sub: CorpusCmd,
     },
+    /// Design-by-Contract (requires/ensures) and formal verification tier
+    Contract {
+        #[command(subcommand)]
+        sub: ContractCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum ContractCmd {
+    Register {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        id: String,
+        #[arg(long = "symbol")]
+        target_symbol: String,
+        #[arg(long = "scope", default_value = "*")]
+        module_scope: String,
+        #[arg(long)]
+        lang: Option<String>,
+        #[arg(long = "params-json")]
+        params_json: Option<String>,
+        #[arg(long = "req")]
+        requires: Vec<String>,
+        #[arg(long = "ens")]
+        ensures: Vec<String>,
+        #[arg(long = "result-expr")]
+        result_expr: Option<String>,
+        #[arg(long = "formal-cmd")]
+        formal_command: Option<String>,
+    },
+    List {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+    },
+    Verify {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long, default_value_t = 50_000)]
+        variants: u64,
+        #[arg(long, default_value_t = 0x517cc1b727220a95)]
+        seed: u64,
+        #[arg(long)]
+        command: Option<String>,
+    },
+    Prove {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        id: String,
+        #[arg(long)]
+        tool: Option<String>,
+    },
+    Scaffold {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        id: String,
+        #[arg(long)]
+        lang: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -355,6 +418,7 @@ fn main() -> Result<()> {
                     "regression" => RunTier::Regression,
                     "stress" => RunTier::Stress,
                     "failed_only" => RunTier::FailedOnly,
+                    "formal" => RunTier::Formal,
                     _ => RunTier::Fast,
                 };
                 let summary = execute_run(&path, t, None, variants)?;
@@ -677,6 +741,92 @@ fn main() -> Result<()> {
                 let v: Value = serde_json::from_str(&raw)?;
                 println!("{}", serde_json::to_string_pretty(&v)?);
                 if is_fuzz && v.get("status").and_then(|s| s.as_str()) != Some("PASS") {
+                    std::process::exit(1);
+                }
+                Ok(())
+            }
+            CliSub::Contract { sub } => {
+                let (check_pass, args) = match sub {
+                    ContractCmd::Register {
+                        path,
+                        id,
+                        target_symbol,
+                        module_scope,
+                        lang,
+                        params_json,
+                        requires,
+                        ensures,
+                        result_expr,
+                        formal_command,
+                    } => {
+                        let params: Value = match params_json {
+                            Some(s) => serde_json::from_str(&s)?,
+                            None => json!([]),
+                        };
+                        (
+                            false,
+                            json!({
+                                "path": path.to_string_lossy(),
+                                "action": "register",
+                                "id": id,
+                                "target_symbol": target_symbol,
+                                "module_scope": module_scope,
+                                "language": lang,
+                                "params": params,
+                                "requires": requires,
+                                "ensures": ensures,
+                                "result_expr": result_expr,
+                                "formal_command": formal_command,
+                            }),
+                        )
+                    }
+                    ContractCmd::List { path } => (
+                        false,
+                        json!({
+                            "path": path.to_string_lossy(),
+                            "action": "list",
+                        }),
+                    ),
+                    ContractCmd::Verify {
+                        path,
+                        id,
+                        variants,
+                        seed,
+                        command,
+                    } => (
+                        true,
+                        json!({
+                            "path": path.to_string_lossy(),
+                            "action": "verify",
+                            "id": id,
+                            "variants": variants,
+                            "seed": seed,
+                            "command": command,
+                        }),
+                    ),
+                    ContractCmd::Prove { path, id, tool } => (
+                        false,
+                        json!({
+                            "path": path.to_string_lossy(),
+                            "action": "prove",
+                            "id": id,
+                            "tool": tool,
+                        }),
+                    ),
+                    ContractCmd::Scaffold { path, id, lang } => (
+                        false,
+                        json!({
+                            "path": path.to_string_lossy(),
+                            "action": "scaffold",
+                            "id": id,
+                            "language": lang,
+                        }),
+                    ),
+                };
+                let raw = dispatch_tool("lab_contract", &args)?;
+                let v: Value = serde_json::from_str(&raw)?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
+                if check_pass && v.get("status").and_then(|s| s.as_str()) != Some("PASS") {
                     std::process::exit(1);
                 }
                 Ok(())

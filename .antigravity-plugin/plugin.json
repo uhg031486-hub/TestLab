@@ -1,7 +1,7 @@
 {
   "name": "testlab",
   "displayName": "TestLab",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "description": "Agent-agnostic Rust testing laboratory with 14 MCP tools, 26 domain adapters, domain glossary & requirement traceability, cross-entity invariant family guards, bounded horizontal-variant corpus fuzzing, sub-10ms anti-cheat hooks, and persistent regression memory.",
   "suggestedPrompts": [
     "Initialize TestLab and seed the domain glossary before writing code",

@@ -1,9 +1,9 @@
 use crate::models::{
-    AuditEntry, CorpusEntry, DomainRubric, EntityFamilyStore, GlossaryStore, LabCheckpoint,
-    LabManifest, Registry, RequirementsStore, SessionState, TestCaseRecord, ARCHIVE_FILE,
-    AUDIT_LOG_FILE, CHECKPOINT_FILE, CORPUS_DIR, DOMAIN_RUBRIC_FILE, FAMILIES_FILE,
-    GLOSSARY_FILE, INVARIANTS_FILE, LAB_DIR, LAST_RUN_LOG_FILE, MANIFEST_FILE, REGISTRY_FILE,
-    REQUIREMENTS_FILE, RESEARCH_CACHE_FILE, RESEARCH_NOTES_FILE, STATE_FILE,
+    AuditEntry, CorpusEntry, ContractsStore, DomainRubric, EntityFamilyStore, GlossaryStore,
+    LabCheckpoint, LabManifest, Registry, RequirementsStore, SessionState, TestCaseRecord,
+    ARCHIVE_FILE, AUDIT_LOG_FILE, CHECKPOINT_FILE, CONTRACTS_FILE, CORPUS_DIR, DOMAIN_RUBRIC_FILE,
+    FAMILIES_FILE, GLOSSARY_FILE, INVARIANTS_FILE, LAB_DIR, LAST_RUN_LOG_FILE, MANIFEST_FILE,
+    REGISTRY_FILE, REQUIREMENTS_FILE, RESEARCH_CACHE_FILE, RESEARCH_NOTES_FILE, STATE_FILE,
 };
 use anyhow::{Context, Result};
 use chrono::Utc;
@@ -252,6 +252,25 @@ pub fn load_entity_families(project_root: &Path) -> EntityFamilyStore {
 pub fn save_entity_families(project_root: &Path, store: &EntityFamilyStore) -> Result<()> {
     ensure_lab_dirs(project_root)?;
     atomic_write_json(&lab_root(project_root).join(FAMILIES_FILE), store)
+}
+
+pub fn load_contracts(project_root: &Path) -> ContractsStore {
+    let p = lab_root(project_root).join(CONTRACTS_FILE);
+    if !p.is_file() {
+        return ContractsStore {
+            schema_version: 1,
+            contracts: Vec::new(),
+        };
+    }
+    read_json(&p).unwrap_or_else(|_| ContractsStore {
+        schema_version: 1,
+        contracts: Vec::new(),
+    })
+}
+
+pub fn save_contracts(project_root: &Path, store: &ContractsStore) -> Result<()> {
+    ensure_lab_dirs(project_root)?;
+    atomic_write_json(&lab_root(project_root).join(CONTRACTS_FILE), store)
 }
 
 pub fn open_corpus_writer(path: &Path) -> Result<BufWriter<fs::File>> {

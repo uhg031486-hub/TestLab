@@ -18,6 +18,7 @@ pub const CORPUS_DIR: &str = "corpus";
 pub const GLOSSARY_FILE: &str = "glossary.json";
 pub const REQUIREMENTS_FILE: &str = "requirements.json";
 pub const FAMILIES_FILE: &str = "entity_families.json";
+pub const CONTRACTS_FILE: &str = "contracts.json";
 
 fn default_wildcard() -> String {
     "*".to_string()
@@ -89,6 +90,7 @@ pub enum RunTier {
     Regression,
     Stress,
     FailedOnly,
+    Formal,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -97,6 +99,8 @@ pub struct TierCommands {
     pub regression: String,
     pub stress: Option<String>,
     pub lint: Option<String>,
+    #[serde(default)]
+    pub formal: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -570,4 +574,96 @@ pub struct ResearchResult {
     pub providers_used: Vec<String>,
     pub items: Vec<ResearchItem>,
     pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ContractInputType {
+    Int {
+        min: i64,
+        max: i64,
+    },
+    Float {
+        min: f64,
+        max: f64,
+    },
+    Bool,
+    String {
+        #[serde(default)]
+        min_len: usize,
+        #[serde(default = "default_str_max")]
+        max_len: usize,
+    },
+}
+
+fn default_str_max() -> usize {
+    32
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContractParam {
+    pub name: String,
+    #[serde(flatten)]
+    pub param_type: ContractInputType,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ContractStatus {
+    #[default]
+    Draft,
+    BoundedVerified,
+    SmtProven,
+    Falsified,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContractSample {
+    pub inputs: serde_json::Value,
+    pub result: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContractSpec {
+    pub id: String,
+    pub target_symbol: String,
+    #[serde(default = "default_wildcard")]
+    pub module_scope: String,
+    #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default)]
+    pub params: Vec<ContractParam>,
+    #[serde(default)]
+    pub requires: Vec<String>,
+    #[serde(default)]
+    pub ensures: Vec<String>,
+    /// Optional pure reference/model expression computing `result` from `params`
+    #[serde(default)]
+    pub result_expr: Option<String>,
+    /// Optional explicit sample traces (inputs -> result)
+    #[serde(default)]
+    pub samples: Vec<ContractSample>,
+    /// Optional external verification command (receives TESTLAB_CONTRACT_BATCH_FILE)
+    #[serde(default)]
+    pub formal_command: Option<String>,
+    #[serde(default)]
+    pub requirement_ids: Vec<String>,
+    #[serde(default)]
+    pub status: ContractStatus,
+    #[serde(default)]
+    pub last_checked_variants: u64,
+    #[serde(default)]
+    pub last_counterexample: Option<serde_json::Value>,
+    #[serde(default = "Utc::now")]
+    pub created_at: DateTime<Utc>,
+    #[serde(default = "Utc::now")]
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ContractsStore {
+    #[serde(default)]
+    pub schema_version: u32,
+    #[serde(default)]
+    pub contracts: Vec<ContractSpec>,
 }

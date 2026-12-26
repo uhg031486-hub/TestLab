@@ -1,4 +1,5 @@
 pub mod adapters;
+pub mod contracts;
 pub mod families;
 pub mod glossary;
 pub mod hook;

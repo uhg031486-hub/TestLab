@@ -4,8 +4,8 @@
   "domain": "generic-cli",
   "mode": "enforce",
   "brownfield": true,
-  "created_at": "2026-12-26T08:52:11.335704600Z",
-  "updated_at": "2026-12-26T08:52:11.335704800Z",
+  "created_at": "2026-12-26T09:37:49.966727500Z",
+  "updated_at": "2026-12-26T09:37:49.966727600Z",
   "profile": {
     "languages": [
       "rust",
@@ -14,22 +14,23 @@
     "test_frameworks": [
       "cargo-test"
     ],
-    "source_files": 16,
-    "source_loc": 11803,
-    "test_files": 6
+    "source_files": 17,
+    "source_loc": 13911,
+    "test_files": 7
   },
   "commands": {
     "fast": "cargo test --lib",
     "regression": "cargo test",
     "stress": "builtin",
-    "lint": "cargo check --all-targets"
+    "lint": "cargo check --all-targets",
+    "formal": null
   },
   "ratchet": {
     "level": 3,
     "min_facets": 4,
     "min_variants_per_case": 8,
-    "min_locked_cases": 6,
-    "min_assertions_total": 135,
+    "min_locked_cases": 7,
+    "min_assertions_total": 149,
     "min_variants_executed": 100000,
     "peak_passed": 0
   }

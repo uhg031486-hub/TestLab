@@ -8,7 +8,7 @@
 [![Release](https://img.shields.io/github/v/tag/uhg031486-hub/TestLab?label=version&color=blue)](https://github.com/uhg031486-hub/TestLab/tags)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/built%20with-Rust-orange.svg)](Cargo.toml)
-[![MCP Tools](https://img.shields.io/badge/MCP-14%20tools-purple.svg)](#14-mcp-tools)
+[![MCP Tools](https://img.shields.io/badge/MCP-15%20tools-purple.svg)](#15-mcp-tools)
 [![Domain Adapters](https://img.shields.io/badge/adapters-26%20domains-teal.svg)](#26-shipped-domain-adapters-adaptersjson)
 
 ![TestLab Demo](assets/demo.gif)
@@ -102,9 +102,15 @@ Every tight feedback loop in TestLab is engineered to **keep context small** and
 - When entering an unfamiliar domain without a local search tool, TestLab queries `TESTLAB_SEARXNG_URL` / `TAVILY_API_KEY` / `BRAVE_API_KEY` if configured, falling back to zero-key DuckDuckGo Lite + GitHub Search API + local cache.
 - `lab_save_domain_rubric` enforces an **Evidence Gate** (`>= 3` invariants, `>= 3` hazards, `oracle_command`, `min_variants >= 1000`, and `>= 2` `research_sources` unless `proprietary_offline: true`).
 
+### 6. Design-by-Contract (`requires`/`ensures`) & Formal Tier (`lab_contract`, `tier: "formal"`)
+- Define preconditions (`requires`) and postconditions (`ensures`) on critical functions — checked safely in pure Rust (bounded recursion, `NaN`/div-by-zero traps).
+- Rejects impossible/vacuous preconditions (`VACUOUS_CONTRACT`), verifies critical boundaries + parallel `rayon` variants, auto-shrinks counterexamples, and freezes them into `.testlab/corpus/`.
+- Connects directly to real SMT/model-checking solvers via `prove`: **`Kani`** (Rust) and **`CrossHair + Z3`** (Python). When a solver is absent locally, TestLab honestly reports `TOOL_NOT_INSTALLED` and runs the `bounded_exhaustive` fallback (never claiming `smt_proven` falsely).
+- Generates ready-to-run Rust (`#[kani::proof]`), Python (`pre:`/`post:`), or TypeScript harnesses via `scaffold`.
+
 ---
 
-## 14 MCP Tools
+## 15 MCP Tools
 
 | Category | Tool | Purpose |
 | :--- | :--- | :--- |
@@ -112,14 +118,15 @@ Every tight feedback loop in TestLab is engineered to **keep context small** and
 | | `lab_memory_query` | Scoped, low-token recall of locked cases, invariants, and checkpoint (`brief: true` default) |
 | | `lab_checkpoint` | `save` / `load` / `clear` compact working-state handoff across `/compact` |
 | **Tests & Integrity** | `lab_register_case` | Register test after Anti-Cheat + Multi-Faceted Variant Matrix checks |
-| | `lab_run` | Tiered test runner (`fast`, `regression`, `stress`, `failed_only`) with Delta-Only JSON |
+| | `lab_run` | Tiered test runner (`fast`, `regression`, `stress`, `failed_only`, `formal`) with Delta-Only JSON |
 | | `lab_stress` | Parallel `rayon` deterministic invariant stress engine + external `TESTLAB_METRICS` support |
 | | `lab_audit_integrity` | Verify SHA-256 locks and scan test files for anti-cheat patterns |
 | | `lab_supersede_case` | Autonomous Ratchet Gate to replace obsolete locked tests and archive to `archive.jsonl` |
-| **Companion (v1.2)** | `lab_glossary` | Store, classify, and enforce user domain terms (Unicode/NFD/homoglyph/trap-safe) |
+| **Companion (v1.2–v1.3)** | `lab_glossary` | Store, classify, and enforce user domain terms (Unicode/NFD/homoglyph/trap-safe) |
 | | `lab_requirement` | Register, link, and verify requirements against real passing test runs |
 | | `lab_entity_family` | Turn bug discoveries into cross-entity invariant checks (Entity A → Entity B) |
 | | `lab_corpus` | Generate, inspect, and stream-fuzz bounded 6-axis `.jsonl` variant corpora |
+| | `lab_contract` | Design-by-Contract (`requires`/`ensures`), vacuous check, bounded prover, Kani/CrossHair & scaffold |
 | **Domain Discovery** | `lab_research` | Built-in hybrid web/GitHub search engine with local caching |
 | | `lab_save_domain_rubric` | Evidence-gated custom rubric saver for new or proprietary domains |
 

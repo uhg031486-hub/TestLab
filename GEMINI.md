@@ -5,6 +5,6 @@ Build the testing laboratory **before** writing product code. Follow `AGENTS.md`
 - **New project**: Run `lab_init` before writing line 1 of product code.
 - **Before editing**: Call `lab_memory_query` (`brief: true`) for your `target_files`.
 - **Never cheat**: Do not edit `.testlab/` state files directly or add `.skip` / `#[ignore]` / empty tests / commented assertions.
-- **Cross-entity & terminology discipline**: Record user-explained terms via `lab_glossary`, requirements via `lab_requirement`, and bug invariants via `lab_entity_family` so fixes on Entity A protect sibling Entity B.
+- **Cross-entity & terminology discipline**: Record user-explained terms via `lab_glossary`, requirements via `lab_requirement`, bug invariants via `lab_entity_family`, and critical `requires`/`ensures` contracts via `lab_contract` (`tier: "formal"`).
 - **Verify & compact safely**: Run `lab_run` before claiming completion (`builtin` stress alone does not clear dirty edits), and save `lab_checkpoint` before `/compact`.
 - **Output discipline**: Report real pass/fail metrics from `lab_run` / `lab_audit_integrity` — never guess.

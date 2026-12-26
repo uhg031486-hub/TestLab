@@ -185,12 +185,12 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_run",
-            "description": "Run tests by tier (fast, regression, stress, failed_only) with BLAKE3 cache skipping and Delta-Only compact JSON output (~30 tokens on PASS).",
+            "description": "Run tests by tier (fast, regression, stress, failed_only, formal) with BLAKE3 cache skipping and Delta-Only compact JSON output (~35 tokens on PASS).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "path": { "type": "string" },
-                    "tier": { "type": "string", "enum": ["fast", "regression", "stress", "failed_only"] },
+                    "tier": { "type": "string", "enum": ["fast", "regression", "stress", "failed_only", "formal"] },
                     "module_filter": { "type": "string" },
                     "variants": { "type": "integer" }
                 }
@@ -395,6 +395,33 @@ pub fn tool_definitions() -> Value {
                     "timeout_ms": { "type": "integer" },
                     "max_file_bytes": { "type": "integer" },
                     "command": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "lab_contract",
+            "description": "Design-by-Contract (requires/ensures) & Formal Verification tier: register, list, bounded-exhaustive verify (auto-shrink + corpus freeze + vacuous check), prove via Kani/CrossHair+Z3, or scaffold Rust/Python/TypeScript harnesses.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["action"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "action": { "type": "string", "enum": ["register", "list", "verify", "prove", "scaffold"] },
+                    "id": { "type": "string" },
+                    "target_symbol": { "type": "string" },
+                    "module_scope": { "type": "string" },
+                    "language": { "type": "string" },
+                    "params": { "type": "array", "items": { "type": "object" } },
+                    "requires": { "type": "array", "items": { "type": "string" } },
+                    "ensures": { "type": "array", "items": { "type": "string" } },
+                    "result_expr": { "type": "string" },
+                    "samples": { "type": "array", "items": { "type": "object" } },
+                    "formal_command": { "type": "string" },
+                    "requirement_ids": { "type": "array", "items": { "type": "string" } },
+                    "variants": { "type": "integer" },
+                    "seed": { "type": "integer" },
+                    "command": { "type": "string" },
+                    "tool": { "type": "string" }
                 }
             }
         }
@@ -692,6 +719,7 @@ pub fn dispatch_tool(name: &str, args: &Value) -> Result<String> {
                 Some("regression") => RunTier::Regression,
                 Some("stress") => RunTier::Stress,
                 Some("failed_only") => RunTier::FailedOnly,
+                Some("formal") => RunTier::Formal,
                 _ => RunTier::Fast,
             };
             let filter = args.get("module_filter").and_then(|v| v.as_str());
@@ -923,7 +951,123 @@ pub fn dispatch_tool(name: &str, args: &Value) -> Result<String> {
         "lab_requirement" => handle_requirement_tool(&root, args),
         "lab_entity_family" => handle_entity_family_tool(&root, args),
         "lab_corpus" => handle_corpus_tool(&root, args),
+        "lab_contract" => handle_contract_tool(&root, args),
         _ => bail!("Unknown tool: {name}"),
+    }
+}
+
+fn handle_contract_tool(root: &Path, args: &Value) -> Result<String> {
+    require_lab(root)?;
+    let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
+    match action {
+        "register" => {
+            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let target_symbol = args
+                .get("target_symbol")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let module_scope = args
+                .get("module_scope")
+                .and_then(|v| v.as_str())
+                .unwrap_or("*")
+                .to_string();
+            let language = args.get("language").and_then(|v| v.as_str()).map(|s| s.to_string());
+            let params: Vec<crate::models::ContractParam> = match args.get("params") {
+                Some(v) if !v.is_null() => serde_json::from_value(v.clone())
+                    .map_err(|e| anyhow::anyhow!("invalid params schema: {e}"))?,
+                _ => vec![],
+            };
+            let samples: Vec<crate::models::ContractSample> = match args.get("samples") {
+                Some(v) if !v.is_null() => serde_json::from_value(v.clone())
+                    .map_err(|e| anyhow::anyhow!("invalid samples schema: {e}"))?,
+                _ => vec![],
+            };
+            let spec = crate::models::ContractSpec {
+                id,
+                target_symbol,
+                module_scope,
+                language,
+                params,
+                requires: string_vec(args.get("requires")),
+                ensures: string_vec(args.get("ensures")),
+                result_expr: args.get("result_expr").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                samples,
+                formal_command: args.get("formal_command").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                requirement_ids: string_vec(args.get("requirement_ids")),
+                status: crate::models::ContractStatus::Draft,
+                last_checked_variants: 0,
+                last_counterexample: None,
+                created_at: Utc::now(),
+                updated_at: Utc::now(),
+            };
+            let saved = crate::contracts::register_contract(root, spec)?;
+            Ok(json!({
+                "status": "REGISTERED",
+                "id": saved.id,
+                "target_symbol": saved.target_symbol,
+                "requires_count": saved.requires.len(),
+                "ensures_count": saved.ensures.len()
+            })
+            .to_string())
+        }
+        "list" => {
+            let store = crate::storage::load_contracts(root);
+            Ok(serde_json::to_string(&store)?)
+        }
+        "verify" => {
+            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if id.is_empty() {
+                let reports = crate::contracts::verify_all_contracts_quick(
+                    root,
+                    args.get("variants").and_then(|v| v.as_u64()).unwrap_or(20_000),
+                );
+                let ok = reports.iter().all(|r| r.status == "PASS");
+                return Ok(json!({
+                    "status": if ok { "PASS" } else { "FAIL" },
+                    "contracts_checked": reports.len(),
+                    "reports": reports
+                })
+                .to_string());
+            }
+            let variants = args.get("variants").and_then(|v| v.as_u64()).unwrap_or(50_000);
+            let seed = args.get("seed").and_then(|v| v.as_u64()).unwrap_or(0x517cc1b727220a95);
+            let cmd = args.get("command").and_then(|v| v.as_str());
+            let samples_override: Option<Vec<crate::models::ContractSample>> = match args.get("samples") {
+                Some(v) if !v.is_null() => Some(
+                    serde_json::from_value(v.clone())
+                        .map_err(|e| anyhow::anyhow!("invalid samples override: {e}"))?,
+                ),
+                _ => None,
+            };
+            let rep = crate::contracts::verify_contract(root, id, variants, seed, samples_override, cmd)?;
+            Ok(serde_json::to_string(&rep)?)
+        }
+        "prove" => {
+            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if id.is_empty() {
+                bail!("lab_contract prove requires 'id'");
+            }
+            let tool = args.get("tool").and_then(|v| v.as_str());
+            let rep = crate::contracts::prove_contract_formal(root, id, tool)?;
+            Ok(serde_json::to_string(&rep)?)
+        }
+        "scaffold" => {
+            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let store = crate::storage::load_contracts(root);
+            let Some(spec) = store.contracts.iter().find(|c| c.id == id) else {
+                bail!("contract '{id}' not found");
+            };
+            let lang = args
+                .get("language")
+                .and_then(|v| v.as_str())
+                .or(spec.language.as_deref())
+                .unwrap_or("rust");
+            let code = crate::contracts::scaffold_contract(spec, lang);
+            Ok(json!({ "id": spec.id, "language": lang, "harness": code }).to_string())
+        }
+        _ => bail!("invalid lab_contract action '{action}' (expected register, list, verify, prove, scaffold)"),
     }
 }
 
@@ -1916,9 +2060,9 @@ mod tests {
     fn mcp_defines_14_tools_and_enforces_requirement_lifecycle_and_scope() {
         let defs = tool_definitions();
         let arr = defs.as_array().unwrap();
-        assert_eq!(arr.len(), 14);
+        assert_eq!(arr.len(), 15);
         let names: Vec<&str> = arr.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for req_tool in ["lab_glossary", "lab_requirement", "lab_entity_family", "lab_corpus"] {
+        for req_tool in ["lab_glossary", "lab_requirement", "lab_entity_family", "lab_corpus", "lab_contract"] {
             assert!(names.contains(&req_tool), "missing {req_tool}");
         }
 

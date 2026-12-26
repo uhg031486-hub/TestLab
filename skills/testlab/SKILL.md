@@ -3,7 +3,7 @@ name: testlab
 description: Build and enforce a persistent, domain-aware testing laboratory (.testlab/) before coding, with 26 domain adapters, 14 MCP tools, terminology glossary & requirement traceability, cross-entity invariant families, bounded horizontal-variant corpus fuzzing, SHA-256 test locking, and adaptive strictness ratchets. Use when starting a new project, onboarding a legacy repo into TestLab, preventing Entity A -> Entity B regressions, or validating complex domains.
 ---
 
-# TestLab v1.2.1 — Lab-First Engineering Workflow
+# TestLab v1.3.0 — Lab-First Engineering Workflow
 
 TestLab is an agent-agnostic Rust testing laboratory (`testlab.exe`) that prevents context rot, terminology drift, shallow fake-green tests, Entity A -> Entity B sibling regressions, and silent failures across **26 real-world domains**.
 
@@ -57,6 +57,13 @@ Never delete or `.skip` a locked test directly (hooks will deny it). Call **`lab
 ## 9. Post-Test Optimization Loop (`optimization_hints`)
 After tests turn `PASS`, inspect `optimization_hints` returned by `lab_run` / `lab_stress`, optimize cleanly while keeping locked tests green, and re-run to prove speedup.
 
-## 10. Compact-Proof Handoff (`lab_checkpoint`)
+## 10. Design-by-Contract & Formal Verification (`lab_contract`, `tier: "formal"`)
+For critical functions (payments, trading SL/TP, dosing, protocol checksums):
+- Register `requires`/`ensures` contracts via `lab_contract(action: "register", ...)`.
+- Run `verify` (boundary + parallel `rayon` bounded-exhaustive prover; rejects `VACUOUS_CONTRACT`, shrinks counterexamples & freezes to `.testlab/corpus/`).
+- Run `prove` to invoke `Kani` (Rust) or `CrossHair + Z3` (Python). Never claim `smt_proven` if solver reports `TOOL_NOT_INSTALLED`.
+- Run `scaffold` to emit ready-to-run Rust/Python/TypeScript contract harnesses.
+
+## 11. Compact-Proof Handoff (`lab_checkpoint`)
 Before long pauses or `/compact`, call **`lab_checkpoint(action: "save", ...)`** (~150 tokens). `PreInvocation` automatically rehydrates lab status, invariants, glossary/requirement counts, and checkpoint once after compaction.
-- **All 14 MCP Tools**: `lab_init`, `lab_memory_query`, `lab_register_case`, `lab_run`, `lab_stress`, `lab_audit_integrity`, `lab_supersede_case`, `lab_save_domain_rubric`, `lab_research`, `lab_checkpoint`, `lab_glossary`, `lab_requirement`, `lab_entity_family`, `lab_corpus`.
+- **All 15 MCP Tools**: `lab_init`, `lab_memory_query`, `lab_register_case`, `lab_run`, `lab_stress`, `lab_audit_integrity`, `lab_supersede_case`, `lab_save_domain_rubric`, `lab_research`, `lab_checkpoint`, `lab_glossary`, `lab_requirement`, `lab_entity_family`, `lab_corpus`, `lab_contract`.

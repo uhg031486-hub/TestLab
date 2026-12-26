@@ -108,6 +108,7 @@ fn handle_session_start(host: HostFormat, cwd: &Path) -> (String, i32) {
         .filter(|r| r.status == RequirementStatus::Verified)
         .count();
     let fam_count = load_entity_families(&root).families.len();
+    let contracts_count = crate::storage::load_contracts(&root).contracts.len();
 
     // Hard cap <= ~400 tokens summary
     let mut inv_lines = Vec::new();
@@ -122,7 +123,7 @@ fn handle_session_start(host: HostFormat, cwd: &Path) -> (String, i32) {
     };
 
     let msg = format!(
-        "[TestLab Active] domain={} | mode={:?} | level={} | locked={} | peak_passed={} | min_variants={} | terms={} reqs={}/{} families={}\nTop Invariants:\n{}\nRule: Call lab_memory_query before edits, never tamper .testlab/ or skip locked tests, run lab_run before claiming done.",
+        "[TestLab Active] domain={} | mode={:?} | level={} | locked={} | peak_passed={} | min_variants={} | terms={} reqs={}/{} families={} contracts={}\nTop Invariants:\n{}\nRule: Call lab_memory_query before edits, never tamper .testlab/ or skip locked tests, run lab_run before claiming done.",
         manifest.domain,
         manifest.mode,
         manifest.ratchet.level,
@@ -133,6 +134,7 @@ fn handle_session_start(host: HostFormat, cwd: &Path) -> (String, i32) {
         req_verified,
         req_total,
         fam_count,
+        contracts_count,
         inv_block
     );
 
@@ -568,6 +570,7 @@ fn is_protected_lab_file(norm_lower: &str) -> bool {
         || norm_lower.ends_with(".testlab/glossary.json")
         || norm_lower.ends_with(".testlab/requirements.json")
         || norm_lower.ends_with(".testlab/entity_families.json")
+        || norm_lower.ends_with(".testlab/contracts.json")
         || norm_lower.contains("/.testlab/corpus/")
         || norm_lower.starts_with(".testlab/corpus/")
 }
@@ -589,6 +592,8 @@ fn check_command_tamper(cmd: &str) -> Option<String> {
         ".testlab\\requirements.json",
         ".testlab/entity_families.json",
         ".testlab\\entity_families.json",
+        ".testlab/contracts.json",
+        ".testlab\\contracts.json",
         ".testlab/corpus/",
         ".testlab\\corpus\\",
     ];
@@ -600,6 +605,7 @@ fn check_command_tamper(cmd: &str) -> Option<String> {
         "glossary.json",
         "requirements.json",
         "entity_families.json",
+        "contracts.json",
     ];
     let references_protected = protected_hits.iter().any(|p| lower.contains(p))
         || (lower.contains(".testlab") && protected_names.iter().any(|n| lower.contains(n)));

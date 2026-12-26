@@ -118,6 +118,7 @@ fn mcp_stdio_lists_and_dispatches_all_14_tools_with_error_handling() {
         "lab_requirement",
         "lab_entity_family",
         "lab_corpus",
+        "lab_contract",
     ];
 
     let reqs = vec![
@@ -144,7 +145,7 @@ fn mcp_stdio_lists_and_dispatches_all_14_tools_with_error_handling() {
     assert_eq!(replies[0]["result"]["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
 
     let tools = replies[1]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 14, "expected 14 MCP tools in v1.2.0");
+    assert_eq!(tools.len(), 15, "expected 15 MCP tools in v1.3.0");
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     for tool_name in expected_tools {
         assert!(names.contains(&tool_name), "missing MCP tool {tool_name}");

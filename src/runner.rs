@@ -145,6 +145,91 @@ pub fn execute_run(
     }
 
     let start = Instant::now();
+    // Formal Verification / Design-by-Contract tier: runs manifest.commands.formal if configured,
+    // or verifies all registered contracts in .testlab/contracts.json with bounded-exhaustive proving.
+    if tier == RunTier::Formal {
+        if let Some(formal_cmd) = manifest.commands.formal.clone() {
+            if formal_cmd.trim() != "builtin" && !formal_cmd.trim().is_empty() {
+                let out = run_command_capture(
+                    project_root,
+                    &formal_cmd,
+                    &[("TESTLAB_TIER", "formal".to_string())],
+                )?;
+                let duration_ms = start.elapsed().as_millis() as u64;
+                let combined = format!(
+                    "{}\n{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                let log_path = write_last_run_log(project_root, &combined)?;
+                let ok = out.status.success();
+                return Ok(RunSummary {
+                    status: if ok { "PASS".into() } else { "FAIL".into() },
+                    tier,
+                    passed: if ok { 1 } else { 0 },
+                    failed: if ok { 0 } else { 1 },
+                    skipped: 0,
+                    variants_executed: variants_override.unwrap_or(1),
+                    corpus_replayed,
+                    cache_hits: 0,
+                    duration_ms,
+                    ratchet: if ok { "FORMAL_OK".into() } else { "FORMAL_FAIL".into() },
+                    failures: if ok {
+                        vec![]
+                    } else {
+                        vec![RunFailure {
+                            test_name: "formal_command".into(),
+                            location: None,
+                            message: tail_lines(&combined, 12),
+                        }]
+                    },
+                    log_path: crate::storage::normalize_rel_path(project_root, &log_path),
+                    optimization_hints: vec![],
+                });
+            }
+        }
+        let per_contract = variants_override.unwrap_or(50_000);
+        let reports = crate::contracts::verify_all_contracts_quick(project_root, per_contract);
+        let duration_ms = start.elapsed().as_millis() as u64;
+        let mut passed = 0usize;
+        let mut failed = 0usize;
+        let mut total_vars = 0u64;
+        let mut failures = Vec::new();
+        for r in reports {
+            total_vars += r.valid_inputs_checked;
+            if r.status == "PASS" {
+                passed += 1;
+            } else {
+                failed += 1;
+                failures.push(RunFailure {
+                    test_name: format!("contract:{}", r.contract_id),
+                    location: Some(r.target_symbol),
+                    message: format!(
+                        "{}: {}",
+                        r.status,
+                        r.violated_clause.unwrap_or_else(|| "contract violated".into())
+                    ),
+                });
+            }
+        }
+        let ok = failed == 0;
+        return Ok(RunSummary {
+            status: if ok { "PASS".into() } else { "FAIL".into() },
+            tier,
+            passed,
+            failed,
+            skipped: 0,
+            variants_executed: total_vars,
+            corpus_replayed,
+            cache_hits: 0,
+            duration_ms,
+            ratchet: if ok { "CONTRACTS_OK".into() } else { "CONTRACT_VIOLATION".into() },
+            failures,
+            log_path: ".testlab/last_run.log".into(),
+            optimization_hints: vec![],
+        });
+    }
+
     let raw_cmd = match tier {
         RunTier::Fast => manifest.commands.fast.clone(),
         RunTier::Regression => manifest.commands.regression.clone(),
@@ -160,6 +245,7 @@ pub fn execute_run(
                 build_failed_only_cmd(&manifest.commands.fast, &state.last_failed_ids)
             }
         }
+        RunTier::Formal => unreachable!(),
     };
 
     // Built-in stress fallback when no external stress command is configured.
@@ -232,6 +318,7 @@ pub fn execute_run(
         RunTier::Regression => 10_000,
         RunTier::Stress => manifest.ratchet.min_variants_executed.max(100_000),
         RunTier::FailedOnly => 1_000,
+        RunTier::Formal => 50_000,
     });
 
     let mut env_vars = vec![
@@ -347,7 +434,30 @@ pub fn execute_run(
         "FAIL".to_string()
     };
 
-    let overall_ok = exit_ok && failed == 0 && ratchet_status != "RATCHET_VIOLATION";
+    let overall_ok = {
+        let mut contract_failed = false;
+        if tier == RunTier::Regression {
+            let contracts = crate::storage::load_contracts(project_root);
+            if !contracts.contracts.is_empty() {
+                for r in crate::contracts::verify_all_contracts_quick(project_root, 5_000) {
+                    if r.status != "PASS" {
+                        contract_failed = true;
+                        failed += 1;
+                        failures.push(RunFailure {
+                            test_name: format!("contract:{}", r.contract_id),
+                            location: Some(r.target_symbol),
+                            message: format!(
+                                "{}: {}",
+                                r.status,
+                                r.violated_clause.unwrap_or_else(|| "contract violated".into())
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+        exit_ok && failed == 0 && !contract_failed && ratchet_status != "RATCHET_VIOLATION"
+    };
 
     // Promote Active -> Verified requirements on real project test PASS (never Stress),
     // or demote Verified -> Active when linked cases/families fail.
