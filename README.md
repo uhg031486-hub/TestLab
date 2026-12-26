@@ -2,6 +2,8 @@
 
 **Build the testing laboratory *before* the product exists.**
 
+*Workflow skills teach agents discipline. **TestLab enforces it deterministically in Rust (~9 ms).***
+
 [![CI](https://github.com/uhg031486-hub/TestLab/actions/workflows/ci.yml/badge.svg)](https://github.com/uhg031486-hub/TestLab/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/tag/uhg031486-hub/TestLab?label=version&color=blue)](https://github.com/uhg031486-hub/TestLab/tags)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
@@ -172,6 +174,31 @@ Measured on TestLab v1.2.0 (`cargo test --release`, Windows x86_64):
 
 ## Quick Start
 
+### 1-Line Install (Prebuilt Binary or Cargo Fallback)
+
+**Windows (PowerShell):**
+
+```powershell
+irm https://raw.githubusercontent.com/uhg031486-hub/TestLab/main/scripts/install.ps1 | iex
+```
+
+**macOS / Linux:**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/uhg031486-hub/TestLab/main/scripts/install.sh | sh
+```
+
+### Multi-Agent Plugin Support (Auto-Discovery Manifests Included)
+
+| Agent | Manifest Included | Install / Setup |
+| :--- | :--- | :--- |
+| **Claude Code** | `.claude-plugin/`, `.mcp.json`, `hooks/hooks.json` | `/plugin marketplace add uhg031486-hub/TestLab` then `/plugin install testlab@testlab-marketplace` |
+| **Cursor** | `.cursor-plugin/`, `hooks/hooks-cursor.json`, `skills/` | Point Cursor plugins/MCP at this repo or `~/.testlab/bin/testlab` |
+| **Codex CLI** | `.codex-plugin/`, `skills/`, `AGENTS.md` | Install plugin from repo + add stdio MCP `testlab mcp` |
+| **Gemini CLI** | `gemini-extension.json`, `GEMINI.md` | `gemini extensions install https://github.com/uhg031486-hub/TestLab` |
+| **Antigravity** | `.antigravity-plugin/`, `plugin/` | Copy `plugin/`, `adapters/`, and `bin/testlab(.exe)` to Antigravity plugins dir |
+| **OpenCode / Windsurf / Cline** | `.mcp.json`, `AGENTS.md`, `skills/` | Register stdio MCP `{ "command": "testlab", "args": ["mcp"] }` |
+
 ### Build from Source
 
 ```bash
@@ -183,15 +210,13 @@ cargo build --release
 
 *(On Ubuntu/Debian: install `pkg-config libssl-dev` first for `native-tls`.)*
 
-### Configure Any MCP Agent
-
-**Claude Code / Cursor / Codex CLI (`mcp.json`):**
+### Manual MCP JSON (Any Stdio Host)
 
 ```json
 {
   "mcpServers": {
     "testlab": {
-      "command": "/path/to/testlab",
+      "command": "testlab",
       "args": ["mcp"]
     }
   }
@@ -206,8 +231,6 @@ testlab hook pre-tool --host claude-code
 testlab hook pre-invoke --host antigravity
 testlab hook post-invoke --host antigravity
 ```
-
-**Antigravity Plugin:** Copy `plugin/`, `adapters/`, and the compiled binary under `bin/testlab.exe` (or `bin/testlab`) into your Antigravity plugins directory.
 
 ### CLI Quick Commands
 

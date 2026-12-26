@@ -1235,4 +1235,40 @@ mod tests {
 
         let _ = fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn all_multi_agent_manifests_are_valid_json() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let manifests = [
+            ".claude-plugin/plugin.json",
+            ".claude-plugin/marketplace.json",
+            ".cursor-plugin/plugin.json",
+            ".codex-plugin/plugin.json",
+            ".antigravity-plugin/plugin.json",
+            "plugin/plugin.json",
+            "gemini-extension.json",
+            ".mcp.json",
+            "hooks/hooks.json",
+            "hooks/hooks-cursor.json",
+        ];
+        let pkg_version = env!("CARGO_PKG_VERSION");
+        for rel in manifests {
+            let p = root.join(rel);
+            assert!(p.is_file(), "missing manifest: {}", p.display());
+            let raw = fs::read_to_string(&p)
+                .unwrap_or_else(|e| panic!("failed to read {rel}: {e}"));
+            let val: serde_json::Value = serde_json::from_str(&raw)
+                .unwrap_or_else(|e| panic!("invalid JSON in {rel}: {e}"));
+            if let Some(v) = val.get("version").and_then(|x| x.as_str()) {
+                assert_eq!(v, pkg_version, "version mismatch in {rel}");
+            }
+            if let Some(arr) = val.get("plugins").and_then(|x| x.as_array()) {
+                for entry in arr {
+                    if let Some(v) = entry.get("version").and_then(|x| x.as_str()) {
+                        assert_eq!(v, pkg_version, "marketplace plugin version mismatch in {rel}");
+                    }
+                }
+            }
+        }
+    }
 }

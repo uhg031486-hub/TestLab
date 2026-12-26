@@ -3,8 +3,33 @@
   "cases": [
     {
       "id": "baseline_001",
+      "file": "tests/integration_adapters_fuzz.rs",
+      "module_scope": "*",
+      "kind": "contract",
+      "status": "LOCKED",
+      "sha256": "8f1e22bbe6e481ad714b14fb7b13a7072f38601370e6ae03a4699b582b1d999a",
+      "facets": [
+        "happy",
+        "boundary",
+        "negative",
+        "domain_hazard",
+        "invariant"
+      ],
+      "variant_count": 29,
+      "assertion_count": 29,
+      "summary": "Baseline locked test captured during lab_init",
+      "registered_at": "2026-12-26T08:52:11.325255300Z",
+      "locked_at": "2026-12-26T08:52:11.325255600Z",
+      "superseded_by": null,
+      "supersede_reason": null,
+      "requirement_ids": [],
+      "entity_family": null,
+      "glossary_terms": []
+    },
+    {
+      "id": "baseline_002",
       "file": "tests/integration_core.rs",
-      "module_scope": "tests",
+      "module_scope": "*",
       "kind": "contract",
       "status": "LOCKED",
       "sha256": "20b923ad114e5f1fc071ef1d5be2c5e5f8c37872096b174896e6b7eefbd24fed",
@@ -19,8 +44,8 @@
       "variant_count": 22,
       "assertion_count": 22,
       "summary": "Baseline locked test captured during lab_init",
-      "registered_at": "2026-12-25T11:05:42.690051100Z",
-      "locked_at": "2026-12-25T11:05:42.690056400Z",
+      "registered_at": "2026-12-26T08:52:11.325573700Z",
+      "locked_at": "2026-12-26T08:52:11.325573800Z",
       "superseded_by": null,
       "supersede_reason": null,
       "requirement_ids": [],
@@ -29,8 +54,33 @@
     },
     {
       "id": "baseline_003",
+      "file": "tests/integration_hooks_mcp_v12.rs",
+      "module_scope": "*",
+      "kind": "contract",
+      "status": "LOCKED",
+      "sha256": "3143971d40eba076a9813e6d6dcc47bb23da1f1fa8ca5b06c5d9da527f617ce9",
+      "facets": [
+        "happy",
+        "boundary",
+        "negative",
+        "domain_hazard",
+        "invariant"
+      ],
+      "variant_count": 23,
+      "assertion_count": 23,
+      "summary": "Baseline locked test captured during lab_init",
+      "registered_at": "2026-12-26T08:52:11.326949Z",
+      "locked_at": "2026-12-26T08:52:11.326949500Z",
+      "superseded_by": null,
+      "supersede_reason": null,
+      "requirement_ids": [],
+      "entity_family": null,
+      "glossary_terms": []
+    },
+    {
+      "id": "baseline_004",
       "file": "tests/integration_v11_compact.rs",
-      "module_scope": "tests",
+      "module_scope": "*",
       "kind": "contract",
       "status": "LOCKED",
       "sha256": "71dd2cf31bb8e4cc504ffa11f5da8d99ab09a3aa10246425ee53a50ff729c000",
@@ -44,8 +94,8 @@
       "variant_count": 24,
       "assertion_count": 24,
       "summary": "Baseline locked test captured during lab_init",
-      "registered_at": "2026-12-25T11:05:42.690488200Z",
-      "locked_at": "2026-12-25T11:05:42.690488300Z",
+      "registered_at": "2026-12-26T08:52:11.327824100Z",
+      "locked_at": "2026-12-26T08:52:11.327824400Z",
       "superseded_by": null,
       "supersede_reason": null,
       "requirement_ids": [],
@@ -53,23 +103,23 @@
       "glossary_terms": []
     },
     {
-      "id": "baseline_004",
-      "file": "tests/stress_million.rs",
-      "module_scope": "tests",
+      "id": "baseline_005",
+      "file": "tests/integration_v12_companion.rs",
+      "module_scope": "*",
       "kind": "contract",
       "status": "LOCKED",
-      "sha256": "e9ef75730c0bf587c395b2cbbfdcf009aa43ece4059defa25fd909b308b5cc9f",
+      "sha256": "308334d01998dc600bf71a2fe83975997abb02a0474e8a9a5a64b738f51e247a",
       "facets": [
         "happy",
         "boundary",
         "negative",
         "invariant"
       ],
-      "variant_count": 6,
-      "assertion_count": 6,
+      "variant_count": 31,
+      "assertion_count": 31,
       "summary": "Baseline locked test captured during lab_init",
-      "registered_at": "2026-12-25T11:05:42.690567100Z",
-      "locked_at": "2026-12-25T11:05:42.690567100Z",
+      "registered_at": "2026-12-26T08:52:11.329048300Z",
+      "locked_at": "2026-12-26T08:52:11.329048400Z",
       "superseded_by": null,
       "supersede_reason": null,
       "requirement_ids": [],
@@ -77,24 +127,22 @@
       "glossary_terms": []
     },
     {
-      "id": "mcp_tools_v12",
-      "file": "tests/integration_hooks_mcp_v12.rs",
-      "module_scope": "tests",
+      "id": "baseline_006",
+      "file": "tests/stress_million.rs",
+      "module_scope": "*",
       "kind": "contract",
       "status": "LOCKED",
-      "sha256": "a0e28eba7b02b693dfca1680f7fd889fe7c4d2de879ac6668ff6d9bbe01aa9ba",
+      "sha256": "e9ef75730c0bf587c395b2cbbfdcf009aa43ece4059defa25fd909b308b5cc9f",
       "facets": [
         "happy",
         "boundary",
-        "negative",
-        "invariant",
-        "domain_hazard"
+        "invariant"
       ],
-      "variant_count": 23,
-      "assertion_count": 23,
-      "summary": "Upgrade MCP server to 14 tools, v1.2 hook guards, and companion lifecycle tests per TestLab v1.2.0",
-      "registered_at": "2026-12-25T12:20:26.087378800Z",
-      "locked_at": "2026-12-25T12:20:26.087379Z",
+      "variant_count": 6,
+      "assertion_count": 6,
+      "summary": "Baseline locked test captured during lab_init",
+      "registered_at": "2026-12-26T08:52:11.329322200Z",
+      "locked_at": "2026-12-26T08:52:11.329322300Z",
       "superseded_by": null,
       "supersede_reason": null,
       "requirement_ids": [],
@@ -108,35 +156,35 @@
       "module_scope": "*",
       "rule": "POSIX exit code contract: 0 on success, 1 on runtime error, 2 on usage/syntax error (never 0 on failure)",
       "source": "adapter:generic-cli",
-      "created_at": "2026-12-25T11:05:42.690568200Z"
+      "created_at": "2026-12-26T08:52:11.329325Z"
     },
     {
       "id": "inv_02",
       "module_scope": "*",
-      "rule": "Strict stream separation: stdout carries pure data only; logs, spinners, and errors go exclusively to stderr",
+      "rule": "Strict stream separation: stdout carries pure data only; logs, spinners, ANSI colors (respect NO_COLOR/isatty) go to stderr",
       "source": "adapter:generic-cli",
-      "created_at": "2026-12-25T11:05:42.690568800Z"
+      "created_at": "2026-12-26T08:52:11.329326Z"
     },
     {
       "id": "inv_03",
       "module_scope": "*",
-      "rule": "Zero-panic invariant: empty stdin, invalid UTF-8, huge args, and deeply nested payloads exit cleanly with stderr diagnostics",
+      "rule": "Zero-panic invariant: empty stdin, invalid UTF-8 OsString, UTF-8 BOM (\\ufeff), BrokenPipe/SIGPIPE, and huge args exit cleanly",
       "source": "adapter:generic-cli",
-      "created_at": "2026-12-25T11:05:42.690569200Z"
+      "created_at": "2026-12-26T08:52:11.329326500Z"
     },
     {
       "id": "inv_04",
       "module_scope": "*",
       "rule": "Deterministic round-trip invariant: decode(encode(x)) == x across randomized inputs and fixed seeds",
       "source": "adapter:generic-cli",
-      "created_at": "2026-12-25T11:05:42.690569400Z"
+      "created_at": "2026-12-26T08:52:11.329326800Z"
     },
     {
       "id": "inv_05",
       "module_scope": "*",
-      "rule": "Golden snapshots match byte-for-byte after normalizing paths, timestamps, and CRLF/LF line endings",
+      "rule": "Golden snapshots match byte-for-byte after normalizing Windows/POSIX paths, timestamps, and CRLF/LF endings",
       "source": "adapter:generic-cli",
-      "created_at": "2026-12-25T11:05:42.690569600Z"
+      "created_at": "2026-12-26T08:52:11.329327300Z"
     }
   ]
 }

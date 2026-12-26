@@ -141,7 +141,7 @@ fn mcp_stdio_lists_and_dispatches_all_14_tools_with_error_handling() {
     let replies = run_mcp_batch(&reqs);
     assert_eq!(replies.len(), 14, "notification must not emit reply");
     assert_eq!(replies[0]["result"]["serverInfo"]["name"], "testlab");
-    assert_eq!(replies[0]["result"]["serverInfo"]["version"], "1.2.0");
+    assert_eq!(replies[0]["result"]["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
 
     let tools = replies[1]["result"]["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 14, "expected 14 MCP tools in v1.2.0");

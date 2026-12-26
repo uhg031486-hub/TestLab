@@ -1,0 +1,12 @@
+{
+  "name": "testlab",
+  "description": "Lab-first Rust testing laboratory with 14 MCP tools, 26 domain adapters, SHA-256 test locking, Entity A->B guards, and bounded 6-axis corpus fuzzing.",
+  "version": "1.2.1",
+  "contextFileName": "GEMINI.md",
+  "mcpServers": {
+    "testlab": {
+      "command": "testlab",
+      "args": ["mcp"]
+    }
+  }
+}

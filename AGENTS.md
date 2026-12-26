@@ -1,0 +1,13 @@
+# TestLab Agent Guidelines
+
+When working in a repository with `.testlab/` (or creating a new project/app/service/library):
+
+0. **Lab-First on new projects**: Call MCP `lab_init` to create `.testlab/` BEFORE writing the first product source file (skip only for tiny throwaway scripts).
+1. **Recall first**: Call MCP `lab_memory_query` (`brief: true`, passing `target_files` / `module_scope`) before editing source files so invariants, locked tests, glossary terms, and uncovered `"must"` requirements stay in view without bloating context.
+2. **Never tamper or cheat**: Never edit `.testlab/{registry.json,lab.manifest.json,audit.log,archive.jsonl,glossary.json,requirements.json,entity_families.json,corpus/}` directly, and never introduce `.skip`, `.only`, `#[ignore]`, `@pytest.mark.skip`, `XCTSkip`, `DISABLED_`, `waitForTimeout`, empty tests, or commented assertions.
+3. **Prevent Entity A -> Entity B regressions**: After fixing a bug on Entity A, record the invariant with `lab_entity_family(action: "record_bug")` and verify sibling entities (`verify` + `lab_corpus`).
+4. **Track terminology & requirements**: Persist user-explained terms via `lab_glossary` and requirements via `lab_requirement`. Requirements only promote to `verified` after a real passing `lab_run`.
+5. **Evolve safely**: Replace obsolete locked tests through `lab_supersede_case` (requires `reason >= 20` chars, stronger multi-facet replacement, and passing execution; retired cases archive to `.testlab/archive.jsonl`).
+6. **Verify & optimize**: Run `lab_run` (`fast` while iterating, `regression` before finishing) and act on `optimization_hints` (`PERF_REGRESSION`, `THROUGHPUT_DROP`, hotspot flags).
+7. **Compact-proof handoff**: Before `/compact` or switching sessions, call `lab_checkpoint(action: "save", task, next_step, active_modules)`.
+8. **Legacy repos (opt-in)**: Untouched repositories without `.testlab/` are not blocked on tiny quick edits. For substantial features/refactors, suggest or run `lab_init(brownfield: true)` once.

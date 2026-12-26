@@ -1,0 +1,45 @@
+{
+  "name": "testlab",
+  "version": "1.2.1",
+  "description": "Lab-first Rust testing laboratory built before your product exists: 14 MCP tools, 26 domain adapters, SHA-256 test locking, Entity A->B guards, and bounded 6-axis corpus fuzzing.",
+  "author": {
+    "name": "Quang Huy",
+    "url": "https://github.com/uhg031486-hub"
+  },
+  "homepage": "https://github.com/uhg031486-hub/TestLab",
+  "repository": "https://github.com/uhg031486-hub/TestLab",
+  "license": "MIT",
+  "keywords": [
+    "testing",
+    "tdd",
+    "ratchet",
+    "regression",
+    "fuzzing",
+    "mcp",
+    "hooks",
+    "rust",
+    "lab-first"
+  ],
+  "skills": "./skills/",
+  "hooks": {},
+  "interface": {
+    "displayName": "TestLab",
+    "shortDescription": "Lab-first Rust testing & anti-cheat guardrails",
+    "longDescription": "Build a persistent .testlab/ laboratory before writing product code. Includes 14 MCP tools, 26 domain adapters, Vietnamese/Unicode/homoglyph glossary normalization, cross-entity invariant families (Entity A -> B), bounded 6-axis streaming corpus fuzzing, compact-proof checkpoints, and Delta-Only token-saving outputs.",
+    "developerName": "Quang Huy",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ],
+    "defaultPrompt": [
+      "Initialize TestLab (.testlab/) before writing product code for this project.",
+      "Query invariants, glossary, and entity families before modifying this module."
+    ],
+    "websiteURL": "https://github.com/uhg031486-hub/TestLab",
+    "supportURL": "https://github.com/uhg031486-hub/TestLab/issues",
+    "brandColor": "#10B981",
+    "screenshots": []
+  }
+}

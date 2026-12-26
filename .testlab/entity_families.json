@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "families": [
+    {
+      "id": "cli_subcommands",
+      "family_name": "CLI Subcommands (Parse / Format / Validate / Export)",
+      "origin_entity": "cmd_parse",
+      "covered_entities": [
+        "cmd_parse",
+        "cmd_format",
+        "cmd_validate"
+      ],
+      "bug_pattern": "Every subcommand adheres to POSIX exit codes (0/1/2), stdout/stderr separation, and BrokenPipe safety.",
+      "invariant_rule": "Every subcommand adheres to POSIX exit codes (0/1/2), stdout/stderr separation, and BrokenPipe safety.",
+      "glossary_class": null,
+      "module_scope": "*",
+      "forbidden_source_regex": null,
+      "require_all_entities_in_tests": false,
+      "payload_assertions": [],
+      "sample_payloads": [],
+      "requirement_ids": [],
+      "created_at": "2026-12-26T08:52:11.333886900Z",
+      "updated_at": "2026-12-26T08:52:11.333887Z"
+    },
+    {
+      "id": "cli_file_parsers",
+      "family_name": "Config & Stdin File Readers (JSON / TOML / CSV / KV)",
+      "origin_entity": "read_json_config",
+      "covered_entities": [
+        "read_json_config",
+        "read_toml_config",
+        "parse_kv_stream"
+      ],
+      "bug_pattern": "All readers strip UTF-8 BOM, normalize CRLF, and return structured errors instead of panicking.",
+      "invariant_rule": "All readers strip UTF-8 BOM, normalize CRLF, and return structured errors instead of panicking.",
+      "glossary_class": null,
+      "module_scope": "*",
+      "forbidden_source_regex": null,
+      "require_all_entities_in_tests": false,
+      "payload_assertions": [],
+      "sample_payloads": [],
+      "requirement_ids": [],
+      "created_at": "2026-12-26T08:52:11.333888100Z",
+      "updated_at": "2026-12-26T08:52:11.333888100Z"
+    }
+  ]
+}

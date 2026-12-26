@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "terms": [
+    {
+      "term": "stdout_stderr_purity",
+      "canonical_class": "stream_separation",
+      "aliases": [
+        "tách luồng stdout stderr",
+        "pipe-safe output",
+        "NO_COLOR isatty",
+        "JSON stdout purity"
+      ],
+      "definition": "Ensuring machine-readable output goes exclusively to stdout without ANSI codes or progress logs when piped.",
+      "validation_rules": [
+        "stdout_parses_cleanly_as_json_or_records",
+        "no_ansi_escape_when_not_tty_or_NO_COLOR_set"
+      ],
+      "negative_examples": [
+        "interactive TUI full-screen terminal",
+        "browser console log"
+      ],
+      "domain": "generic-cli",
+      "source": "adapter:generic-cli",
+      "created_at": "2026-12-26T08:52:11.329379600Z",
+      "updated_at": "2026-12-26T08:52:11.329379600Z"
+    },
+    {
+      "term": "sigpipe_broken_pipe_handling",
+      "canonical_class": "pipe_resilience",
+      "aliases": [
+        "ngắt đường ống pipe",
+        "BrokenPipe panic",
+        "SIGPIPE exit",
+        "head -n 1 pipe"
+      ],
+      "definition": "Exiting cleanly when downstream pipe readers close stdout early (e.g. `cli | head -n 1`) without Rust/Python BrokenPipe panics.",
+      "validation_rules": [
+        "no_panic_on_ErrorKind_BrokenPipe",
+        "stderr_clean_on_early_pipe_close"
+      ],
+      "negative_examples": [
+        "water pipe plumbing",
+        "named pipe IPC server"
+      ],
+      "domain": "generic-cli",
+      "source": "adapter:generic-cli",
+      "created_at": "2026-12-26T08:52:11.329383700Z",
+      "updated_at": "2026-12-26T08:52:11.329383800Z"
+    },
+    {
+      "term": "utf8_bom_stripping",
+      "canonical_class": "windows_encoding_hygiene",
+      "aliases": [
+        "loại bỏ BOM UTF-8",
+        "FEFF prefix",
+        "PowerShell BOM artifact",
+        "config encoding"
+      ],
+      "definition": "Stripping optional U+FEFF UTF-8 Byte Order Mark emitted by Windows PowerShell 5.1 before parsing TOML/JSON/CSV configs.",
+      "validation_rules": [
+        "strip_prefix_uFEFF_before_parse",
+        "round_trip_preserves_payload_semantics"
+      ],
+      "negative_examples": [
+        "Bill of Materials manufacturing BOM",
+        "browser BOM object"
+      ],
+      "domain": "generic-cli",
+      "source": "adapter:generic-cli",
+      "created_at": "2026-12-26T08:52:11.329385200Z",
+      "updated_at": "2026-12-26T08:52:11.329385300Z"
+    },
+    {
+      "term": "end_of_options_separator",
+      "canonical_class": "flag_parsing_contract",
+      "aliases": [
+        "dấu phân cách tùy chọn --",
+        "dash filename",
+        "POSIX getopt",
+        "clap trailing args"
+      ],
+      "definition": "Treating `--` as end-of-flags so filenames beginning with `-` (e.g. `-report.txt`) are parsed as positional arguments, not unknown options.",
+      "validation_rules": [
+        "double_dash_stops_flag_parsing",
+        "unknown_flag_exits_2"
+      ],
+      "negative_examples": [
+        "SQL comment --",
+        "CLI long flag prefix --help"
+      ],
+      "domain": "generic-cli",
+      "source": "adapter:generic-cli",
+      "created_at": "2026-12-26T08:52:11.329386500Z",
+      "updated_at": "2026-12-26T08:52:11.329386500Z"
+    },
+    {
+      "term": "osstring_non_utf8_arg",
+      "canonical_class": "path_arg_safety",
+      "aliases": [
+        "tham số không chuẩn UTF-8",
+        "OsString path",
+        "UNC path Windows",
+        "CRLF normalization"
+      ],
+      "definition": "Handling non-UTF-8 OS arguments, Windows backslashes/UNC paths, and symlink loops without unwrap() panics.",
+      "validation_rules": [
+        "never_unwrap_to_str_on_arbitrary_paths",
+        "exit_nonzero_with_diagnostic_not_panic"
+      ],
+      "negative_examples": [
+        "ASCII string constant",
+        "JavaScript string slice"
+      ],
+      "domain": "generic-cli",
+      "source": "adapter:generic-cli",
+      "created_at": "2026-12-26T08:52:11.329387900Z",
+      "updated_at": "2026-12-26T08:52:11.329387900Z"
+    }
+  ]
+}
