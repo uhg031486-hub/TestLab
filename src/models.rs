@@ -240,6 +240,8 @@ pub struct SessionState {
     #[serde(default)]
     pub peak_variants_per_sec: u64,
     #[serde(default)]
+    pub peak_variants_per_sec_by_target: BTreeMap<String, u64>,
+    #[serde(default)]
     pub last_enforced_edit_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub post_invoke_nudges_for_edit: u32,

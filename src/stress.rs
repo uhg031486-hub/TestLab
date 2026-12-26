@@ -201,13 +201,20 @@ pub fn run_builtin_stress(
         st.last_stress_at = Some(Utc::now());
         st.last_stress_passed = Some(failures_found == 0);
         if failures_found == 0 {
-            if st.peak_variants_per_sec > 0
-                && variants_per_sec < (st.peak_variants_per_sec * 70) / 100
-            {
+            let prev_peak = st
+                .peak_variants_per_sec_by_target
+                .get(target)
+                .copied()
+                .unwrap_or(0);
+            if prev_peak > 0 && variants_per_sec < (prev_peak * 70) / 100 {
                 optimization_hints.push(format!(
-                    "THROUGHPUT_DROP: {} variants/s vs peak {} variants/s (>30% drop) — check allocations/locking in hot path",
-                    variants_per_sec, st.peak_variants_per_sec
+                    "THROUGHPUT_DROP ({target}): {} variants/s vs peak {} variants/s (>30% drop) — check allocations/locking in hot path",
+                    variants_per_sec, prev_peak
                 ));
+            }
+            if variants_per_sec > prev_peak {
+                st.peak_variants_per_sec_by_target
+                    .insert(target.to_string(), variants_per_sec);
             }
             if variants_per_sec > st.peak_variants_per_sec {
                 st.peak_variants_per_sec = variants_per_sec;

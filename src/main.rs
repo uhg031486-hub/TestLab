@@ -431,11 +431,18 @@ fn main() -> Result<()> {
                 {
                     let (locked, rejected) = auto_lock_new_test_files(&path)?;
                     let reg = load_registry(&path)?;
-                    summary.unlocked_test_files =
-                        testlab::scanner::find_unlocked_test_files(&path, &reg)
-                            .into_iter()
-                            .take(5)
-                            .collect();
+                    let rem = testlab::scanner::find_unlocked_test_files(&path, &reg);
+                    let rem_total = rem.len();
+                    summary.unlocked_test_files = rem.into_iter().take(5).collect();
+                    summary
+                        .optimization_hints
+                        .retain(|h| !h.starts_with("AUTO_LOCK_DRIFT:"));
+                    if rem_total > 0 {
+                        let preview = summary.unlocked_test_files.join(", ");
+                        summary.optimization_hints.push(format!(
+                            "AUTO_LOCK_DRIFT: {rem_total} passing test file(s) not locked in registry.json ({preview}). Lock via lab_register_case(lock: true) or lab_run(auto_lock_new: true)."
+                        ));
+                    }
                     let mut v: Value = serde_json::from_str(&format_delta_json(&summary))?;
                     if !locked.is_empty() {
                         v["auto_locked_files"] = json!(locked);

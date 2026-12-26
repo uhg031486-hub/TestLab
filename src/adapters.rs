@@ -20,6 +20,9 @@ pub fn adapter_search_dirs(project_root: Option<&Path>) -> Vec<PathBuf> {
             dirs.push(bin_dir.join("adapters"));
             if let Some(parent) = bin_dir.parent() {
                 dirs.push(parent.join("adapters"));
+                if let Some(grand) = parent.parent() {
+                    dirs.push(grand.join("adapters"));
+                }
             }
         }
     }
@@ -570,7 +573,30 @@ fn resolve_commands_with_path(
         path_checker,
     );
     let mut resolved = match (stack, adapter) {
-        (None, Some(a)) => a.default_commands.clone(),
+        (None, Some(a)) => {
+            if let Some(root) = project_root {
+                let low = a.default_commands.fast.to_lowercase();
+                let missing_js_runner = (low.contains("vitest") && !has_framework(profile, "vitest"))
+                    || (low.contains("jest") && !has_framework(profile, "jest"))
+                    || (low.contains("playwright") && !has_framework(profile, "playwright"))
+                    || (low.contains("cypress") && !has_framework(profile, "cypress"));
+                let missing_pkg_json =
+                    command_ecosystem(&a.default_commands.fast) == "js" && !root.join("package.json").is_file();
+                if missing_js_runner || missing_pkg_json {
+                    TierCommands {
+                        fast: "echo configure .testlab/lab.manifest.json fast command".into(),
+                        regression: "echo configure .testlab/lab.manifest.json regression command".into(),
+                        stress: a.default_commands.stress.clone().or_else(|| Some("builtin".into())),
+                        lint: None,
+                        formal: None,
+                    }
+                } else {
+                    a.default_commands.clone()
+                }
+            } else {
+                a.default_commands.clone()
+            }
+        }
         (Some(s), None) => s,
         (None, None) => TierCommands {
             fast: "echo configure .testlab/lab.manifest.json fast command".into(),

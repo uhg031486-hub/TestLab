@@ -218,7 +218,10 @@ fn hooks_block_mcp_apply_edits_python_tamper_rehydrate_and_require_real_run() {
     )
     .unwrap();
 
-    // 1. SessionStart includes terms=1 reqs=0/1 families=1
+    // 1. SessionStart includes exact glossary/requirement/family counts (seeded adapter + manual entries)
+    let expected_terms = testlab::storage::load_glossary(&dir).terms.len();
+    let expected_families = testlab::storage::load_entity_families(&dir).families.len();
+    assert!(expected_terms >= 1 && expected_families >= 1);
     let ss = run_hook_cmd(
         "session-start",
         "antigravity",
@@ -227,7 +230,8 @@ fn hooks_block_mcp_apply_edits_python_tamper_rehydrate_and_require_real_run() {
     let ss_msg = ss["injectSteps"][0]["systemMessage"]["systemMessage"]
         .as_str()
         .unwrap();
-    assert!(ss_msg.contains("terms=1 reqs=0/1 families=1"), "got: {ss_msg}");
+    let expected_tag = format!("terms={expected_terms} reqs=0/1 families={expected_families}");
+    assert!(ss_msg.contains(&expected_tag), "expected '{expected_tag}' in: {ss_msg}");
 
     // 2. PreInvocation rehydration after checkpoint & simulated /compact
     testlab::mcp::dispatch_tool(
@@ -253,7 +257,7 @@ fn hooks_block_mcp_apply_edits_python_tamper_rehydrate_and_require_real_run() {
     let rehydrate_msg = pre_inv["injectSteps"][0]["systemMessage"]["systemMessage"]
         .as_str()
         .unwrap();
-    assert!(rehydrate_msg.contains("terms=1 reqs=0/1 families=1"), "got: {rehydrate_msg}");
+    assert!(rehydrate_msg.contains(&expected_tag), "expected '{expected_tag}' in: {rehydrate_msg}");
 
     // 3. PreToolUse security anti-cheat blocks MCP-prefixed apply_edits on protected files
     let protected_targets = [

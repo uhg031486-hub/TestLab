@@ -20,7 +20,10 @@ fn cheat_rules() -> &'static [CheatRule] {
         vec![
             CheatRule {
                 name: "skip_js",
-                regex: Regex::new(r"\b(?:it|test|describe)\.(?:skip|todo)\s*\(").unwrap(),
+                regex: Regex::new(
+                    r"\b(?:it|test|describe)\.(?:skip|todo)\s*\(|\b(?:it|test|describe)\s*\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]|=\s*(?:it|test|describe)\.(?:skip|todo)\b",
+                )
+                .unwrap(),
             },
             CheatRule {
                 name: "fixme_js",
@@ -76,7 +79,10 @@ fn cheat_rules() -> &'static [CheatRule] {
             },
             CheatRule {
                 name: "commented_assert",
-                regex: Regex::new(r"^\s*(?://|#)\s*(?:assert|assert_eq!|assert_ne!|expect\s*\(|self\.assert)").unwrap(),
+                regex: Regex::new(
+                    r"^\s*(?://|#)\s*(?:assert_eq!\s*\(|assert_ne!\s*\(|assert!\s*\(|expect\s*\(|self\.assert\w*\s*\(|assert\s*\(|assert\s+[^#\n]*(?:==|!=|<=|>=|<|>|\bin\b|\bis\b|\())",
+                )
+                .unwrap(),
             },
             CheatRule {
                 name: "trivial_assert_true",
@@ -183,9 +189,14 @@ pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheat
             {
                 continue;
             }
-            // Anchor Rust #[ignore] so it only matches real attribute position, not embedded strings.
-            if rule.name == "ignore_rust" && !trimmed.starts_with("#[") {
-                continue;
+            // Anchor Rust #[ignore] so it matches attribute position (line start or after `{` / `;`),
+            // never inside quoted strings.
+            if rule.name == "ignore_rust" {
+                let is_attr_pos = trimmed.starts_with("#[")
+                    || (trimmed.contains('{') && trimmed.contains("#[") && !trimmed.contains("\"#") && !trimmed.contains("'#"));
+                if !is_attr_pos {
+                    continue;
+                }
             }
             if rule.regex.is_match(line) {
                 if rule.name == "skipif_python" && is_exempt_conditional_skipif(line) {
@@ -199,6 +210,32 @@ pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheat
                 });
             }
         }
+    }
+    // Multiline checks: Python ellipsis-only test body & JS/TS multiline empty arrow body.
+    static PY_ELLIPSIS_RE: OnceLock<Regex> = OnceLock::new();
+    static JS_EMPTY_MULTI_RE: OnceLock<Regex> = OnceLock::new();
+    let py_ell_re = PY_ELLIPSIS_RE
+        .get_or_init(|| Regex::new(r"(?m)^\s*def\s+(test_[a-zA-Z0-9_]+)\s*\([^)]*\)\s*:\s*\r?\n\s*\.\.\.\s*$").unwrap());
+    let js_empty_re = JS_EMPTY_MULTI_RE.get_or_init(|| {
+        Regex::new(r"\b(?:it|test)\s*\([^)]*,\s*(?:async\s*)?\([^)]*\)\s*=>\s*\{\s*\r?\n\s*\}\s*\)").unwrap()
+    });
+    for m in py_ell_re.find_iter(content) {
+        let line_no = content[..m.start()].lines().count() + 1;
+        violations.push(AntiCheatViolation {
+            file: file_label.to_string(),
+            line: line_no,
+            rule: "empty_test_py".to_string(),
+            snippet: m.as_str().lines().next().unwrap_or("").trim().chars().take(120).collect(),
+        });
+    }
+    for m in js_empty_re.find_iter(content) {
+        let line_no = content[..m.start()].lines().count() + 1;
+        violations.push(AntiCheatViolation {
+            file: file_label.to_string(),
+            line: line_no,
+            rule: "empty_test_js".to_string(),
+            snippet: m.as_str().lines().next().unwrap_or("").trim().chars().take(120).collect(),
+        });
     }
     violations
 }
@@ -857,7 +894,9 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
         "mdanalysis",
         "nextflow",
         "snakemake",
-        "fasta",
+        "pyfasta",
+        "fasta_",
+        "fastqc",
         "cfr_part_11",
         "elisa",
         "assay",
@@ -1408,7 +1447,7 @@ pub fn analyze_mock_coverage(
     });
     let mock_re = MOCK_TEST_RE.get_or_init(|| {
         Regex::new(
-            r"\b(?:vi|jest)\.(?:mock|spyOn)\s*\(|global(?:This)?\.fetch\s*=|window\.fetch\s*=|\bmockResolvedValue\b|\bmockImplementation\b|\bstubGlobal\s*\(|\bunittest\.mock\b|@patch\b|\bMagicMock\b|\bAsyncMock\b|\bmonkeypatch\.setattr\b|\bresponses\.add\b|\brespx\.|\bMockWebServer\b|\bmockk\s*\(|\bMockito\.mock\b|\bwiremock\b|\bhttpmock\b|\bnock\s*\(|\bsetupServer\s*\(",
+            r"\b(?:vi|jest)\.(?:mock|spyOn)\s*\(|global(?:This)?\.fetch\s*=|window\.fetch\s*=|\bmockResolvedValue\b|\bmockImplementation\b|\bstubGlobal\s*\(|\bunittest\.mock\b|@patch\b|\bMagicMock\b|\bAsyncMock\b|\bmonkeypatch\.setattr\b|\bresponses\.add\b|\brespx\.|\bMockWebServer\b|\bmockk\s*\(|\bMockito\.mock\b|\bwiremock\b|\bhttpmock\b|\bnock\s*\(|\bsetupServer\s*\(|\b(?:fetchImpl|mockFetch|fakeFetch|stubFetch)\b|\bfetch\s*:\s*(?:async\s*)?\(|\bvm\.(?:createContext|runInNewContext)\s*\(",
         )
         .unwrap()
     });
@@ -1550,6 +1589,18 @@ describe.only("focused", () => {
 
         let fixture_literal = "\"#[ignore]\\nfn ignored() {}\"";
         assert!(scan_content_anti_cheat("tests/meta.rs", fixture_literal).is_empty());
+
+        // Prose comments starting with "assertions"/"asserted"/"asserts" must NOT false-positive
+        let prose = "// assertions that keep RAM O(one page)\n// asserted against uncompressed data\n// asserts. Lifetime note.\n# assert the invariant holds\n";
+        assert!(
+            scan_content_anti_cheat("tests/prose.cpp", prose).is_empty(),
+            "prose comments should not trigger commented_assert"
+        );
+        // Real commented-out assertions MUST still trigger
+        let real_commented = "// assert_eq!(a, b);\n# assert x == 1\n// expect(foo).toBe(bar);\n";
+        let vc = scan_content_anti_cheat("tests/real.rs", real_commented);
+        assert_eq!(vc.len(), 3);
+        assert!(vc.iter().all(|v| v.rule == "commented_assert"));
     }
 
     #[test]
@@ -1785,7 +1836,48 @@ fn valid_boundary_negative_roundtrip() {
         assert!(!report_offline.has_network_source_code);
         assert!(!report_offline.mock_only_detected);
 
+        // VM-sandbox / DI fetchImpl stub pattern (browser extensions, workers) IS detected as mock-only
+        let ext = std::env::temp_dir().join(format!("testlab_extmock_v141_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&ext);
+        fs::create_dir_all(ext.join("src")).unwrap();
+        fs::create_dir_all(ext.join("tests")).unwrap();
+        fs::write(ext.join("src/ext.js"), "async function go() { return await fetch('https://api.example.com'); }\n").unwrap();
+        fs::write(
+            ext.join("tests/ext.test.js"),
+            "function ctx({ fetchImpl } = {}) { return { fetch: (url, opts) => fetchImpl(url) }; }\nassert.equal(1, 1);\n",
+        )
+        .unwrap();
+        let report_ext = analyze_mock_coverage(&ext, "web-app", false);
+        assert!(report_ext.mock_only_detected, "manual fetchImpl stub must trigger MOCK_ONLY_COVERAGE");
+        assert_eq!(report_ext.mocked_test_files, 1);
+
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&offline);
+        let _ = fs::remove_dir_all(&ext);
+    }
+
+    #[test]
+    fn v142_catches_obfuscated_skips_inline_ignore_and_fastapi_domain() {
+        let js_obf = "it['skip']('x', () => {});\nconst s = it.skip;\nit('empty', async () => {\n  \n});\n";
+        let vj = scan_content_anti_cheat("tests/obf.test.ts", js_obf);
+        assert!(vj.iter().any(|v| v.rule == "skip_js"));
+        assert!(vj.iter().any(|v| v.rule == "empty_test_js"));
+
+        let py_ell = "def test_stub():\n    ...\n";
+        let vp = scan_content_anti_cheat("tests/test_stub.py", py_ell);
+        assert!(vp.iter().any(|v| v.rule == "empty_test_py"));
+
+        let rs_inline = "pub fn f() {}\n#[cfg(test)]\nmod t { #[ignore] fn x() {} }\n";
+        let vr = scan_inline_rust_tests_content("src/lib.rs", rs_inline);
+        assert!(vr.iter().any(|v| v.rule == "ignore_rust"));
+
+        let dir = std::env::temp_dir().join(format!("testlab_fastapi_v142_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("requirements.txt"), "fastapi\nhttpx\n").unwrap();
+        fs::write(dir.join("src/main.py"), "import httpx\ndef call(): return httpx.get('https://x')\n").unwrap();
+        let prof = detect_project_profile(&dir);
+        assert_eq!(detect_domain(&dir, &prof), "backend-api");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

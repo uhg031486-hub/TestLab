@@ -4,8 +4,8 @@
   "domain": "generic-cli",
   "mode": "enforce",
   "brownfield": true,
-  "created_at": "2026-12-26T09:37:49.966727500Z",
-  "updated_at": "2026-12-26T12:35:22.208293700Z",
+  "created_at": "2026-12-26T18:05:51.579718100Z",
+  "updated_at": "2026-12-26T18:06:35.920107900Z",
   "profile": {
     "languages": [
       "rust",
@@ -15,7 +15,7 @@
       "cargo-test"
     ],
     "source_files": 17,
-    "source_loc": 14888,
+    "source_loc": 15177,
     "test_files": 8
   },
   "commands": {
@@ -26,12 +26,12 @@
     "formal": null
   },
   "ratchet": {
-    "level": 3,
-    "min_facets": 4,
-    "min_variants_per_case": 8,
-    "min_locked_cases": 7,
-    "min_assertions_total": 149,
-    "min_variants_executed": 100000,
-    "peak_passed": 67
+    "level": 4,
+    "min_facets": 5,
+    "min_variants_per_case": 12,
+    "min_locked_cases": 8,
+    "min_assertions_total": 177,
+    "min_variants_executed": 1000000,
+    "peak_passed": 69
   }
 }

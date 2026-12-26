@@ -1,6 +1,6 @@
 # TestLab Invariants — TestLab
 
-Domain: `generic-cli` | Level: `3`
+Domain: `generic-cli` | Level: `4`
 
 - `inv_01` [*]: POSIX exit code contract: 0 on success, 1 on runtime error, 2 on usage/syntax error (never 0 on failure)
 - `inv_02` [*]: Strict stream separation: stdout carries pure data only; logs, spinners, ANSI colors (respect NO_COLOR/isatty) go to stderr

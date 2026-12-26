@@ -750,10 +750,18 @@ pub fn dispatch_tool(name: &str, args: &Value) -> Result<String> {
             {
                 let (locked, rejected) = auto_lock_new_test_files(&root)?;
                 let reg_after = load_registry(&root)?;
-                summary.unlocked_test_files = find_unlocked_test_files(&root, &reg_after)
-                    .into_iter()
-                    .take(5)
-                    .collect();
+                let rem = find_unlocked_test_files(&root, &reg_after);
+                let rem_total = rem.len();
+                summary.unlocked_test_files = rem.into_iter().take(5).collect();
+                summary
+                    .optimization_hints
+                    .retain(|h| !h.starts_with("AUTO_LOCK_DRIFT:"));
+                if rem_total > 0 {
+                    let preview = summary.unlocked_test_files.join(", ");
+                    summary.optimization_hints.push(format!(
+                        "AUTO_LOCK_DRIFT: {rem_total} passing test file(s) not locked in registry.json ({preview}). Lock via lab_register_case(lock: true) or lab_run(auto_lock_new: true)."
+                    ));
+                }
                 let mut v: Value = serde_json::from_str(&format_delta_json(&summary))?;
                 if !locked.is_empty() {
                     v["auto_locked_files"] = json!(locked);
@@ -2038,7 +2046,14 @@ pub fn audit_integrity(project_root: &Path) -> Result<Value> {
     let domain = load_manifest(project_root)
         .map(|m| m.domain)
         .unwrap_or_else(|_| "generic-cli".to_string());
-    let st = load_state(project_root);
+    let mut st = load_state(project_root);
+    let before_dirty = st.dirty_code_edits.len();
+    st.dirty_code_edits
+        .retain(|entry| crate::storage::is_path_inside_root(project_root, Path::new(entry)));
+    let pruned_stale_dirty_edits = before_dirty.saturating_sub(st.dirty_code_edits.len());
+    if pruned_stale_dirty_edits > 0 {
+        let _ = save_state(project_root, &st);
+    }
     let oracle_fresh = st.last_oracle_passed == Some(true)
         && match (st.last_edit_at, st.last_oracle_at) {
             (Some(e), Some(o)) => o >= e,
@@ -2047,6 +2062,11 @@ pub fn audit_integrity(project_root: &Path) -> Result<Value> {
         };
     let mock_coverage = analyze_mock_coverage(project_root, &domain, oracle_fresh);
     let mut warnings = Vec::new();
+    if pruned_stale_dirty_edits > 0 {
+        warnings.push(format!(
+            "PRUNED_STALE_OUT_OF_REPO_EDITS: removed {pruned_stale_dirty_edits} stale out-of-repo path(s) from .testlab/state.json."
+        ));
+    }
     if !unlocked_test_files.is_empty() {
         let preview: Vec<&str> = unlocked_test_files
             .iter()
@@ -2069,6 +2089,7 @@ pub fn audit_integrity(project_root: &Path) -> Result<Value> {
         "locked_cases": registry.cases.iter().filter(|c| c.status == CaseStatus::Locked).count(),
         "unlocked_count": unlocked_test_files.len(),
         "unlocked_test_files": unlocked_test_files,
+        "pruned_stale_dirty_edits": pruned_stale_dirty_edits,
         "hash_mismatches": hash_mismatches,
         "missing_files": missing_files,
         "anti_cheat_violations": anti_cheat_violations,

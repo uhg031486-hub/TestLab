@@ -457,7 +457,7 @@ pub fn execute_run(
         }
     }
 
-    let variants_executed = reported_variants.unwrap_or(if exit_ok && failed == 0 { variants_env } else { 0 });
+    let variants_executed = reported_variants.unwrap_or(passed as u64);
 
     let ratchet_status = if tier == RunTier::Regression || tier == RunTier::Stress {
         match check_run_ratchet(&manifest.ratchet, passed, failed, skipped) {
@@ -850,6 +850,23 @@ pub fn resolve_python_pytest_cmd(project_root: &Path, cmd: &str) -> String {
         }
         return format!("python -m pytest{rest}");
     }
+    for prefix in ["python -m pytest", "python3 -m pytest"] {
+        if trimmed == prefix || trimmed.starts_with(&format!("{prefix} ")) {
+            let rest = trimmed.strip_prefix(prefix).unwrap_or("");
+            let venv_py_win = project_root.join(".venv/Scripts/python.exe");
+            let venv_py_unix = project_root.join(".venv/bin/python");
+            if venv_py_win.is_file() {
+                return format!("\"{}\" -m pytest{rest}", venv_py_win.display());
+            }
+            if venv_py_unix.is_file() {
+                return format!("\"{}\" -m pytest{rest}", venv_py_unix.display());
+            }
+            if project_root.join("uv.lock").is_file() {
+                return format!("uv run pytest{rest}");
+            }
+            return trimmed.to_string();
+        }
+    }
     cmd.to_string()
 }
 
@@ -1227,6 +1244,19 @@ mod tests {
         let zero_sum = execute_run(&dir, RunTier::Fast, None, None).unwrap();
         assert_eq!(zero_sum.status, "FAIL");
         assert!(zero_sum.failures.iter().any(|f| f.test_name == "NO_TESTS_EXECUTED"));
+
+        // resolve_python_pytest_cmd prefers .venv/Scripts/python.exe (or .venv/bin/python) even for "python -m pytest"
+        let venv_dir = if cfg!(windows) {
+            dir.join(".venv/Scripts")
+        } else {
+            dir.join(".venv/bin")
+        };
+        fs::create_dir_all(&venv_dir).unwrap();
+        let venv_py = venv_dir.join(if cfg!(windows) { "python.exe" } else { "python" });
+        fs::write(&venv_py, "").unwrap();
+        let resolved = resolve_python_pytest_cmd(&dir, "python -m pytest -x -q tests/");
+        assert!(resolved.contains(".venv"), "expected .venv in resolved cmd: {resolved}");
+        assert!(resolved.contains("-m pytest -x -q tests/"));
 
         let _ = fs::remove_dir_all(&dir);
     }

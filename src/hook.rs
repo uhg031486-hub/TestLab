@@ -66,7 +66,9 @@ fn find_lab_root(start: &Path) -> Option<PathBuf> {
 }
 
 pub fn handle_hook(event: &str, host_req: HostFormat, raw_stdin: &str) -> (String, i32) {
-    let payload: Value = serde_json::from_str(raw_stdin).unwrap_or_else(|_| json!({}));
+    // Strip UTF-8 BOM emitted by Windows PowerShell 5.1 pipes so hooks never silently fail open.
+    let clean_stdin = raw_stdin.trim_start_matches('\u{feff}');
+    let payload: Value = serde_json::from_str(clean_stdin).unwrap_or_else(|_| json!({}));
     let host = detect_host(host_req, &payload);
     let cwd = extract_cwd(&payload);
 
@@ -630,21 +632,34 @@ fn check_command_tamper(cmd: &str) -> Option<String> {
 
     let write_verbs = [
         "rm ",
+        "ri ",
         "del ",
+        "erase ",
+        "rd ",
+        "rmdir ",
         "remove-item",
+        "sc ",
         "set-content",
+        "ni ",
+        "new-item",
         "out-file",
+        "ac ",
         "add-content",
+        "clc ",
+        "clear-content",
         " >",
         ">>",
         "truncate",
         "mv ",
+        "mi ",
         "move-item",
-        "clear-content",
         "tee ",
         "cp ",
+        "cpi ",
         "copy ",
         "copy-item",
+        "git checkout",
+        "git restore",
         "sed -i",
         "python ",
         "python3 ",
@@ -735,8 +750,47 @@ fn unquoted_prefix(seg: &str) -> String {
     out.to_lowercase()
 }
 
+fn unwrap_shell_wrapper(seg: &str) -> String {
+    let trimmed = seg.trim();
+    let lower = trimmed.to_lowercase();
+    for pfx in [
+        "cmd /c ",
+        "cmd.exe /c ",
+        "pwsh -command ",
+        "pwsh -c ",
+        "powershell -command ",
+        "powershell -c ",
+        "powershell.exe -command ",
+        "powershell.exe -c ",
+        "bash -c ",
+        "sh -c ",
+    ] {
+        if lower.starts_with(pfx) {
+            let rest = trimmed[pfx.len()..].trim();
+            if (rest.starts_with('"') && rest.ends_with('"') && rest.len() >= 2)
+                || (rest.starts_with('\'') && rest.ends_with('\'') && rest.len() >= 2)
+            {
+                return rest[1..rest.len() - 1].to_string();
+            }
+            return rest.to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
 pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
-    for raw_seg in split_shell_segments(cmd) {
+    let mut queue = split_shell_segments(cmd);
+    let mut idx_q = 0;
+    while idx_q < queue.len() && idx_q < 24 {
+        let raw_seg = queue[idx_q].clone();
+        idx_q += 1;
+        let unwrapped = unwrap_shell_wrapper(&raw_seg);
+        if unwrapped != raw_seg.trim() {
+            for inner in split_shell_segments(&unwrapped) {
+                queue.push(inner);
+            }
+            continue;
+        }
         let seg = unquoted_prefix(&raw_seg);
         let t = seg.trim();
         if t.is_empty()
@@ -787,8 +841,12 @@ pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
             "helm upgrade",
             "kubectl apply",
             "npm publish",
+            "npm run deploy",
+            "npm run release",
             "pnpm publish",
+            "pnpm run deploy",
             "yarn publish",
+            "yarn deploy",
             "cargo publish",
             "twine upload",
             "poetry publish",
@@ -1236,5 +1294,64 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn v142_strips_utf8_bom_blocks_ps_aliases_git_checkout_and_shell_wrappers() {
+        let dir = setup_temp_lab("v142_sec");
+
+        // 1. UTF-8 BOM from PowerShell 5.1 stdin must NOT fail open
+        let bom_payload = format!(
+            "\u{feff}{}",
+            json!({
+                "hookEventName": "PreToolUse",
+                "cwd": dir.to_string_lossy(),
+                "toolCall": {
+                    "name": "write_file",
+                    "args": { "Path": dir.join(".testlab/registry.json").to_string_lossy(), "Content": "{}" }
+                }
+            })
+        );
+        let (ob, _) = handle_hook("pre-tool", HostFormat::Antigravity, &bom_payload);
+        assert_eq!(serde_json::from_str::<Value>(&ob).unwrap()["decision"], "deny");
+
+        // 2. PowerShell aliases (ri, sc) and git checkout/restore targeting .testlab/
+        for cmd in [
+            "ri .testlab\\registry.json",
+            "sc .testlab\\glossary.json '{}'",
+            "git checkout -- .testlab/registry.json",
+            "git restore .testlab/registry.json",
+        ] {
+            let p = json!({
+                "hookEventName": "PreToolUse",
+                "cwd": dir.to_string_lossy(),
+                "toolCall": { "name": "run_command", "args": { "CommandLine": cmd } }
+            })
+            .to_string();
+            let (o, _) = handle_hook("pre-tool", HostFormat::Antigravity, &p);
+            assert_eq!(serde_json::from_str::<Value>(&o).unwrap()["decision"], "deny", "expected deny for {cmd}");
+        }
+
+        // 3. Pre-Deploy Gate unwraps cmd /c, pwsh -Command, and catches npm run deploy
+        let mut st = load_state(&dir);
+        st.dirty_code_edits = vec!["src/app.ts".into()];
+        st.last_edit_at = Some(Utc::now());
+        save_state(&dir, &st).unwrap();
+        for cmd in [
+            "cmd /c \"wrangler pages deploy dist\"",
+            "pwsh -Command \"git push\"",
+            "npm run deploy",
+        ] {
+            let p = json!({
+                "hookEventName": "PreToolUse",
+                "cwd": dir.to_string_lossy(),
+                "toolCall": { "name": "run_command", "args": { "CommandLine": cmd } }
+            })
+            .to_string();
+            let (o, _) = handle_hook("pre-tool", HostFormat::Antigravity, &p);
+            assert_eq!(serde_json::from_str::<Value>(&o).unwrap()["decision"], "deny", "expected deny for {cmd}");
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
