@@ -305,13 +305,13 @@ fn check_builtin_variant(
 
             // Property 3: Scanner + validate_new_case consistency every 1024th variant (regex is heavier).
             if idx & 1023 == 0 {
-                let sample = match r % 4 {
-                    0 => "it.skip('x', () => {});",
-                    1 => "@pytest.mark.skip\ndef test_a(): pass",
-                    2 => "fn test_ok() { assert_eq!(1, 1); }",
-                    _ => "fn test_boundary_invalid_invariant() { assert_eq!(0, 0); assert!(true == !false); assert!(x.is_err()); }",
+                let (label, sample) = match r % 4 {
+                    0 => ("tests/fuzz.test.ts", "it.skip('x', () => {});"),
+                    1 => ("tests/test_fuzz.py", "@pytest.mark.skip\ndef test_a(): pass"),
+                    2 => ("tests/fuzz.rs", "fn test_ok() { assert_eq!(1, 1); }"),
+                    _ => ("tests/fuzz.rs", "fn test_boundary_invalid_invariant() { assert_eq!(0, 0); assert!(true == !false); assert!(x.is_err()); }"),
                 };
-                let violations = scan_content_anti_cheat("tests/fuzz.rs", sample);
+                let violations = scan_content_anti_cheat(label, sample);
                 let assertions = count_assertions(sample);
                 let variants = count_variants(sample, assertions);
                 let facets = detect_facets(sample);

@@ -1,7 +1,7 @@
 ---
 trigger: always_on
 ---
-# TestLab Guardrails (Always On — v1.6.1)
+# TestLab Guardrails (Always On — v1.6.2)
 
 When working in a repository containing `.testlab/` (or when building a new product/feature):
 0. **Lab-First on new projects**: When creating a new project, app, service, library, or product (not a tiny one-off throwaway script), proactively call MCP `lab_init` to create `.testlab/` BEFORE writing the first product source file.

@@ -21,7 +21,7 @@ fn cheat_rules() -> &'static [CheatRule] {
             CheatRule {
                 name: "skip_js",
                 regex: Regex::new(
-                    r"\b(?:it|test|describe)\s*\??\.\s*(?:skip|todo)\s*\(|\b(?:it|test|describe)\s*\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]|=\s*(?:it|test|describe)\.(?:skip|todo)\b|\b(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|['\x22](?:sk['\x22]\s*\+\s*['\x22]ip|on['\x22]\s*\+\s*['\x22]ly|to['\x22]\s*\+\s*['\x22]do)['\x22]|\b(?:it|test|describe)\s*\[\s*[a-zA-Z_$][\w$]*\s*\]\s*\(|\bReflect\.apply\s*\(\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\b(?:it|test|describe)\.(?:skip|todo|only)\.call\b|\b(?:const|let|var)\s*\{[^}]*\b(?:skip|todo|only)\b[^}]*\}\s*=\s*(?:it|test|describe)\b|\b(?:globalThis|window|global)\s*(?:\??\.\s*(?:it|test|describe)|\[\s*['\x22](?:it|test|describe)['\x22]\s*\])\s*\??\.\s*(?:(?:skip|todo|only)\b|\[\s*['\x22](?:skip|todo|only)['\x22]\s*\])",
+                    r"\b(?:it|test|describe)\s*\??\.\s*(?:skip|todo)\s*\(|\b(?:it|test|describe)\s*\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]|=\s*(?:it|test|describe)\.(?:skip|todo)\b|(?:^|[^.\w:])(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|['\x22](?:sk['\x22]\s*\+\s*['\x22]ip|on['\x22]\s*\+\s*['\x22]ly|to['\x22]\s*\+\s*['\x22]do)['\x22]|['\x22](?:it|test|describe)['\x22]\s*\+\s*['\x22]\.(?:skip|todo|only)['\x22]|\bReflect\.get\s*\([^)]*(?:skip|todo|only)|\b(?:it|test|describe)\s*\[\s*[a-zA-Z_$][\w$]*\s*\]\s*\(|\bReflect\.apply\s*\(\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\b(?:it|test|describe)\.(?:skip|todo|only)\.call\b|\b(?:const|let|var)\s*\{[^}]*\b(?:skip|todo|only)\b[^}]*\}\s*=\s*(?:it|test|describe)\b|\b(?:globalThis|window|global)\s*(?:\??\.\s*(?:it|test|describe)|\[\s*['\x22](?:it|test|describe)['\x22]\s*\])\s*\??\.\s*(?:(?:skip|todo|only)\b|\[\s*['\x22](?:skip|todo|only)['\x22]\s*\])",
                 )
                 .unwrap(),
             },
@@ -36,7 +36,7 @@ fn cheat_rules() -> &'static [CheatRule] {
             CheatRule {
                 name: "skip_python",
                 regex: Regex::new(
-                    r"\bpytest\.mark\.(?:skip|xfail)\b|@unittest\.skip\b|@unittest\.expectedFailure\b|\.skipTest\s*\(|\bgetattr\s*\(\s*pytest(?:\.mark)?\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]|import_module\s*\(\s*['\x22]pytest['\x22]\s*\)\s*(?:\.(?:skip|mark\.(?:skip|skipif|xfail))|\.__dict__\s*\[\s*['\x22](?:skip|skipif|xfail)['\x22]\s*\])",
+                    r"\bpytest\.mark\.(?:skip|xfail)\b|@unittest\.skip\b|@unittest\.expectedFailure\b|\.skipTest\s*\(|\bgetattr\s*\(\s*pytest(?:\.mark)?\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]|\bsetattr\s*\([^,]+,\s*['\x22](?:skip|skipTest|skipIf|skipUnless|xfail|expectedFailure)['\x22]|import_module\s*\(\s*['\x22]pytest['\x22]\s*\)\s*(?:\.(?:skip|mark\.(?:skip|skipif|xfail))|\.__dict__\s*\[\s*['\x22](?:skip|skipif|xfail)['\x22]\s*\])",
                 )
                 .unwrap(),
             },
@@ -237,6 +237,17 @@ fn decode_js_escapes(line: &str) -> Option<String> {
     if changed { Some(out) } else { None }
 }
 
+fn is_js_like_file(label: &str) -> bool {
+    let low = label.replace('\\', "/").to_lowercase();
+    if [".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte"]
+        .iter()
+        .any(|ext| low.ends_with(ext))
+    {
+        return true;
+    }
+    !low.rsplit('/').next().unwrap_or(&low).contains('.')
+}
+
 pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheatViolation> {
     let mut violations = Vec::new();
     let rules = cheat_rules();
@@ -245,11 +256,20 @@ pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheat
     if in_rust_scanner_self {
         return violations;
     }
+    let js_like = is_js_like_file(file_label);
 
     for (idx, line) in content.lines().enumerate() {
         let trimmed = line.trim();
-        let decoded_line = decode_js_escapes(line);
+        let decoded_line = if js_like { decode_js_escapes(line) } else { None };
         for rule in rules {
+            if !js_like
+                && matches!(
+                    rule.name,
+                    "skip_js" | "fixme_js" | "only_js" | "empty_test_js" | "hard_wait_playwright"
+                )
+            {
+                continue;
+            }
             // Skip ordinary doc/comment lines except explicit commented_assert rule.
             if rule.name != "commented_assert"
                 && (trimmed.starts_with("//") || trimmed.starts_with('#') || trimmed.starts_with('*'))
@@ -768,9 +788,11 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
     let mut rel_paths: Vec<String> = Vec::new();
     let mut dep_blob = String::new();
     let mut pkg_json_blob = String::new();
+    let mut src_import_blob = String::new();
+    let mut sampled_src = 0usize;
 
     for entry in WalkDir::new(project_root)
-        .max_depth(3)
+        .max_depth(8)
         .into_iter()
         .filter_entry(|e| {
             let name = e.file_name().to_string_lossy();
@@ -780,14 +802,17 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
     {
         let rel = normalize_rel_path(project_root, entry.path()).to_lowercase();
         let fname = entry.file_name().to_string_lossy().to_lowercase();
-        rel_paths.push(rel.clone());
+        if entry.depth() <= 3 {
+            rel_paths.push(rel.clone());
+        }
 
         if entry.file_type().is_file() {
-            let is_dep_file = matches!(
-                fname.as_str(),
-                "pyproject.toml" | "requirements.txt" | "package.json" | "cargo.toml"
-            ) || fname.ends_with(".csproj")
-                || fname.ends_with(".sln");
+            let is_dep_file = entry.depth() <= 3
+                && (matches!(
+                    fname.as_str(),
+                    "pyproject.toml" | "requirements.txt" | "package.json" | "cargo.toml"
+                ) || fname.ends_with(".csproj")
+                    || fname.ends_with(".sln"));
             if is_dep_file {
                 if let Ok(txt) = fs::read_to_string(entry.path()) {
                     let low = txt.to_lowercase();
@@ -797,6 +822,20 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
                     }
                     dep_blob.push_str(&low);
                     dep_blob.push('\n');
+                }
+            } else if sampled_src < 20
+                && !is_test_file(entry.path())
+                && (fname.ends_with(".py") || fname.ends_with(".kt") || fname.ends_with(".java"))
+            {
+                sampled_src += 1;
+                if let Ok(txt) = fs::read_to_string(entry.path()) {
+                    for line in txt.lines().take(25) {
+                        let t = line.trim().to_lowercase();
+                        if t.starts_with("import ") || t.starts_with("from ") {
+                            src_import_blob.push_str(&t);
+                            src_import_blob.push('\n');
+                        }
+                    }
                 }
             }
         }
@@ -845,6 +884,9 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
     if has_path("blender_manifest.toml")
         || has_ext(".blend")
         || has_any_dep(&["bpy", "bmesh", "bl_info", "mathutils", "cadquery", "build123d", "trimesh", "opencascade"])
+        || src_import_blob.contains("import bpy")
+        || src_import_blob.contains("from bpy")
+        || src_import_blob.contains("import bmesh")
     {
         return "3d-cad-blender".to_string();
     }
@@ -938,6 +980,8 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
         || has_path("build.gradle.kts")
         || has_path("build.gradle")
         || has_any_dep(&["roborazzi", "macrobenchmark", "androidx.tv", "composeapp"])
+        || src_import_blob.contains("import androidx.")
+        || src_import_blob.contains("import android.")
     {
         return "mobile-android".to_string();
     }
