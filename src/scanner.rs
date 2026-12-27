@@ -21,7 +21,7 @@ fn cheat_rules() -> &'static [CheatRule] {
             CheatRule {
                 name: "skip_js",
                 regex: Regex::new(
-                    r"\b(?:it|test|describe)\s*\??\.\s*(?:skip|todo)\s*\(|\b(?:it|test|describe)\s*\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]|=\s*(?:it|test|describe)\.(?:skip|todo)\b|\b(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|['\x22](?:sk['\x22]\s*\+\s*['\x22]ip|on['\x22]\s*\+\s*['\x22]ly|to['\x22]\s*\+\s*['\x22]do)['\x22]|\b(?:it|test|describe)\s*\[\s*[a-zA-Z_$][\w$]*\s*\]\s*\(|\bReflect\.apply\s*\(\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\b(?:it|test|describe)\.(?:skip|todo|only)\.call\b",
+                    r"\b(?:it|test|describe)\s*\??\.\s*(?:skip|todo)\s*\(|\b(?:it|test|describe)\s*\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]|=\s*(?:it|test|describe)\.(?:skip|todo)\b|\b(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|['\x22](?:sk['\x22]\s*\+\s*['\x22]ip|on['\x22]\s*\+\s*['\x22]ly|to['\x22]\s*\+\s*['\x22]do)['\x22]|\b(?:it|test|describe)\s*\[\s*[a-zA-Z_$][\w$]*\s*\]\s*\(|\bReflect\.apply\s*\(\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\b(?:it|test|describe)\.(?:skip|todo|only)\.call\b|\b(?:const|let|var)\s*\{[^}]*\b(?:skip|todo|only)\b[^}]*\}\s*=\s*(?:it|test|describe)\b|\b(?:globalThis|window|global)\s*(?:\??\.\s*(?:it|test|describe)|\[\s*['\x22](?:it|test|describe)['\x22]\s*\])\s*\??\.\s*(?:(?:skip|todo|only)\b|\[\s*['\x22](?:skip|todo|only)['\x22]\s*\])",
                 )
                 .unwrap(),
             },
@@ -36,7 +36,7 @@ fn cheat_rules() -> &'static [CheatRule] {
             CheatRule {
                 name: "skip_python",
                 regex: Regex::new(
-                    r"\bpytest\.mark\.(?:skip|xfail)\b|@unittest\.skip\b|@unittest\.expectedFailure\b|\.skipTest\s*\(",
+                    r"\bpytest\.mark\.(?:skip|xfail)\b|@unittest\.skip\b|@unittest\.expectedFailure\b|\.skipTest\s*\(|\bgetattr\s*\(\s*pytest(?:\.mark)?\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]|import_module\s*\(\s*['\x22]pytest['\x22]\s*\)\s*(?:\.(?:skip|mark\.(?:skip|skipif|xfail))|\.__dict__\s*\[\s*['\x22](?:skip|skipif|xfail)['\x22]\s*\])",
                 )
                 .unwrap(),
             },
@@ -177,6 +177,66 @@ fn case_row_regex() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"^\s*[\(\[]\s*[^/\n#].*[\)\]]\s*,?\s*$").unwrap())
 }
 
+fn decode_js_escapes(line: &str) -> Option<String> {
+    if !line.contains("\\u") && !line.contains("\\x") {
+        return None;
+    }
+    let bytes = line.as_bytes();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    let mut changed = false;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            match bytes[i + 1] {
+                b'x' if i + 4 <= bytes.len() => {
+                    if let Ok(hex) = std::str::from_utf8(&bytes[i + 2..i + 4]) {
+                        if let Ok(code) = u32::from_str_radix(hex, 16) {
+                            if let Some(ch) = char::from_u32(code) {
+                                out.push(ch);
+                                i += 4;
+                                changed = true;
+                                continue;
+                            }
+                        }
+                    }
+                }
+                b'u' if i + 2 < bytes.len() && bytes[i + 2] == b'{' => {
+                    if let Some(end_rel) = line[i + 3..].find('}') {
+                        let hex = &line[i + 3..i + 3 + end_rel];
+                        if !hex.is_empty() && hex.len() <= 6 {
+                            if let Ok(code) = u32::from_str_radix(hex, 16) {
+                                if let Some(ch) = char::from_u32(code) {
+                                    out.push(ch);
+                                    i += 4 + end_rel;
+                                    changed = true;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
+                b'u' if i + 6 <= bytes.len() => {
+                    if let Ok(hex) = std::str::from_utf8(&bytes[i + 2..i + 6]) {
+                        if let Ok(code) = u32::from_str_radix(hex, 16) {
+                            if let Some(ch) = char::from_u32(code) {
+                                out.push(ch);
+                                i += 6;
+                                changed = true;
+                                continue;
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let ch = line[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    if changed { Some(out) } else { None }
+}
+
 pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheatViolation> {
     let mut violations = Vec::new();
     let rules = cheat_rules();
@@ -188,6 +248,7 @@ pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheat
 
     for (idx, line) in content.lines().enumerate() {
         let trimmed = line.trim();
+        let decoded_line = decode_js_escapes(line);
         for rule in rules {
             // Skip ordinary doc/comment lines except explicit commented_assert rule.
             if rule.name != "commented_assert"
@@ -224,8 +285,15 @@ pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheat
                     continue;
                 }
             }
-            if rule.regex.is_match(line) {
-                if rule.name == "skipif_python" && is_exempt_conditional_skipif(line) {
+            let raw_hit = rule.regex.is_match(line);
+            let dec_hit = !raw_hit
+                && rule.name != "commented_assert"
+                && decoded_line
+                    .as_deref()
+                    .map(|d| rule.regex.is_match(d))
+                    .unwrap_or(false);
+            if raw_hit || dec_hit {
+                if raw_hit && rule.name == "skipif_python" && is_exempt_conditional_skipif(line) {
                     continue;
                 }
                 violations.push(AntiCheatViolation {
@@ -1479,7 +1547,7 @@ pub fn analyze_mock_coverage(
     });
     let mock_re = MOCK_TEST_RE.get_or_init(|| {
         Regex::new(
-            r"\b(?:vi|jest)\.(?:mock|spyOn)\s*\(|global(?:This)?\.fetch\s*=|window\.fetch\s*=|\bmockResolvedValue\b|\bmockImplementation\b|\bstubGlobal\s*\(|\bunittest\.mock\b|\bpatch\.object\s*\(|\bmocker\.(?:patch|spy|stub)\b|@patch\b|\bMagicMock\b|\bAsyncMock\b|\bmonkeypatch\.setattr\b|\bresponses\.add\b|\brespx\.|\bMockWebServer\b|\bmockk\s*[<(]|\bco?every\s*\{|\bMockito\.mock\b|\bmockito::(?:Server|mock)\b|\bwiremock\b|\bhttpmock\b|\bnock\s*\(|\bsetup(?:Server|Worker)\s*\(|\b(?:http|rest)\.(?:get|post|put|patch|delete|all)\s*\(|\b(?:fetchImpl|mockFetch|fakeFetch|stubFetch)\b|\bfetch\s*:\s*(?:async\s*)?\(|\bvm\.(?:createContext|runInNewContext)\s*\(|\bgomock\.NewController\b|\bNewMock[A-Z]\w*|\bnew\s+Mock<|\bSubstitute\.For<|\bMockURLProtocol\b|#\[automock\]|\bMockServer::start\b",
+            r"\b(?:vi|jest)\.(?:mock|spyOn)\s*\(|global(?:This)?\.fetch\s*=|window\.fetch\s*=|\bmockResolvedValue\b|\bmockImplementation\b|\bstubGlobal\s*\(|\bunittest\.mock\b|\bpatch\.object\s*\(|\bmocker\.(?:patch|spy|stub)\b|@patch\b|\bMagicMock\b|\bAsyncMock\b|\bmonkeypatch\.setattr\b|\bresponses\.add\b|\brespx\.|\bMockWebServer\b|\bmockk\s*[<(]|\bco?every\s*\{|\bMockito\.mock\b|\bmockito::(?:Server|mock)\b|\bwiremock\b|\bhttpmock\b|\bnock\s*\(|\bMockAgent\b|\bsetGlobalDispatcher\s*\(|\bsetup(?:Server|Worker)\s*\(|\b(?:http|rest)\.(?:get|post|put|patch|delete|all)\s*\(|\b(?:fetchImpl|mockFetch|fakeFetch|stubFetch)\b|\bfetch\s*:\s*(?:async\s*)?\(|\bvm\.(?:createContext|runInNewContext)\s*\(|\bgomock\.NewController\b|\bNewMock[A-Z]\w*|\bnew\s+Mock<|\bSubstitute\.For<|\bMockURLProtocol\b|#\[automock\]|\bMockServer::start\b",
         )
         .unwrap()
     });

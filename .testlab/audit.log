@@ -15,3 +15,5 @@
 {"timestamp":"2026-12-26T19:57:27.283227600Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=81 failed=0 skipped=0 variants=81 ratchet=LOCKED_UP","actor":"runner"}
 {"timestamp":"2026-12-26T19:58:01.435236900Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=81 failed=0 skipped=0 variants=81 ratchet=LOCKED_UP","actor":"runner"}
 {"timestamp":"2026-12-26T19:58:01.443861200Z","action":"CASE_AUTO_LOCKED","case_id":"auto_integration_v16_stateful_redteam_openapi_1","detail":"file=tests/integration_v16_stateful_redteam_openapi.rs variants=36 assertions=36","actor":"auto-lock"}
+{"timestamp":"2026-12-27T01:15:18.690007Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=83 failed=0 skipped=0 variants=83 ratchet=LOCKED_UP","actor":"runner"}
+{"timestamp":"2026-12-27T01:15:18.699074Z","action":"CASE_AUTO_LOCKED","case_id":"auto_integration_v161_wave4_1","detail":"file=tests/integration_v161_wave4.rs variants=14 assertions=14","actor":"auto-lock"}

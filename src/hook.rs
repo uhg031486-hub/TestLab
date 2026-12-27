@@ -8,8 +8,10 @@ use crate::storage::{
     save_state,
 };
 use chrono::Utc;
+use regex::Regex;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostFormat {
@@ -630,8 +632,33 @@ fn decode_b64_bytes(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+fn decode_ps_char_arrays(cmd: &str) -> Vec<String> {
+    static CHAR_ARR_RE: OnceLock<Regex> = OnceLock::new();
+    let re = CHAR_ARR_RE
+        .get_or_init(|| Regex::new(r"(?i)\[char\[\]\]\s*@?\(\s*([0-9,\s]+)\s*\)").unwrap());
+    let mut out = Vec::new();
+    for cap in re.captures_iter(cmd) {
+        let mut s = String::new();
+        for tok in cap[1].split(',') {
+            let t = tok.trim();
+            if t.is_empty() {
+                continue;
+            }
+            if let Ok(code) = t.parse::<u32>() {
+                if let Some(ch) = char::from_u32(code) {
+                    s.push(ch);
+                }
+            }
+        }
+        if !s.is_empty() {
+            out.push(s);
+        }
+    }
+    out
+}
+
 fn decode_ps_encoded_commands(cmd: &str) -> Vec<String> {
-    let mut decoded = Vec::new();
+    let mut decoded = decode_ps_char_arrays(cmd);
     let toks: Vec<&str> = cmd.split_whitespace().collect();
     for i in 0..toks.len().saturating_sub(1) {
         let f = toks[i].to_ascii_lowercase();
@@ -851,12 +878,6 @@ fn unwrap_shell_wrapper(seg: &str) -> String {
     for pfx in [
         "cmd /c ",
         "cmd.exe /c ",
-        "pwsh -command ",
-        "pwsh -c ",
-        "powershell -command ",
-        "powershell -c ",
-        "powershell.exe -command ",
-        "powershell.exe -c ",
         "bash -c ",
         "sh -c ",
     ] {
@@ -869,6 +890,62 @@ fn unwrap_shell_wrapper(seg: &str) -> String {
                 return inner.replace("\\\"", "\"").replace("\\'", "'");
             }
             return rest.replace("\\\"", "\"").replace("\\'", "'");
+        }
+    }
+    // PowerShell wrapper with optional flags (-NoProfile, -NonInteractive, -ExecutionPolicy Bypass, etc.)
+    for ps in ["pwsh ", "pwsh.exe ", "powershell ", "powershell.exe "] {
+        if lower.starts_with(ps) {
+            let mut rest = trimmed[ps.len()..].trim();
+            loop {
+                let rlow = rest.to_lowercase();
+                if rlow.starts_with("-command ") {
+                    let body = rest[9..].trim();
+                    let inner = if (body.starts_with('"') && body.ends_with('"') && body.len() >= 2)
+                        || (body.starts_with('\'') && body.ends_with('\'') && body.len() >= 2)
+                    {
+                        &body[1..body.len() - 1]
+                    } else {
+                        body
+                    };
+                    return inner.replace("\\\"", "\"").replace("\\'", "'");
+                }
+                if rlow.starts_with("-c ") {
+                    let body = rest[3..].trim();
+                    let inner = if (body.starts_with('"') && body.ends_with('"') && body.len() >= 2)
+                        || (body.starts_with('\'') && body.ends_with('\'') && body.len() >= 2)
+                    {
+                        &body[1..body.len() - 1]
+                    } else {
+                        body
+                    };
+                    return inner.replace("\\\"", "\"").replace("\\'", "'");
+                }
+                let matched_flag = [
+                    "-noprofile ",
+                    "-nop ",
+                    "-noninteractive ",
+                    "-nologo ",
+                    "-sta ",
+                    "-mta ",
+                ]
+                .iter()
+                .find(|f| rlow.starts_with(**f));
+                if let Some(f) = matched_flag {
+                    rest = rest[f.len()..].trim_start();
+                    continue;
+                }
+                let matched_kv = ["-executionpolicy ", "-ep ", "-windowstyle ", "-w "]
+                    .iter()
+                    .find(|f| rlow.starts_with(**f));
+                if let Some(f) = matched_kv {
+                    let after_flag = rest[f.len()..].trim_start();
+                    if let Some((_, next)) = after_flag.split_once(char::is_whitespace) {
+                        rest = next.trim_start();
+                        continue;
+                    }
+                }
+                break;
+            }
         }
     }
     trimmed.to_string()
