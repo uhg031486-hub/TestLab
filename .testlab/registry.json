@@ -293,6 +293,30 @@
       "requirement_ids": [],
       "entity_family": null,
       "glossary_terms": []
+    },
+    {
+      "id": "auto_integration_v163_guarded_skips_and_bypasses_1",
+      "file": "tests/integration_v163_guarded_skips_and_bypasses.rs",
+      "module_scope": "*",
+      "kind": "contract",
+      "status": "LOCKED",
+      "sha256": "32418d62340c0869fd79a365c8e94fdd8a4757338331891e943867640ed7a745",
+      "facets": [
+        "happy",
+        "boundary",
+        "negative",
+        "domain_hazard"
+      ],
+      "variant_count": 11,
+      "assertion_count": 11,
+      "summary": "Auto-locked passing test file on lab_run",
+      "registered_at": "2026-12-27T04:08:12.592381400Z",
+      "locked_at": "2026-12-27T04:08:12.592382100Z",
+      "superseded_by": null,
+      "supersede_reason": null,
+      "requirement_ids": [],
+      "entity_family": null,
+      "glossary_terms": []
     }
   ],
   "invariants": [

@@ -36,7 +36,7 @@ fn cheat_rules() -> &'static [CheatRule] {
             CheatRule {
                 name: "skip_python",
                 regex: Regex::new(
-                    r"\bpytest\.mark\.(?:skip|xfail)\b|@unittest\.skip\b|@unittest\.expectedFailure\b|\.skipTest\s*\(|\bgetattr\s*\(\s*pytest(?:\.mark)?\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]|\bsetattr\s*\([^,]+,\s*['\x22](?:skip|skipTest|skipIf|skipUnless|xfail|expectedFailure)['\x22]|import_module\s*\(\s*['\x22]pytest['\x22]\s*\)\s*(?:\.(?:skip|mark\.(?:skip|skipif|xfail))|\.__dict__\s*\[\s*['\x22](?:skip|skipif|xfail)['\x22]\s*\])",
+                    r"\bpytest\.mark\.(?:skip|xfail)\b|@unittest\.skip\b|@unittest\.expectedFailure\b|\.skipTest\s*\(|\bgetattr\s*\(\s*pytest(?:\.mark)?\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]|\bsetattr\s*\([^,]+,\s*['\x22](?:skip|skipTest|skipIf|skipUnless|xfail|expectedFailure)['\x22]|\bvars\s*\(\s*pytest(?:\.mark)?\s*\)\s*\[\s*['\x22](?:skip|skipif|xfail)['\x22]\s*\]|\bsys\.modules\s*\[\s*['\x22]pytest['\x22]\s*\]\.(?:skip|mark\.(?:skip|skipif|xfail))|import_module\s*\(\s*['\x22]pytest['\x22]\s*\)\s*(?:\.(?:skip|mark\.(?:skip|skipif|xfail))|\.__dict__\s*\[\s*['\x22](?:skip|skipif|xfail)['\x22]\s*\])",
                 )
                 .unwrap(),
             },
@@ -248,6 +248,111 @@ fn is_js_like_file(label: &str) -> bool {
     !low.rsplit('/').next().unwrap_or(&low).contains('.')
 }
 
+fn is_descriptive_skip_reason(reason: &str) -> bool {
+    let r = reason.trim();
+    if r.len() < 10 {
+        return false;
+    }
+    let low = r.to_lowercase();
+    !["todo", "later", "broken", "flaky", "fixme", "temp", "hack", "wip", "skip for now"]
+        .iter()
+        .any(|bad| low.contains(bad))
+}
+
+fn is_trivial_guard_cond(cond: &str) -> bool {
+    let compact: String = cond.chars().filter(|c| !c.is_whitespace()).collect();
+    matches!(
+        compact.as_str(),
+        "" | "True" | "true" | "1" | "1==1" | "0==0" | "notFalse" | "not0" | "notNone" | "!false"
+    )
+}
+
+fn is_exempt_guarded_skiptest(lines: &[&str], idx: usize) -> bool {
+    static SKIPTEST_REASON_RE: OnceLock<Regex> = OnceLock::new();
+    let re = SKIPTEST_REASON_RE
+        .get_or_init(|| Regex::new(r#"\.skipTest\s*\(\s*(?:"([^"]+)"|'([^']+)')"#).unwrap());
+    let line = lines[idx];
+    let Some(cap) = re.captures(line) else {
+        return false;
+    };
+    let reason = cap.get(1).or_else(|| cap.get(2)).map(|m| m.as_str()).unwrap_or("");
+    if !is_descriptive_skip_reason(reason) {
+        return false;
+    }
+    // Must be immediately guarded by an `except` clause or non-trivial `if`/`elif` branch.
+    let mut prev_i = idx;
+    while prev_i > 0 {
+        prev_i -= 1;
+        let pt = lines[prev_i].trim();
+        if pt.is_empty() || pt.starts_with('#') {
+            continue;
+        }
+        if pt.starts_with("except ") || pt == "except:" {
+            return true;
+        }
+        if let Some(rest) = pt.strip_prefix("if ").or_else(|| pt.strip_prefix("elif ")) {
+            let cond = rest.trim_end_matches(':').trim();
+            return !is_trivial_guard_cond(cond);
+        }
+        break;
+    }
+    false
+}
+
+fn is_exempt_guarded_gtest_skip(lines: &[&str], idx: usize) -> bool {
+    static GTEST_REASON_RE: OnceLock<Regex> = OnceLock::new();
+    let re = GTEST_REASON_RE
+        .get_or_init(|| Regex::new(r#"GTEST_SKIP\s*\(\s*\)\s*(?:<<\s*[^";]+\s*)*<<\s*"([^"]+)""#).unwrap());
+    let line = lines[idx];
+    let Some(cap) = re.captures(line) else {
+        return false;
+    };
+    if !is_descriptive_skip_reason(&cap[1]) {
+        return false;
+    }
+    let trimmed = line.trim();
+    // Case 1: Inline guard `if (cond) GTEST_SKIP() << "descriptive reason";`
+    if let Some(pos) = trimmed.find("GTEST_SKIP") {
+        let before = trimmed[..pos].trim();
+        if let Some(start) = before.find("if") {
+            let after_if = before[start + 2..].trim();
+            if after_if.starts_with('(') && after_if.ends_with(')') {
+                let cond = &after_if[1..after_if.len() - 1];
+                return !is_trivial_guard_cond(cond);
+            }
+        }
+    }
+    // Case 2: Immediately preceded (within 3 non-empty lines) by `#if`/`#ifdef`/`#ifndef` or non-trivial `if (...)`
+    let mut back = 0usize;
+    let mut prev_i = idx;
+    while prev_i > 0 && back < 3 {
+        prev_i -= 1;
+        let pt = lines[prev_i].trim();
+        if pt.is_empty() || pt.starts_with("//") {
+            continue;
+        }
+        back += 1;
+        if pt.starts_with("#if ") || pt.starts_with("#ifdef ") || pt.starts_with("#ifndef ") {
+            return true;
+        }
+        if let Some(rest) = pt
+            .trim_start_matches('}')
+            .trim()
+            .strip_prefix("else if ")
+            .or_else(|| pt.trim_start_matches('}').trim().strip_prefix("else if("))
+            .or_else(|| pt.strip_prefix("if "))
+            .or_else(|| pt.strip_prefix("if("))
+        {
+            let cond = rest.trim_start_matches('(').split(')').next().unwrap_or("").trim();
+            if !is_trivial_guard_cond(cond) {
+                return true;
+            }
+            return false;
+        }
+    }
+    false
+}
+
 pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheatViolation> {
     let mut violations = Vec::new();
     let rules = cheat_rules();
@@ -257,8 +362,10 @@ pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheat
         return violations;
     }
     let js_like = is_js_like_file(file_label);
+    let lines: Vec<&str> = content.lines().collect();
 
-    for (idx, line) in content.lines().enumerate() {
+    for (idx, line) in lines.iter().enumerate() {
+        let line = *line;
         let trimmed = line.trim();
         let decoded_line = if js_like { decode_js_escapes(line) } else { None };
         for rule in rules {
@@ -314,6 +421,12 @@ pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheat
                     .unwrap_or(false);
             if raw_hit || dec_hit {
                 if raw_hit && rule.name == "skipif_python" && is_exempt_conditional_skipif(line) {
+                    continue;
+                }
+                if raw_hit && rule.name == "skip_python" && is_exempt_guarded_skiptest(&lines, idx) {
+                    continue;
+                }
+                if raw_hit && rule.name == "skip_gtest" && is_exempt_guarded_gtest_skip(&lines, idx) {
                     continue;
                 }
                 violations.push(AntiCheatViolation {
