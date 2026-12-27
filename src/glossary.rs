@@ -84,10 +84,13 @@ fn is_zero_width(c: char) -> bool {
             | '\u{2066}'..='\u{2069}'
             | '\u{FEFF}'
             | '\u{FE00}'..='\u{FE0F}'
+            | '\u{E0000}'..='\u{E007F}'
             | '\u{E0100}'..='\u{E01EF}'
             | '\u{034F}'
             | '\u{061C}'
             | '\u{180E}'
+            | '\u{3164}'
+            | '\u{FFA0}'
             | '\u{00AD}'
             | '\u{2060}'
     )
@@ -179,6 +182,11 @@ fn map_homoglyph(c: char) -> Option<char> {
         'Υ' => Some('Y'),
         'χ' => Some('x'),
         'Χ' => Some('X'),
+        // Latin/Armenian/Roman/Cyrillic extended lookalikes
+        'ı' => Some('i'),
+        'ⅼ' => Some('l'),
+        'լ' => Some('l'),
+        'ꚋ' => Some('t'),
         // Fullwidth ASCII (Ａ-Ｚ, ａ-ｚ, ０-９, punctuation)
         '\u{FF01}'..='\u{FF5E}' => char::from_u32((c as u32) - 0xFEE0),
         // Regional Indicator Symbols (🇱🇮🇳🇭 -> linh)
@@ -267,6 +275,10 @@ pub fn normalize_for_match(input: &str) -> NormalizedText {
             anomalies.insert("nfd_combining".to_string());
             continue;
         }
+        if matches!(mapped, '\u{00B7}' | '\u{30FB}') {
+            anomalies.insert("zero_width".to_string());
+            continue;
+        }
 
         let folded = fold_precomposed_latin(mapped);
         for lc in folded.to_lowercase() {
@@ -291,10 +303,11 @@ pub fn normalize_for_match(input: &str) -> NormalizedText {
     }
 }
 
-fn contains_on_token_boundary(haystack: &str, needle: &str) -> bool {
+fn find_token_boundary_spans(haystack: &str, needle: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
     let needle = needle.trim();
     if needle.is_empty() || haystack.len() < needle.len() {
-        return false;
+        return spans;
     }
     let needle_first_alnum = needle
         .chars()
@@ -334,7 +347,7 @@ fn contains_on_token_boundary(haystack: &str, needle: &str) -> bool {
         };
 
         if left_ok && right_ok {
-            return true;
+            spans.push((idx, end));
         }
 
         if let Some(ch) = haystack[idx..].chars().next() {
@@ -343,58 +356,214 @@ fn contains_on_token_boundary(haystack: &str, needle: &str) -> bool {
             break;
         }
     }
+    spans
+}
+
+fn is_span_negated(haystack_folded: &str, start: usize) -> bool {
+    let prefix = haystack_folded[..start].trim_end();
+    const CUES: &[&str] = &[
+        "khong phai",
+        "chang phai",
+        "chua phai",
+        "không phải",
+        "chẳng phải",
+        "chưa phải",
+        "not",
+        "isn't",
+        "isnt",
+        "no longer",
+    ];
+    for cue in CUES {
+        if let Some(rest) = prefix.strip_suffix(cue) {
+            if rest.is_empty()
+                || rest
+                    .chars()
+                    .next_back()
+                    .map(|c| !c.is_alphanumeric())
+                    .unwrap_or(true)
+            {
+                return true;
+            }
+        }
+    }
     false
+}
+
+fn fold_hyphens_to_space(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut last_space = true;
+    for ch in s.chars() {
+        if ch == '-' || ch == '–' || ch == '—' {
+            if !last_space {
+                out.push(' ');
+                last_space = true;
+            }
+        } else if ch == ' ' {
+            if !last_space {
+                out.push(' ');
+                last_space = true;
+            }
+        } else {
+            out.push(ch);
+            last_space = false;
+        }
+    }
+    if out.ends_with(' ') {
+        out.pop();
+    }
+    out
+}
+
+fn decode_tag_chars_ascii(input: &str) -> Option<String> {
+    if !input.chars().any(|c| ('\u{E0020}'..='\u{E007E}').contains(&c)) {
+        return None;
+    }
+    let mut out = String::with_capacity(input.len());
+    for c in input.chars() {
+        if ('\u{E0020}'..='\u{E007E}').contains(&c) {
+            if let Some(a) = char::from_u32((c as u32) - 0xE0000) {
+                out.push(a);
+                continue;
+            }
+        }
+        out.push(c);
+    }
+    Some(out)
 }
 
 pub fn classify_text(store: &GlossaryStore, input: &str) -> ClassificationResult {
     let norm = normalize_for_match(input);
+    let ascii_spaced = fold_hyphens_to_space(&norm.ascii_folded);
+    let tag_decoded_norm = decode_tag_chars_ascii(input).map(|s| normalize_for_match(&s));
     let mut matches = Vec::new();
     let mut canonical_classes = Vec::new();
     let mut validation_rules = Vec::new();
     let mut rejected_negative_hits = Vec::new();
 
     for entry in &store.terms {
-        // Check positive candidate matches (term + aliases)
-        let mut best: Option<(f64, String)> = None;
+        // Check positive candidate matches (term + aliases) and keep matching haystack/spans.
+        let mut best: Option<(f64, String, u8, Vec<(usize, usize)>)> = None;
         for candidate in std::iter::once(&entry.term).chain(entry.aliases.iter()) {
             let c_norm = normalize_for_match(candidate);
             if c_norm.folded_case.is_empty() {
                 continue;
             }
-            if contains_on_token_boundary(&norm.folded_case, &c_norm.folded_case) {
-                best = Some((1.0, candidate.clone()));
+            let exact_spans = find_token_boundary_spans(&norm.folded_case, &c_norm.folded_case);
+            if !exact_spans.is_empty() {
+                best = Some((1.0, candidate.clone(), 0, exact_spans));
                 break;
             }
-            if !c_norm.ascii_folded.is_empty()
-                && contains_on_token_boundary(&norm.ascii_folded, &c_norm.ascii_folded)
-            {
-                let replace = best.as_ref().map(|(s, _)| *s < 0.9).unwrap_or(true);
-                if replace {
-                    best = Some((0.9, candidate.clone()));
+            if !c_norm.ascii_folded.is_empty() {
+                let fold_spans = find_token_boundary_spans(&norm.ascii_folded, &c_norm.ascii_folded);
+                if !fold_spans.is_empty() {
+                    let replace = best.as_ref().map(|(s, _, _, _)| *s < 0.9).unwrap_or(true);
+                    if replace {
+                        best = Some((0.9, candidate.clone(), 1, fold_spans));
+                    }
+                    continue;
+                }
+                let spaced_cand = fold_hyphens_to_space(&c_norm.ascii_folded);
+                let spaced_spans = find_token_boundary_spans(&ascii_spaced, &spaced_cand);
+                if !spaced_spans.is_empty() {
+                    let replace = best.as_ref().map(|(s, _, _, _)| *s < 0.85).unwrap_or(true);
+                    if replace {
+                        best = Some((0.85, candidate.clone(), 2, spaced_spans));
+                    }
+                    continue;
+                }
+                if let Some(ref tnorm) = tag_decoded_norm {
+                    let tag_spans = find_token_boundary_spans(&tnorm.ascii_folded, &c_norm.ascii_folded);
+                    if !tag_spans.is_empty() {
+                        let replace = best.as_ref().map(|(s, _, _, _)| *s < 0.85).unwrap_or(true);
+                        if replace {
+                            best = Some((0.85, candidate.clone(), 3, tag_spans));
+                        }
+                    }
                 }
             }
         }
 
-        let Some((score, matched_as)) = best else {
+        let Some((score, matched_as, mode, pos_spans)) = best else {
             continue;
         };
 
-        // Negative-example guard suppresses false positives when trap phrase hits.
-        let mut neg_hit: Option<String> = None;
+        // Negative-example guard suppresses false positives only when every positive occurrence
+        // falls inside a non-negated trap phrase.
+        let pos_hay = match mode {
+            0 => norm.folded_case.as_str(),
+            1 => norm.ascii_folded.as_str(),
+            2 => ascii_spaced.as_str(),
+            _ => tag_decoded_norm
+                .as_ref()
+                .map(|t| t.ascii_folded.as_str())
+                .unwrap_or(norm.ascii_folded.as_str()),
+        };
+        let mut trap_spans: Vec<(usize, usize)> = Vec::new();
+        let mut first_neg: Option<String> = None;
         for neg in &entry.negative_examples {
             let neg_norm = normalize_for_match(neg);
-            if (!neg_norm.folded_case.is_empty()
-                && contains_on_token_boundary(&norm.folded_case, &neg_norm.folded_case))
-                || (!neg_norm.ascii_folded.is_empty()
-                    && contains_on_token_boundary(&norm.ascii_folded, &neg_norm.ascii_folded))
-            {
-                neg_hit = Some(neg.clone());
-                break;
+            let neg_needle = match mode {
+                0 => neg_norm.folded_case.clone(),
+                1 => neg_norm.ascii_folded.clone(),
+                _ => fold_hyphens_to_space(&neg_norm.ascii_folded),
+            };
+            if neg_needle.is_empty() {
+                continue;
+            }
+            let hits: Vec<(usize, usize)> = find_token_boundary_spans(pos_hay, &neg_needle)
+                .into_iter()
+                .filter(|(s, _)| !is_span_negated(pos_hay, *s))
+                .collect();
+            if !hits.is_empty() {
+                if first_neg.is_none() {
+                    first_neg = Some(neg.clone());
+                }
+                trap_spans.extend(hits);
+            }
+            // Also check ascii_folded when mode == 0 so NFD/homoglyph traps still suppress exact hits.
+            if mode == 0 && !neg_norm.ascii_folded.is_empty() {
+                let fold_hits: Vec<(usize, usize)> =
+                    find_token_boundary_spans(&norm.ascii_folded, &neg_norm.ascii_folded)
+                        .into_iter()
+                        .filter(|(s, _)| !is_span_negated(&norm.ascii_folded, *s))
+                        .collect();
+                if !fold_hits.is_empty() {
+                    let c_norm = normalize_for_match(&matched_as);
+                    let f_pos = find_token_boundary_spans(&norm.ascii_folded, &c_norm.ascii_folded);
+                    if !f_pos.is_empty()
+                        && f_pos
+                            .iter()
+                            .all(|(ps, pe)| fold_hits.iter().any(|(ns, ne)| *ns <= *ps && *pe <= *ne))
+                    {
+                        if first_neg.is_none() {
+                            first_neg = Some(neg.clone());
+                        }
+                        rejected_negative_hits.push(format!("{}: {}", entry.term, first_neg.clone().unwrap()));
+                        trap_spans.clear();
+                        first_neg = None;
+                        break;
+                    }
+                }
             }
         }
-
-        if let Some(neg) = neg_hit {
-            rejected_negative_hits.push(format!("{}: {}", entry.term, neg));
+        // Check if mode==0 cross-fold check already suppressed.
+        if rejected_negative_hits
+            .last()
+            .map(|x| x.starts_with(&format!("{}: ", entry.term)))
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        if !trap_spans.is_empty()
+            && pos_spans
+                .iter()
+                .all(|(ps, pe)| trap_spans.iter().any(|(ns, ne)| *ns <= *ps && *pe <= *ne))
+        {
+            rejected_negative_hits.push(format!(
+                "{}: {}",
+                entry.term,
+                first_neg.unwrap_or_default()
+            ));
             continue;
         }
 

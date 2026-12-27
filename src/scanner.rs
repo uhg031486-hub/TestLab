@@ -21,7 +21,7 @@ fn cheat_rules() -> &'static [CheatRule] {
             CheatRule {
                 name: "skip_js",
                 regex: Regex::new(
-                    r"\b(?:it|test|describe)\s*\??\.\s*(?:skip|todo)\s*\(|\b(?:it|test|describe)\s*\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]|\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]\s*:\s*(?:async\s*)?(?:\(|function)|=\s*(?:it|test|describe)\.(?:skip|todo)\b|(?:^|[^.\w:])(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|['\x22](?:sk['\x22]\s*\+\s*['\x22]ip|on['\x22]\s*\+\s*['\x22]ly|to['\x22]\s*\+\s*['\x22]do)['\x22]|['\x22](?:it|test|describe)['\x22]\s*\+\s*['\x22]\.(?:skip|todo|only)['\x22]|\[\s*['\x22]sk['\x22]\s*,\s*['\x22]ip['\x22]\s*\]\.join\s*\(|\bReflect\.get\s*\([^)]*(?:skip|todo|only)|\bnew\s+Function\s*\([^)]*\.(?:skip|todo|only)\b|\bSymbol\.for\s*\(\s*['\x22](?:it|test|describe)\.(?:skip|todo|only)['\x22]\s*\)|\bObject\.defineProperty\s*\([^)]*(?:skip|todo|only)|\bnew\s+Proxy\s*\(\s*\{[^}]*\b(?:skip|todo|only)\s*:|\b(?:it|test|describe)\s*\[\s*[a-zA-Z_$][\w$]*\s*\]\s*\(|\bReflect\.apply\s*\(\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\b(?:it|test|describe)\.(?:skip|todo|only)\.call\b|\b(?:const|let|var)\s*\{[^}]*\b(?:skip|todo|only)\b[^}]*\}\s*=\s*(?:it|test|describe)\b|\b(?:globalThis|window|global)\s*(?:\??\.\s*(?:it|test|describe)|\[\s*['\x22](?:it|test|describe)['\x22]\s*\])\s*\??\.\s*(?:(?:skip|todo|only)\b|\[\s*['\x22](?:skip|todo|only)['\x22]\s*\])",
+                    r"\b(?:it|test|describe)\s*\??\.\s*(?:skip|todo)\s*\(|\b(?:it|test|describe)\s*\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]|\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]\s*:\s*(?:async\s*)?(?:\(|function)|=\s*(?:it|test|describe)\.(?:skip|todo)\b|\.(?:set)\s*\([^,]+,\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\?\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\[\s*\[\s*[a-zA-Z_$][\w$]*\s*,\s*(?:it|test|describe)\.(?:skip|todo|only)\b|(?:^|[^.\w:])(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|['\x22](?:sk['\x22]\s*\+\s*['\x22]ip|on['\x22]\s*\+\s*['\x22]ly|to['\x22]\s*\+\s*['\x22]do)['\x22]|['\x22](?:it|test|describe)['\x22]\s*\+\s*['\x22]\.(?:skip|todo|only)['\x22]|\[\s*['\x22]sk['\x22]\s*,\s*['\x22]ip['\x22]\s*\]\.join\s*\(|\bReflect\.get\s*\([^)]*(?:skip|todo|only|xit|xtest|xdescribe|fit|fdescribe)|\bnew\s+Function\s*\([^)]*\.(?:skip|todo|only)\b|\bSymbol\.for\s*\(\s*['\x22](?:it|test|describe)\.(?:skip|todo|only)['\x22]\s*\)|\bObject\.defineProperty\s*\([^)]*(?:skip|todo|only|xit|xtest|xdescribe|fit|fdescribe)|\bnew\s+Proxy\s*\(\s*\{[^}]*\b(?:skip|todo|only)\s*:|\bnew\s+Proxy\s*\([^)]*,\s*\{[^}]*\bget\b[^}]*(?:skip|todo|only|xit|xtest|xdescribe|fit|fdescribe)\b|\b(?:it|test|describe)\s*\[\s*[a-zA-Z_$][\w$]*\s*\]\s*\(|\bReflect\.apply\s*\(\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\b(?:it|test|describe)\.(?:skip|todo|only)\.call\b|\b(?:const|let|var)\s*\{[^}]*\b(?:skip|todo|only)\b[^}]*\}\s*=\s*(?:it|test|describe)\b|\b(?:globalThis|window|global)\s*(?:\??\.\s*(?:it|test|describe)|\[\s*['\x22](?:it|test|describe)['\x22]\s*\])\s*(?:\??\.\s*(?:skip|todo|only)\b|(?:\??\.)?\s*\[\s*['\x22](?:skip|todo|only)['\x22](?:\s+as\s+const)?\s*\])",
                 )
                 .unwrap(),
             },
@@ -36,7 +36,7 @@ fn cheat_rules() -> &'static [CheatRule] {
             CheatRule {
                 name: "skip_python",
                 regex: Regex::new(
-                    r"\bpytest\.mark\.(?:skip|xfail)\b|@unittest\.skip\b|@unittest\.expectedFailure\b|\.skipTest\s*\(|\bgetattr\s*\(\s*pytest(?:\.mark)?\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]|\bgetattr\s*\(\s*vars\s*\(\s*pytest(?:\.mark)?\s*\)\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]|\bsetattr\s*\([^,]+,\s*['\x22](?:skip|skipTest|skipIf|skipUnless|xfail|expectedFailure)['\x22]|\bvars\s*\(\s*(?:pytest(?:\.mark)?|unittest\.TestCase)\s*\)\s*\[\s*['\x22](?:skip|skipif|skipTest|xfail)['\x22]\s*\]|\bsys\.modules\s*\[\s*['\x22]pytest['\x22]\s*\]\s*(?:=|\.(?:skip|mark\.(?:skip|skipif|xfail)))|\bexec\s*\(\s*compile\s*\([^)]*pytest[^)]*(?:skip|xfail)|import_module\s*\(\s*['\x22]pytest['\x22]\s*\)\s*(?:\.(?:skip|mark\.(?:skip|skipif|xfail))|\.__dict__\s*\[\s*['\x22](?:skip|skipif|xfail)['\x22]\s*\])",
+                    r"\bpytest\.mark\.(?:skip|xfail)\b|@unittest\.skip\b|@unittest\.expectedFailure\b|\.skipTest\s*\(|\bgetattr\s*\(\s*pytest(?:\.mark)?\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]|\bgetattr\s*\(\s*pytest\s*,\s*['\x22]mark['\x22]\s*\)[^\n]*(?:skip|skipif|xfail)\b|\bgetattr\s*\(\s*vars\s*\(\s*pytest(?:\.mark)?\s*\)\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]|\bgetattr\s*\([^)]*builtins[^)]*,\s*['\x22](?:setattr|getattr|__import__)['\x22]\s*\)[^;\n]*(?:skip|skipTest|SkipTest|xfail)\b|\bsetattr\s*\([^,]+,\s*['\x22](?:skip|skipTest|skipIf|skipUnless|xfail|expectedFailure)['\x22]|\bvars\s*\(\s*(?:pytest(?:\.mark)?|unittest\.TestCase)\s*\)\s*\[\s*['\x22](?:skip|skipif|skipTest|xfail)['\x22]\s*\]|\bsys\.modules\s*\[\s*['\x22]pytest['\x22]\s*\]\s*(?:=|\.(?:skip|mark\.(?:skip|skipif|xfail)))|\b__import__\s*\(\s*['\x22]pytest['\x22]\s*\)\s*\.(?:skip|mark\.(?:skip|skipif|xfail))\b|\bglobals\s*\(\s*\)\s*\[\s*['\x22]pytest['\x22]\s*\][^;\n]*(?:skip|skipif|xfail)\b|\bexec\s*\(\s*compile\s*\([^)]*(?:pytest|unittest)[^)]*(?:skip|SkipTest|xfail)|import_module\s*\(\s*['\x22]pytest['\x22]\s*\)\s*(?:\.(?:skip|mark\.(?:skip|skipif|xfail))|\.__dict__\s*\[\s*['\x22](?:skip|skipif|xfail)['\x22]\s*\])|\bgetattr\s*\(\s*(?:importlib\.)?import_module\s*\(\s*['\x22]pytest['\x22]\s*\)\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]",
                 )
                 .unwrap(),
             },
@@ -73,7 +73,10 @@ fn cheat_rules() -> &'static [CheatRule] {
             },
             CheatRule {
                 name: "skip_swift",
-                regex: Regex::new(r"\bXCTSkip(?:If)?\b").unwrap(),
+                regex: Regex::new(
+                    r"\bXCTSkip(?:If)?\b|\bXCTWithKnownIssue\b|@(?:Test|Suite)\s*\([^)]*\.disabled\b",
+                )
+                .unwrap(),
             },
             CheatRule {
                 name: "skip_prop",
@@ -101,7 +104,7 @@ fn cheat_rules() -> &'static [CheatRule] {
             CheatRule {
                 name: "empty_test_js",
                 regex: Regex::new(
-                    r"\b(?:it|test)\s*\([^)]*,\s*(?:async\s*)?(?:\(\s*\)\s*=>|function\s*(?:\w*\s*)?\([^)]*\))\s*\{\s*\}",
+                    r"\b(?:it|test)\s*\([^)]*,\s*(?:async\s*)?(?:\(\s*\)\s*=>|function\s*\*?\s*(?:\w*\s*)?\([^)]*\))\s*\{\s*\}",
                 )
                 .unwrap(),
             },
@@ -258,6 +261,100 @@ fn decode_js_confusables(line: &str) -> Option<String> {
     if changed { Some(out) } else { None }
 }
 
+fn decode_js_char_codes(line: &str) -> Option<String> {
+    if !line.contains("fromCharCode") {
+        return None;
+    }
+    static FROM_CHAR_RE: OnceLock<Regex> = OnceLock::new();
+    static ARR_MAP_RE: OnceLock<Regex> = OnceLock::new();
+    static CONST_ALIAS_RE: OnceLock<Regex> = OnceLock::new();
+
+    let mut changed = false;
+    let mut out = line.to_string();
+
+    let decode_nums = |csv: &str| -> Option<String> {
+        let mut s = String::new();
+        for tok in csv.split(',') {
+            let code: u32 = tok.trim().parse().ok()?;
+            s.push(char::from_u32(code)?);
+        }
+        if s.is_empty() { None } else { Some(s) }
+    };
+
+    let arr_re = ARR_MAP_RE.get_or_init(|| {
+        Regex::new(r"\[\s*(\d+(?:\s*,\s*\d+)+)\s*\]\.map\s*\([^)]*fromCharCode\s*\([^)]*\)\s*\)\.join\s*\([^)]*\)").unwrap()
+    });
+    if arr_re.is_match(&out) {
+        let replaced = arr_re.replace_all(&out, |cap: &regex::Captures| {
+            decode_nums(&cap[1])
+                .map(|s| {
+                    changed = true;
+                    format!("'{s}'")
+                })
+                .unwrap_or_else(|| cap[0].to_string())
+        });
+        out = replaced.into_owned();
+    }
+
+    let fc_re = FROM_CHAR_RE.get_or_init(|| {
+        Regex::new(r"String\.fromCharCode\s*\(\s*(\d+(?:\s*,\s*\d+)*)\s*\)").unwrap()
+    });
+    if fc_re.is_match(&out) {
+        let replaced = fc_re.replace_all(&out, |cap: &regex::Captures| {
+            decode_nums(&cap[1])
+                .map(|s| {
+                    changed = true;
+                    format!("'{s}'")
+                })
+                .unwrap_or_else(|| cap[0].to_string())
+        });
+        out = replaced.into_owned();
+    }
+
+    if changed {
+        // Propagate simple `const k = 'skip'; ... [k]` within the same line.
+        let alias_re = CONST_ALIAS_RE.get_or_init(|| {
+            Regex::new(r"\b(?:const|let|var)\s+([a-zA-Z_$][\w$]*)\s*=\s*'(skip|todo|only|xit|xtest|xdescribe|fit|fdescribe)'").unwrap()
+        });
+        let pairs: Vec<(String, String)> = alias_re
+            .captures_iter(&out)
+            .map(|c| (c[1].to_string(), c[2].to_string()))
+            .collect();
+        for (ident, val) in pairs {
+            out = out.replace(&format!("[{ident}]"), &format!("['{val}']"));
+        }
+        Some(out)
+    } else {
+        None
+    }
+}
+
+fn decode_py_chr_calls(line: &str) -> Option<String> {
+    if !line.contains("chr(") {
+        return None;
+    }
+    static CHR_RE: OnceLock<Regex> = OnceLock::new();
+    let re = CHR_RE.get_or_init(|| Regex::new(r"\bchr\s*\(\s*(\d{1,3})\s*\)").unwrap());
+    let mut changed = false;
+    let out = re.replace_all(line, |cap: &regex::Captures| {
+        if let Ok(code) = cap[1].parse::<u32>() {
+            if let Some(ch) = char::from_u32(code) {
+                if ch.is_ascii_graphic() || ch == ' ' {
+                    changed = true;
+                    let q = if ch == '\'' { '"' } else { '\'' };
+                    return format!("{q}{ch}{q}");
+                }
+            }
+        }
+        cap[0].to_string()
+    });
+    if changed {
+        Some(out.into_owned())
+    } else {
+        None
+    }
+}
+
 fn fold_str_concat(line: &str) -> Option<String> {
     static CONCAT_RE: OnceLock<Regex> = OnceLock::new();
     let re = CONCAT_RE.get_or_init(|| Regex::new(r#"['"]\s*\+\s*['"]"#).unwrap());
@@ -384,6 +481,17 @@ fn is_exempt_guarded_gtest_skip(lines: &[&str], idx: usize) -> bool {
     false
 }
 
+fn is_exempt_js_feature_guard(line: &str) -> bool {
+    static JS_FEATURE_TERNARY_RE: OnceLock<Regex> = OnceLock::new();
+    let re = JS_FEATURE_TERNARY_RE.get_or_init(|| {
+        Regex::new(
+            r"(?:typeof\s+[^?]+(?:===|!==)\s*['\x22](?:undefined|function)['\x22]|\bprocess\.platform\s*(?:===|!==))\s*\?\s*(?:it|test|describe)\.skip\s*:\s*(?:it|test|describe)\b",
+        )
+        .unwrap()
+    });
+    re.is_match(line)
+}
+
 pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheatViolation> {
     let mut violations = Vec::new();
     let rules = cheat_rules();
@@ -393,11 +501,24 @@ pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheat
         return violations;
     }
     let js_like = is_js_like_file(file_label);
+    let is_go_test_file = file_label.replace('\\', "/").to_lowercase().ends_with("_test.go");
     let lines: Vec<&str> = content.lines().collect();
 
     for (idx, line) in lines.iter().enumerate() {
         let line = *line;
         let trimmed = line.trim();
+        if is_go_test_file {
+            let t_low = trimmed.to_lowercase();
+            if t_low.starts_with("//go:build ignore") || t_low.starts_with("// +build ignore") {
+                violations.push(AntiCheatViolation {
+                    file: file_label.to_string(),
+                    line: idx + 1,
+                    rule: "skip_go".to_string(),
+                    snippet: trimmed.chars().take(120).collect(),
+                });
+                continue;
+            }
+        }
         let decoded_line = {
             let mut cur: Option<String> = None;
             if js_like {
@@ -408,6 +529,12 @@ pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheat
                 if let Some(conf) = decode_js_confusables(base) {
                     cur = Some(conf);
                 }
+                let base = cur.as_deref().unwrap_or(line);
+                if let Some(cc) = decode_js_char_codes(base) {
+                    cur = Some(cc);
+                }
+            } else if let Some(chrs) = decode_py_chr_calls(line) {
+                cur = Some(chrs);
             }
             let base = cur.as_deref().unwrap_or(line);
             if let Some(folded) = fold_str_concat(base) {
@@ -467,6 +594,9 @@ pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheat
                     .map(|d| rule.regex.is_match(d))
                     .unwrap_or(false);
             if raw_hit || dec_hit {
+                if raw_hit && rule.name == "skip_js" && is_exempt_js_feature_guard(line) {
+                    continue;
+                }
                 if raw_hit && rule.name == "skipif_python" && is_exempt_conditional_skipif(line) {
                     continue;
                 }
@@ -1753,13 +1883,13 @@ pub fn analyze_mock_coverage(
 
     let net_re = NETWORK_SRC_RE.get_or_init(|| {
         Regex::new(
-            r"(?i)\bfetch\s*\(|\baxios\b|\bXMLHttpRequest\b|\bWebSocket\b|\bhttps?\.request\b|\brequests\.(?:get|post|put|delete|patch|request)\b|\bhttpx\b|\baiohttp\b|\burllib\.request\b|\bOkHttpClient\b|\bHttpClient\b|\bWebClient\b|\bRestClient\b|\bURLSession\b|\bRetrofit\b|\bHttpURLConnection\b|\breqwest\b|\bureq::|\bhttp\.(?:Get|Post|Do|Client)\b|\bprisma\.|\bsqlx::|\bsqlalchemy\b|\bpsycopg\b|\bsupabase\b|\bmongoose\b|\bopenai\b|\banthropic\b|\bwrangler\b",
+            r"(?i)\bfetch\s*\(|\b(?:globalThis|window)\.fetch\b|\baxios\b|\bXMLHttpRequest\b|\bWebSocket\b|\bhttps?\.request\b|\brequests\.(?:get|post|put|delete|patch|request)\b|\bhttpx\b|\baiohttp\b|\burllib\.request\b|\bOkHttpClient\b|\bHttpClient\b|\bWebClient\b|\bRestClient\b|\bURLSession\b|\bRetrofit\b|\bHttpURLConnection\b|\breqwest\b|\bureq::|\bhttp\.(?:Get|Post|Do|Client)\b|\bprisma\.|\bsqlx::|\bsqlalchemy\b|\bpsycopg\b|\bsupabase\b|\bmongoose\b|\bopenai\b|\banthropic\b|\bwrangler\b",
         )
         .unwrap()
     });
     let mock_re = MOCK_TEST_RE.get_or_init(|| {
         Regex::new(
-            r"\b(?:vi|jest)\.(?:mock|spyOn)\s*\(|\bvi\.hoisted\s*\(|global(?:This)?\.fetch\s*=|window\.fetch\s*=|\bmockResolvedValue\b|\bmockImplementation\b|\bstubGlobal\s*\(|\bunittest\.mock\b|\bpatch\.object\s*\(|\bmocker\.(?:patch|spy|stub)\b|@patch\b|\bMagicMock\b|\bAsyncMock\b|\bmonkeypatch\.setattr\b|\bresponses\.add\b|\brespx\.|\bMockWebServer\b|\bMockEngine\b|\bmockk\s*[<(]|\bco?every\s*\{|\bMockito\.mock\b|\bmockito::(?:Server|mock)\b|\bwiremock\b|\bhttpmock\b|\bnock\s*\(|\bMockAgent\b|\bsetGlobalDispatcher\s*\(|\bsetup(?:Server|Worker)\s*\(|\b(?:http|rest)\.(?:get|post|put|patch|delete|all)\s*\(|\b(?:fetchImpl|mockFetch|fakeFetch|stubFetch)\b|\bfetch\s*:\s*(?:async\s*)?\(|\bvm\.(?:createContext|runInNewContext)\s*\(|\bgomock\.NewController\b|\bRoundTrip\s*\(|\bNewMock[A-Z]\w*|\bnew\s+Mock<|\bSubstitute\.For<|\bMockURLProtocol\b|#\[automock\]|\bMockServer::start\b",
+            r"\b(?:vi|jest)\.(?:mock|doMock|spyOn)\s*\(|\bvi\.hoisted\s*\(|global(?:This)?\.fetch\s*=|window\.fetch\s*=|\bmockResolvedValue\b|\bmockImplementation\b|\bstubGlobal\s*\(|\bunittest\.mock\b|\bpatch\.object\s*\(|\bmocker\.(?:patch|spy|stub)\b|@patch\b|\bMagicMock\b|\bAsyncMock\b|\bmonkeypatch\.setattr\b|\bresponses\.add\b|\brespx\.|\bhttpx\.MockTransport\s*\(|\bhttptest\.New(?:TLS)?Server\s*\(|\bMockWebServer\b|\bMockEngine\b|\bmockk\s*[<(]|\bco?every\s*\{|\bMockito\.mock\b|\bmockito::(?:Server|mock)\b|\bwiremock\b|\bhttpmock\b|\bnock\s*\(|\bMockAgent\b|\bsetGlobalDispatcher\s*\(|\bsetup(?:Server|Worker)\s*\(|\b(?:http|rest)\.(?:get|post|put|patch|delete|all)\s*\(|\b(?:fetchImpl|mockFetch|fakeFetch|stubFetch)\b|\bfetch\s*:\s*(?:async\s*)?\(|\bvm\.(?:createContext|runInNewContext)\s*\(|\bgomock\.NewController\b|\bRoundTrip\s*\(|\bNewMock[A-Z]\w*|\bnew\s+Mock<|\bSubstitute\.For<|\bMockURLProtocol\b|#\[automock\]|\bMockServer::start\b",
         )
         .unwrap()
     });

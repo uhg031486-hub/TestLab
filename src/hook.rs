@@ -948,6 +948,26 @@ fn unwrap_shell_wrapper(seg: &str) -> String {
             }
         }
     }
+    // Unwrap `pnpm ... exec -- sh -c '...'` / `yarn exec -- ...` before checking wrappers.
+    if lower.starts_with("pnpm ") || lower.starts_with("npm ") || lower.starts_with("yarn ") {
+        if let Some(pos) = lower.find(" exec -- ") {
+            let inner = trimmed[pos + 9..].trim();
+            if !inner.is_empty() {
+                return inner.to_string();
+            }
+        } else if let Some(pos) = lower.find(" exec ") {
+            let inner = trimmed[pos + 6..].trim();
+            let ilow = inner.to_lowercase();
+            if ilow.starts_with("sh -c ")
+                || ilow.starts_with("bash -c ")
+                || ilow.starts_with("cmd /c ")
+                || ilow.starts_with("pwsh ")
+                || ilow.starts_with("powershell ")
+            {
+                return inner.to_string();
+            }
+        }
+    }
     trimmed.to_string()
 }
 
@@ -988,11 +1008,16 @@ pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
         }
         let seg = unquoted_prefix(&raw_seg);
         let t = strip_env_prefixes(seg.trim());
+        let tokens: Vec<&str> = t.split_whitespace().collect();
+        let is_dry_run = tokens.iter().any(|tok| {
+            let lt = tok.trim_matches(|c| c == '"' || c == '\'');
+            lt == "--dry-run" || lt == "--dry-run=true" || lt == "--dry-run=1"
+        });
         if t.is_empty()
             || t.starts_with("echo ")
             || t.starts_with("printf ")
             || t.starts_with("write-output ")
-            || t.contains("--dry-run")
+            || is_dry_run
             || t.contains("--help")
             || t.ends_with(" -h")
             || t.contains("--version")
@@ -1000,7 +1025,6 @@ pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
             continue;
         }
         // Ignore git commit / tag / log / status mentioning deploy keywords inside arguments.
-        let tokens: Vec<&str> = t.split_whitespace().collect();
         if tokens.first() == Some(&"git") {
             let mut idx = 1;
             while idx < tokens.len() {
@@ -1036,6 +1060,7 @@ pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
             "helm upgrade",
             "kubectl apply",
             "npm publish",
+            "npm run publish",
             "npm run deploy",
             "npm run release",
             "pnpm publish",
@@ -1080,7 +1105,7 @@ pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
             if tokens.iter().any(|tok| {
                 matches!(
                     tok.trim_matches(|c| c == '"' || c == '\''),
-                    "deploy" | "release" | "publish"
+                    "deploy" | "release" | "release-it" | "publish" | "ship"
                 )
             }) {
                 return Some("monorepo deploy/release");

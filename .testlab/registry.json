@@ -342,6 +342,31 @@
       "requirement_ids": [],
       "entity_family": null,
       "glossary_terms": []
+    },
+    {
+      "id": "v165_hardening_with_js_feature_guard",
+      "file": "tests/integration_v165_hardening.rs",
+      "module_scope": "scanner-hook-glossary",
+      "kind": "contract",
+      "status": "LOCKED",
+      "sha256": "21f7158c09f30e3431fe3e164f0a7bb4fa5e7148e87da91ba978a962052f186b",
+      "facets": [
+        "happy",
+        "boundary",
+        "negative",
+        "domain_hazard",
+        "invariant"
+      ],
+      "variant_count": 20,
+      "assertion_count": 20,
+      "summary": "v1.6.5 anti-cheat, deploy-gate, mock-coverage, glossary Unicode/trap precision, and JS typeof feature-guard exemption.",
+      "registered_at": "2026-12-27T16:08:20.174051300Z",
+      "locked_at": "2026-12-27T16:08:20.174051700Z",
+      "superseded_by": null,
+      "supersede_reason": null,
+      "requirement_ids": [],
+      "entity_family": null,
+      "glossary_terms": []
     }
   ],
   "invariants": [
