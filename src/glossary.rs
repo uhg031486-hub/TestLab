@@ -85,6 +85,9 @@ fn is_zero_width(c: char) -> bool {
             | '\u{FEFF}'
             | '\u{FE00}'..='\u{FE0F}'
             | '\u{E0100}'..='\u{E01EF}'
+            | '\u{034F}'
+            | '\u{061C}'
+            | '\u{180E}'
             | '\u{00AD}'
             | '\u{2060}'
     )
@@ -98,6 +101,7 @@ fn is_nfd_combining(c: char) -> bool {
             | '\u{1AB0}'..='\u{1AFF}'
             | '\u{1DC0}'..='\u{1DFF}'
             | '\u{20D0}'..='\u{20FF}'
+            | '\u{302A}'..='\u{302F}'
             | '\u{FE20}'..='\u{FE2F}'
     )
 }
@@ -177,6 +181,18 @@ fn map_homoglyph(c: char) -> Option<char> {
         'Χ' => Some('X'),
         // Fullwidth ASCII (Ａ-Ｚ, ａ-ｚ, ０-９, punctuation)
         '\u{FF01}'..='\u{FF5E}' => char::from_u32((c as u32) - 0xFEE0),
+        // Regional Indicator Symbols (🇱🇮🇳🇭 -> linh)
+        '\u{1F1E6}'..='\u{1F1FF}' => char::from_u32((b'a' as u32) + ((c as u32) - 0x1F1E6)),
+        // Mathematical Alphanumeric Symbols (Bold/Italic/Script/Fraktur/Double-struck/Sans/Mono)
+        '\u{1D400}'..='\u{1D6A3}' => {
+            let off = ((c as u32) - 0x1D400) % 52;
+            if off < 26 {
+                char::from_u32((b'A' as u32) + off)
+            } else {
+                char::from_u32((b'a' as u32) + (off - 26))
+            }
+        }
+        '\u{1D7CE}'..='\u{1D7FF}' => char::from_u32((b'0' as u32) + (((c as u32) - 0x1D7CE) % 10)),
         _ => None,
     }
 }

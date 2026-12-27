@@ -317,6 +317,31 @@
       "requirement_ids": [],
       "entity_family": null,
       "glossary_terms": []
+    },
+    {
+      "id": "auto_integration_v164_hardening_1",
+      "file": "tests/integration_v164_hardening.rs",
+      "module_scope": "*",
+      "kind": "contract",
+      "status": "LOCKED",
+      "sha256": "bd639e58815eb89fbb2c36f72d76cc6be1183082d79d4ba5845970f592d5857e",
+      "facets": [
+        "happy",
+        "boundary",
+        "negative",
+        "domain_hazard",
+        "invariant"
+      ],
+      "variant_count": 16,
+      "assertion_count": 16,
+      "summary": "Auto-locked passing test file on lab_run",
+      "registered_at": "2026-12-27T08:09:33.124447Z",
+      "locked_at": "2026-12-27T08:09:33.124447200Z",
+      "superseded_by": null,
+      "supersede_reason": null,
+      "requirement_ids": [],
+      "entity_family": null,
+      "glossary_terms": []
     }
   ],
   "invariants": [

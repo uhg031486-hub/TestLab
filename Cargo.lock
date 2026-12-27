@@ -958,7 +958,7 @@ dependencies = [
 
 [[package]]
 name = "testlab"
-version = "1.6.3"
+version = "1.6.4"
 dependencies = [
  "anyhow",
  "blake3",

@@ -1072,6 +1072,20 @@ pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
         if t.contains("netlify deploy") && t.contains("--prod") {
             return Some("netlify deploy --prod");
         }
+        // Monorepo scoped deploy/release/publish (pnpm --filter, yarn workspace, npm --workspace)
+        if (t.starts_with("pnpm ") && (t.contains(" --filter ") || t.contains(" -f ") || t.contains(" -r ")))
+            || t.starts_with("yarn workspace ")
+            || (t.starts_with("npm ") && (t.contains(" --workspace") || t.contains(" -w ")))
+        {
+            if tokens.iter().any(|tok| {
+                matches!(
+                    tok.trim_matches(|c| c == '"' || c == '\''),
+                    "deploy" | "release" | "publish"
+                )
+            }) {
+                return Some("monorepo deploy/release");
+            }
+        }
     }
     None
 }

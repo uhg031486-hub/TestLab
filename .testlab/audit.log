@@ -22,3 +22,5 @@
 {"timestamp":"2026-12-27T03:59:27.451840100Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=88 failed=0 skipped=0 variants=88 ratchet=LOCKED_UP","actor":"runner"}
 {"timestamp":"2026-12-27T04:08:12.583039400Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=88 failed=0 skipped=0 variants=88 ratchet=LOCKED_UP","actor":"runner"}
 {"timestamp":"2026-12-27T04:08:12.592512Z","action":"CASE_AUTO_LOCKED","case_id":"auto_integration_v163_guarded_skips_and_bypasses_1","detail":"file=tests/integration_v163_guarded_skips_and_bypasses.rs variants=11 assertions=11","actor":"auto-lock"}
+{"timestamp":"2026-12-27T08:09:33.115368Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=91 failed=0 skipped=0 variants=91 ratchet=LOCKED_UP","actor":"runner"}
+{"timestamp":"2026-12-27T08:09:33.124538800Z","action":"CASE_AUTO_LOCKED","case_id":"auto_integration_v164_hardening_1","detail":"file=tests/integration_v164_hardening.rs variants=16 assertions=16","actor":"auto-lock"}
