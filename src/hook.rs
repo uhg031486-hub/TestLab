@@ -971,12 +971,67 @@ fn unwrap_shell_wrapper(seg: &str) -> String {
     trimmed.to_string()
 }
 
+fn decode_cmd_hex_escapes(cmd: &str) -> String {
+    if !cmd.contains("\\x") {
+        return cmd.to_string();
+    }
+    let bytes = cmd.as_bytes();
+    let mut out = String::with_capacity(cmd.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 4 <= bytes.len() && bytes[i + 1] == b'x' {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 2..i + 4]) {
+                if let Ok(code) = u8::from_str_radix(hex, 16) {
+                    if code.is_ascii_graphic() || code == b' ' {
+                        out.push(code as char);
+                        i += 4;
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch = cmd[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 fn strip_env_prefixes(seg: &str) -> &str {
     let mut s = seg.trim();
     loop {
         let Some((first, rest)) = s.split_once(char::is_whitespace) else {
             return s;
         };
+        if first == "env" {
+            let mut r = rest.trim_start();
+            loop {
+                let Some((tok, next)) = r.split_once(char::is_whitespace) else {
+                    return r;
+                };
+                if tok == "-C" || tok == "-u" || tok == "-S" {
+                    let after_flag = next.trim_start();
+                    if let Some((_, next2)) = after_flag.split_once(char::is_whitespace) {
+                        r = next2.trim_start();
+                        continue;
+                    }
+                    return after_flag;
+                }
+                if tok == "-i" || tok == "-0" || tok.starts_with("--chdir=") || tok.starts_with("--unset=") {
+                    r = next.trim_start();
+                    continue;
+                }
+                if let Some((k, _)) = tok.split_once('=') {
+                    if !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                        r = next.trim_start();
+                        continue;
+                    }
+                }
+                break;
+            }
+            s = r;
+            continue;
+        }
         if let Some((k, _)) = first.split_once('=') {
             if !k.is_empty()
                 && k.chars()
@@ -991,22 +1046,24 @@ fn strip_env_prefixes(seg: &str) -> &str {
 }
 
 pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
-    let mut queue = split_shell_segments(cmd);
-    for dec in decode_ps_encoded_commands(cmd) {
+    let norm_cmd = decode_cmd_hex_escapes(cmd);
+    let mut queue = split_shell_segments(&norm_cmd);
+    for dec in decode_ps_encoded_commands(&norm_cmd) {
         queue.extend(split_shell_segments(&dec));
     }
     let mut idx_q = 0;
     while idx_q < queue.len() && idx_q < 32 {
         let raw_seg = queue[idx_q].clone();
         idx_q += 1;
-        let unwrapped = unwrap_shell_wrapper(&raw_seg);
-        if unwrapped != raw_seg.trim() {
+        let env_stripped = strip_env_prefixes(&raw_seg).to_string();
+        let unwrapped = unwrap_shell_wrapper(&env_stripped);
+        if unwrapped != env_stripped.trim() {
             for inner in split_shell_segments(&unwrapped) {
                 queue.push(inner);
             }
             continue;
         }
-        let seg = unquoted_prefix(&raw_seg);
+        let seg = unquoted_prefix(&env_stripped);
         let t = strip_env_prefixes(seg.trim());
         let tokens: Vec<&str> = t.split_whitespace().collect();
         let is_dry_run = tokens.iter().any(|tok| {

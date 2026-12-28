@@ -367,6 +367,52 @@
       "requirement_ids": [],
       "entity_family": null,
       "glossary_terms": []
+    },
+    {
+      "id": "auto_integration_v166_multilingual_1",
+      "file": "tests/integration_v166_multilingual.rs",
+      "module_scope": "*",
+      "kind": "contract",
+      "status": "LOCKED",
+      "sha256": "2eeec560a4ffbefc71ea02d0779b4b8ad4f4e7d0a6440da5a51c430d1bf058f4",
+      "facets": [
+        "boundary",
+        "negative"
+      ],
+      "variant_count": 19,
+      "assertion_count": 7,
+      "summary": "Auto-locked passing test file on lab_run",
+      "registered_at": "2026-12-27T16:31:05.677194300Z",
+      "locked_at": "2026-12-27T16:31:05.677194500Z",
+      "superseded_by": null,
+      "supersede_reason": null,
+      "requirement_ids": [],
+      "entity_family": null,
+      "glossary_terms": []
+    },
+    {
+      "id": "auto_integration_v170_oss_and_hardening_1",
+      "file": "tests/integration_v170_oss_and_hardening.rs",
+      "module_scope": "*",
+      "kind": "contract",
+      "status": "LOCKED",
+      "sha256": "64e653b5168dfc3895d01e5d50142fdb182940f8390da9b08afc02ca7d96e0e0",
+      "facets": [
+        "happy",
+        "boundary",
+        "negative",
+        "domain_hazard"
+      ],
+      "variant_count": 39,
+      "assertion_count": 39,
+      "summary": "Auto-locked passing test file on lab_run",
+      "registered_at": "2026-12-28T00:18:58.495503700Z",
+      "locked_at": "2026-12-28T00:18:58.495504Z",
+      "superseded_by": null,
+      "supersede_reason": null,
+      "requirement_ids": [],
+      "entity_family": null,
+      "glossary_terms": []
     }
   ],
   "invariants": [

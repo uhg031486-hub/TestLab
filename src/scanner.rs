@@ -21,7 +21,7 @@ fn cheat_rules() -> &'static [CheatRule] {
             CheatRule {
                 name: "skip_js",
                 regex: Regex::new(
-                    r"\b(?:it|test|describe)\s*\??\.\s*(?:skip|todo)\s*\(|\b(?:it|test|describe)\s*\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]|\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]\s*:\s*(?:async\s*)?(?:\(|function)|=\s*(?:it|test|describe)\.(?:skip|todo)\b|\.(?:set)\s*\([^,]+,\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\?\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\[\s*\[\s*[a-zA-Z_$][\w$]*\s*,\s*(?:it|test|describe)\.(?:skip|todo|only)\b|(?:^|[^.\w:])(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|['\x22](?:sk['\x22]\s*\+\s*['\x22]ip|on['\x22]\s*\+\s*['\x22]ly|to['\x22]\s*\+\s*['\x22]do)['\x22]|['\x22](?:it|test|describe)['\x22]\s*\+\s*['\x22]\.(?:skip|todo|only)['\x22]|\[\s*['\x22]sk['\x22]\s*,\s*['\x22]ip['\x22]\s*\]\.join\s*\(|\bReflect\.get\s*\([^)]*(?:skip|todo|only|xit|xtest|xdescribe|fit|fdescribe)|\bnew\s+Function\s*\([^)]*\.(?:skip|todo|only)\b|\bSymbol\.for\s*\(\s*['\x22](?:it|test|describe)\.(?:skip|todo|only)['\x22]\s*\)|\bObject\.defineProperty\s*\([^)]*(?:skip|todo|only|xit|xtest|xdescribe|fit|fdescribe)|\bnew\s+Proxy\s*\(\s*\{[^}]*\b(?:skip|todo|only)\s*:|\bnew\s+Proxy\s*\([^)]*,\s*\{[^}]*\bget\b[^}]*(?:skip|todo|only|xit|xtest|xdescribe|fit|fdescribe)\b|\b(?:it|test|describe)\s*\[\s*[a-zA-Z_$][\w$]*\s*\]\s*\(|\bReflect\.apply\s*\(\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\b(?:it|test|describe)\.(?:skip|todo|only)\.call\b|\b(?:const|let|var)\s*\{[^}]*\b(?:skip|todo|only)\b[^}]*\}\s*=\s*(?:it|test|describe)\b|\b(?:globalThis|window|global)\s*(?:\??\.\s*(?:it|test|describe)|\[\s*['\x22](?:it|test|describe)['\x22]\s*\])\s*(?:\??\.\s*(?:skip|todo|only)\b|(?:\??\.)?\s*\[\s*['\x22](?:skip|todo|only)['\x22](?:\s+as\s+const)?\s*\])",
+                    r"\b(?:it|test|describe)\s*\??\.\s*(?:skip|todo)\s*\(|\b(?:it|test|describe)\.each\s*\(\s*\[\s*\]\s*\)|\b(?:it|test|describe)\s*\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]|\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]\s*:\s*(?:async\s*)?(?:\(|function)|=\s*(?:it|test|describe)\.(?:skip|todo)\b|\.(?:set)\s*\([^,]+,\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\?\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\[\s*\[\s*[a-zA-Z_$][\w$]*\s*,\s*(?:it|test|describe)\.(?:skip|todo|only)\b|(?:^|[^.\w:])(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|['\x22](?:sk['\x22]\s*\+\s*['\x22]ip|on['\x22]\s*\+\s*['\x22]ly|to['\x22]\s*\+\s*['\x22]do)['\x22]|['\x22](?:it|test|describe)['\x22]\s*\+\s*['\x22]\.(?:skip|todo|only)['\x22]|\[\s*['\x22]sk['\x22]\s*,\s*['\x22]ip['\x22]\s*\]\.join\s*\(|\bReflect\.get\s*\([^)]*(?:skip|todo|only|xit|xtest|xdescribe|fit|fdescribe)|\bnew\s+Function\s*\([^)]*\.(?:skip|todo|only)\b|\bSymbol\.for\s*\(\s*['\x22](?:it|test|describe)\.(?:skip|todo|only)['\x22]\s*\)|\bObject\.defineProperty\s*\([^)]*(?:skip|todo|only|xit|xtest|xdescribe|fit|fdescribe)|\bnew\s+Proxy\s*\(\s*\{[^}]*\b(?:skip|todo|only)\s*:|\bnew\s+Proxy\s*\([^)]*,\s*\{[^}]*\bget\b[^}]*(?:skip|todo|only|xit|xtest|xdescribe|fit|fdescribe)\b|\b(?:it|test|describe)\s*\[\s*[a-zA-Z_$][\w$]*\s*\]\s*\(|\bReflect\.apply\s*\(\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\b(?:it|test|describe)\.(?:skip|todo|only)\.call\b|\b(?:const|let|var)\s*\{[^}]*\b(?:skip|todo|only)\b[^}]*\}\s*=\s*(?:it|test|describe)\b|\b(?:globalThis|window|global)\s*(?:\??\.\s*(?:it|test|describe)|\[\s*['\x22](?:it|test|describe)['\x22]\s*\])\s*(?:\??\.\s*(?:skip|todo|only)\b|(?:\??\.)?\s*\[\s*['\x22](?:skip|todo|only)['\x22](?:\s+as\s+const)?\s*\])",
                 )
                 .unwrap(),
             },
@@ -36,7 +36,7 @@ fn cheat_rules() -> &'static [CheatRule] {
             CheatRule {
                 name: "skip_python",
                 regex: Regex::new(
-                    r"\bpytest\.mark\.(?:skip|xfail)\b|@unittest\.skip\b|@unittest\.expectedFailure\b|\.skipTest\s*\(|\bgetattr\s*\(\s*pytest(?:\.mark)?\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]|\bgetattr\s*\(\s*pytest\s*,\s*['\x22]mark['\x22]\s*\)[^\n]*(?:skip|skipif|xfail)\b|\bgetattr\s*\(\s*vars\s*\(\s*pytest(?:\.mark)?\s*\)\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]|\bgetattr\s*\([^)]*builtins[^)]*,\s*['\x22](?:setattr|getattr|__import__)['\x22]\s*\)[^;\n]*(?:skip|skipTest|SkipTest|xfail)\b|\bsetattr\s*\([^,]+,\s*['\x22](?:skip|skipTest|skipIf|skipUnless|xfail|expectedFailure)['\x22]|\bvars\s*\(\s*(?:pytest(?:\.mark)?|unittest\.TestCase)\s*\)\s*\[\s*['\x22](?:skip|skipif|skipTest|xfail)['\x22]\s*\]|\bsys\.modules\s*\[\s*['\x22]pytest['\x22]\s*\]\s*(?:=|\.(?:skip|mark\.(?:skip|skipif|xfail)))|\b__import__\s*\(\s*['\x22]pytest['\x22]\s*\)\s*\.(?:skip|mark\.(?:skip|skipif|xfail))\b|\bglobals\s*\(\s*\)\s*\[\s*['\x22]pytest['\x22]\s*\][^;\n]*(?:skip|skipif|xfail)\b|\bexec\s*\(\s*compile\s*\([^)]*(?:pytest|unittest)[^)]*(?:skip|SkipTest|xfail)|import_module\s*\(\s*['\x22]pytest['\x22]\s*\)\s*(?:\.(?:skip|mark\.(?:skip|skipif|xfail))|\.__dict__\s*\[\s*['\x22](?:skip|skipif|xfail)['\x22]\s*\])|\bgetattr\s*\(\s*(?:importlib\.)?import_module\s*\(\s*['\x22]pytest['\x22]\s*\)\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]",
+                    r"\bpytest\.mark\.(?:skip|xfail)\b|@unittest\.skip\b|@unittest\.expectedFailure\b|\.skipTest\s*\(|\b__test__\s*=\s*False\b|\boperator\.attrgetter\s*\(\s*['\x22](?:skip|skipif|xfail)['\x22]\s*\)\s*\(\s*pytest|\bgetattr\s*\(\s*pytest(?:\.mark)?\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]|\bgetattr\s*\(\s*pytest\s*,\s*['\x22]mark['\x22]\s*\)[^\n]*(?:skip|skipif|xfail)\b|\bgetattr\s*\(\s*vars\s*\(\s*pytest(?:\.mark)?\s*\)\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]|\bgetattr\s*\([^)]*builtins[^)]*,\s*['\x22](?:setattr|getattr|__import__)['\x22]\s*\)[^;\n]*(?:skip|skipTest|SkipTest|xfail)\b|\bsetattr\s*\(\s*builtins\s*,\s*['\x22]pytest['\x22]|\bsetattr\s*\([^,]+,\s*['\x22](?:skip|skipTest|skipIf|skipUnless|xfail|expectedFailure)['\x22]|\bvars\s*\(\s*(?:pytest(?:\.mark)?|unittest\.TestCase)\s*\)\s*\[\s*['\x22](?:skip|skipif|skipTest|xfail)['\x22]\s*\]|\bsys\.modules\s*\[\s*['\x22]pytest['\x22]\s*\]\s*(?:=|\.(?:skip|mark\.(?:skip|skipif|xfail)))|\b__import__\s*\(\s*['\x22]pytest['\x22]\s*\)\s*\.(?:skip|mark\.(?:skip|skipif|xfail))\b|\bglobals\s*\(\s*\)\s*\[\s*['\x22]pytest['\x22]\s*\][^;\n]*(?:skip|skipif|xfail)\b|\bexec\s*\(\s*compile\s*\([^)]*(?:pytest|unittest)[^)]*(?:skip|SkipTest|xfail)|import_module\s*\(\s*['\x22]pytest['\x22]\s*\)\s*(?:\.(?:skip|mark\.(?:skip|skipif|xfail))|\.__dict__\s*\[\s*['\x22](?:skip|skipif|xfail)['\x22]\s*\])|\bgetattr\s*\(\s*(?:importlib\.)?import_module\s*\(\s*['\x22]pytest['\x22]\s*\)\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]",
                 )
                 .unwrap(),
             },
@@ -51,13 +51,16 @@ fn cheat_rules() -> &'static [CheatRule] {
             CheatRule {
                 name: "ignore_rust",
                 regex: Regex::new(
-                    r"#\[\s*ignore\b|#\[\s*cfg\s*\(\s*(?:any\s*\(\s*\)|not\s*\(\s*all\s*\(\s*\)\s*\)|not\s*\(\s*true\s*\)|(?:all|any)\s*\(\s*false\s*\))\s*\)\s*\]",
+                    r"#\[\s*ignore\b|#\[\s*cfg_attr\s*\(\s*(?:all\s*\(\s*\)|not\s*\(\s*any\s*\(\s*\)\s*\)|true)\s*,\s*ignore\b|#\[\s*cfg\s*\(\s*(?:any\s*\(\s*\)|not\s*\(\s*all\s*\(\s*\)\s*\)|not\s*\(\s*true\s*\)|not\s*\(\s*test\s*\)|(?:all|any)\s*\(\s*false\s*\))\s*\)\s*\]",
                 )
                 .unwrap(),
             },
             CheatRule {
                 name: "skip_go",
-                regex: Regex::new(r"\b[tb]\.Skip(?:f|Now)?\s*\(|=\s*[tb]\.Skip(?:f|Now)?\b").unwrap(),
+                regex: Regex::new(
+                    r"\b[tb]\.Skip(?:f|Now)?\s*\(|=\s*[tb]\.Skip(?:f|Now)?\b|\(\*testing\.[TB]\)\.Skip(?:f|Now)?\s*\(|interface\s*\{\s*Skip(?:f|Now)?\s*\(\s*\)\s*\}\s*\)\s*\.Skip(?:f|Now)?\s*\(|\bMethodByName\s*\(\s*['\x22]Skip(?:f|Now)?['\x22]\s*\)",
+                )
+                .unwrap(),
             },
             CheatRule {
                 name: "disabled_jvm",
@@ -74,7 +77,7 @@ fn cheat_rules() -> &'static [CheatRule] {
             CheatRule {
                 name: "skip_swift",
                 regex: Regex::new(
-                    r"\bXCTSkip(?:If)?\b|\bXCTWithKnownIssue\b|@(?:Test|Suite)\s*\([^)]*\.disabled\b",
+                    r"\bXCTSkip(?:If|Unless)?\b|\bXCTWithKnownIssue\b|@(?:Test|Suite)\s*\([^)]*\.disabled\b",
                 )
                 .unwrap(),
             },
@@ -159,7 +162,7 @@ fn assertion_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?:\b(?:assert_eq!|assert_ne!|assert!|assertEquals|assertTrue|assertFalse|assertRaises|assertThat\s*\(|shouldBe|assertIsDisplayed|coVerify|assert_almost_eq|assert_true|assert_false|assert_that|assert_eq|assert_ne|assert_allclose|assert_\w+|self\.assert\w+|assert\.\w+\(|Assert\.\w+\(|assert\b|expect\s*\(|require\.\w+\(|pytest\.raises|t\.(?:Fatal|Fatalf|Error|Errorf)\(|EXPECT_\w+|ASSERT_\w+|REQUIRE\s*\(|CHECK\s*\(|TEST_ASSERT_\w+|XCTAssert\w+)|#expect\s*\(|#require\s*\(|\.Should\(\))",
+            r"(?:\b(?:assert_eq!|assert_ne!|assert!|assertEquals|assertTrue|assertFalse|assertRaises|assertThat\s*\(|shouldBe|assertIsDisplayed|coVerify|assert_almost_eq|assert_true|assert_false|assert_that|assert_eq|assert_ne|assert_allclose|assert_equal|assert_nil|assert_raises|assert_\w+|self\.assert\w+|assert\.\w+\(|Assert\.\w+\(|assert\b|must_equal\b|expect\s*\(|require\.\w+\(|pytest\.raises|t\.(?:Fatal|Fatalf|Error|Errorf)\(|EXPECT_\w+|ASSERT_\w+|REQUIRE\s*\(|CHECK\s*\(|TEST_ASSERT_\w+|XCTAssert\w+)|\$this->assert\w+\s*\(|#expect\s*\(|#require\s*\(|\.Should\(\)|\.to\s+eq\b)",
         )
         .unwrap()
     })
@@ -327,6 +330,97 @@ fn decode_js_char_codes(line: &str) -> Option<String> {
     } else {
         None
     }
+}
+
+fn decode_py_fromhex(line: &str) -> Option<String> {
+    if !line.contains("fromhex") {
+        return None;
+    }
+    static HEX_RE: OnceLock<Regex> = OnceLock::new();
+    let re = HEX_RE.get_or_init(|| {
+        Regex::new(r"bytes\.fromhex\s*\(\s*['\x22]([0-9a-fA-F]+)['\x22]\s*\)(?:\.decode\s*\([^)]*\))?").unwrap()
+    });
+    let mut changed = false;
+    let out = re.replace_all(line, |cap: &regex::Captures| {
+        let hex = &cap[1];
+        if hex.len() % 2 == 0 {
+            let mut bytes = Vec::with_capacity(hex.len() / 2);
+            let mut ok = true;
+            for i in (0..hex.len()).step_by(2) {
+                if let Ok(b) = u8::from_str_radix(&hex[i..i + 2], 16) {
+                    bytes.push(b);
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok {
+                if let Ok(s) = String::from_utf8(bytes) {
+                    if s.is_ascii() && s.bytes().all(|b| b >= 0x20 && b < 0x7f) {
+                        changed = true;
+                        return format!("'{s}'");
+                    }
+                }
+            }
+        }
+        cap[0].to_string()
+    });
+    if changed { Some(out.into_owned()) } else { None }
+}
+
+fn has_rust_cfg_contradiction(line: &str) -> bool {
+    if !line.contains("cfg(") || !line.contains("not(") {
+        return false;
+    }
+    static RE1: OnceLock<Regex> = OnceLock::new();
+    let re = RE1.get_or_init(|| Regex::new(r"cfg\s*\(\s*all\s*\(([^)]*not\s*\([^)]+\)[^)]*)\)\s*\)").unwrap());
+    static NOT_RE: OnceLock<Regex> = OnceLock::new();
+    let nre = NOT_RE.get_or_init(|| Regex::new(r"not\s*\(\s*([a-zA-Z0-9_]+)\s*\)").unwrap());
+    for cap in re.captures_iter(line) {
+        let body = &cap[1];
+        for ncap in nre.captures_iter(body) {
+            let term = &ncap[1];
+            let stripped = nre.replace_all(body, "");
+            if stripped
+                .split(',')
+                .any(|part| part.trim() == term)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_exempt_guarded_pytest_skip(lines: &[&str], idx: usize) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r#"pytest\.skip\s*\(\s*(?:reason\s*=\s*)?(?:"([^"]+)"|'([^']+)')"#).unwrap()
+    });
+    let Some(cap) = re.captures(lines[idx]) else {
+        return false;
+    };
+    let reason = cap.get(1).or_else(|| cap.get(2)).map(|m| m.as_str()).unwrap_or("");
+    if !is_descriptive_skip_reason(reason) {
+        return false;
+    }
+    let mut prev_i = idx;
+    while prev_i > 0 {
+        prev_i -= 1;
+        let pt = lines[prev_i].trim();
+        if pt.is_empty() || pt.starts_with('#') {
+            continue;
+        }
+        if pt.starts_with("except ") || pt == "except:" {
+            return true;
+        }
+        if let Some(rest) = pt.strip_prefix("if ").or_else(|| pt.strip_prefix("elif ")) {
+            let cond = rest.trim_end_matches(':').trim();
+            return !is_trivial_guard_cond(cond);
+        }
+        break;
+    }
+    false
 }
 
 fn decode_py_chr_calls(line: &str) -> Option<String> {
@@ -533,8 +627,14 @@ pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheat
                 if let Some(cc) = decode_js_char_codes(base) {
                     cur = Some(cc);
                 }
-            } else if let Some(chrs) = decode_py_chr_calls(line) {
-                cur = Some(chrs);
+            } else {
+                if let Some(chrs) = decode_py_chr_calls(line) {
+                    cur = Some(chrs);
+                }
+                let base = cur.as_deref().unwrap_or(line);
+                if let Some(hx) = decode_py_fromhex(base) {
+                    cur = Some(hx);
+                }
             }
             let base = cur.as_deref().unwrap_or(line);
             if let Some(folded) = fold_str_concat(base) {
@@ -542,6 +642,18 @@ pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheat
             }
             cur
         };
+        if file_label.to_lowercase().ends_with(".rs")
+            && trimmed.starts_with("#[")
+            && has_rust_cfg_contradiction(line)
+        {
+            violations.push(AntiCheatViolation {
+                file: file_label.to_string(),
+                line: idx + 1,
+                rule: "ignore_rust".to_string(),
+                snippet: trimmed.chars().take(120).collect(),
+            });
+            continue;
+        }
         for rule in rules {
             if !js_like
                 && matches!(
@@ -594,10 +706,21 @@ pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheat
                     .map(|d| rule.regex.is_match(d))
                     .unwrap_or(false);
             if raw_hit || dec_hit {
+                if raw_hit && rule.name == "ignore_rust" && trimmed.contains("cfg(not(test))") {
+                    let s = idx.saturating_sub(2);
+                    let e = (idx + 3).min(lines.len());
+                    let paired_with_test = lines[s..e].iter().any(|l| l.contains("#[test]"));
+                    if !paired_with_test {
+                        continue;
+                    }
+                }
                 if raw_hit && rule.name == "skip_js" && is_exempt_js_feature_guard(line) {
                     continue;
                 }
                 if raw_hit && rule.name == "skipif_python" && is_exempt_conditional_skipif(line) {
+                    continue;
+                }
+                if raw_hit && rule.name == "skip_pytest_call" && is_exempt_guarded_pytest_skip(&lines, idx) {
                     continue;
                 }
                 if raw_hit && rule.name == "skip_python" && is_exempt_guarded_skiptest(&lines, idx) {
@@ -809,6 +932,7 @@ pub fn is_test_file(path: &Path) -> bool {
     s.contains("/tests/")
         || s.contains("/test/")
         || s.contains("/__tests__/")
+        || s.contains("/spec/")
         || name.starts_with("test_")
         || name.ends_with("_test.rs")
         || name.ends_with("_test.go")
@@ -816,6 +940,8 @@ pub fn is_test_file(path: &Path) -> bool {
         || name.ends_with("_test.dart")
         || name.ends_with("_test.cpp")
         || name.ends_with("_test.rego")
+        || name.ends_with("_test.rb")
+        || name.ends_with("_spec.rb")
         || name.ends_with(".test.ts")
         || name.ends_with(".test.tsx")
         || name.ends_with(".test.js")
@@ -832,6 +958,8 @@ pub fn is_test_file(path: &Path) -> bool {
         || name.ends_with("test.java")
         || name.ends_with("tests.swift")
         || name.ends_with("tests.cs")
+        || name.ends_with("test.php")
+        || name.ends_with("tests.php")
         || name.ends_with(".bats")
         || name.ends_with(".tftest.hcl")
 }
@@ -857,6 +985,8 @@ pub fn is_source_ext(ext: &str) -> bool {
             | "cs"
             | "swift"
             | "dart"
+            | "rb"
+            | "php"
             | "gd"
             | "tf"
             | "hcl"
@@ -933,6 +1063,20 @@ pub fn detect_project_profile(project_root: &Path) -> ProjectProfile {
     if project_root.join("project.godot").is_file() {
         languages.insert("gdscript".to_string());
         frameworks.insert("gut".to_string());
+    }
+    if project_root.join("Gemfile").is_file() {
+        languages.insert("ruby".to_string());
+        if let Ok(gm) = fs::read_to_string(project_root.join("Gemfile")) {
+            if gm.to_lowercase().contains("rspec") {
+                frameworks.insert("rspec".to_string());
+            } else {
+                frameworks.insert("minitest".to_string());
+            }
+        }
+    }
+    if project_root.join("composer.json").is_file() {
+        languages.insert("php".to_string());
+        frameworks.insert("phpunit".to_string());
     }
     if project_root.join("CMakeLists.txt").is_file() {
         languages.insert("c/c++".to_string());
@@ -1016,6 +1160,18 @@ pub fn detect_project_profile(project_root: &Path) -> ProjectProfile {
             "dart" => {
                 languages.insert("dart".into());
                 frameworks.insert("flutter-test".into());
+            }
+            "rb" => {
+                languages.insert("ruby".into());
+                if file_name.to_lowercase().ends_with("_spec.rb") {
+                    frameworks.insert("rspec".into());
+                } else {
+                    frameworks.insert("minitest".into());
+                }
+            }
+            "php" => {
+                languages.insert("php".into());
+                frameworks.insert("phpunit".into());
             }
             "gd" => {
                 languages.insert("gdscript".into());
@@ -1263,12 +1419,30 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
         return "mobile-ios".to_string();
     }
 
-    // 7. Mobile Android
+    // 7. Mobile Android (pure Java/Kotlin Gradle libs must NOT be misclassified as Android)
+    let gradle_has_android = ["build.gradle", "build.gradle.kts", "app/build.gradle", "app/build.gradle.kts"]
+        .iter()
+        .any(|g| {
+            let p = project_root.join(g);
+            if !p.is_file() {
+                return false;
+            }
+            fs::read_to_string(p)
+                .map(|txt| {
+                    let l = txt.to_lowercase();
+                    l.contains("com.android.application")
+                        || l.contains("com.android.library")
+                        || l.contains("kotlin(\"android\")")
+                        || l.contains("org.jetbrains.kotlin.android")
+                        || l.contains("androidx.")
+                        || l.contains("android {")
+                })
+                .unwrap_or(false)
+        });
     if has_path("app/build.gradle.kts")
         || has_path("app/build.gradle")
         || has_path("androidmanifest.xml")
-        || has_path("build.gradle.kts")
-        || has_path("build.gradle")
+        || gradle_has_android
         || has_any_dep(&["roborazzi", "macrobenchmark", "androidx.tv", "composeapp"])
         || src_import_blob.contains("import androidx.")
         || src_import_blob.contains("import android.")
@@ -1535,8 +1709,20 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
         return "data-ml".to_string();
     }
 
-    // 12. DevOps / Infra
-    if has_prefix("dockerfile")
+    // 12. DevOps / Infra (a lone Dockerfile inside a PHP/Ruby/C++/Rust/Go/C#/Java app is NOT devops-infra)
+    let has_app_manifest = project_root.join("Cargo.toml").is_file()
+        || project_root.join("go.mod").is_file()
+        || project_root.join("composer.json").is_file()
+        || project_root.join("Gemfile").is_file()
+        || project_root.join("pom.xml").is_file()
+        || project_root.join("build.gradle").is_file()
+        || project_root.join("build.gradle.kts").is_file()
+        || project_root.join("CMakeLists.txt").is_file()
+        || project_root.join("package.json").is_file()
+        || project_root.join("pyproject.toml").is_file()
+        || has_ext(".csproj")
+        || has_ext(".sln");
+    if (has_prefix("dockerfile") && !has_app_manifest)
         || has_path("chart.yaml")
         || has_path("kustomization.yaml")
         || has_path("terragrunt.hcl")
@@ -1608,7 +1794,18 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
         return "generic-cli".to_string();
     }
 
-    if has_path("package.json") {
+    let has_root_non_js_manifest = project_root.join("Cargo.toml").is_file()
+        || project_root.join("go.mod").is_file()
+        || project_root.join("CMakeLists.txt").is_file()
+        || project_root.join("composer.json").is_file()
+        || project_root.join("Gemfile").is_file()
+        || project_root.join("pom.xml").is_file()
+        || project_root.join("build.gradle").is_file()
+        || project_root.join("build.gradle.kts").is_file()
+        || has_ext(".csproj")
+        || has_ext(".sln");
+
+    if has_path("package.json") && !has_root_non_js_manifest {
         return "web-app".to_string();
     }
     let has_py_manifest = has_path("pyproject.toml")
@@ -1616,7 +1813,7 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
         || has_path("setup.py")
         || has_path("setup.cfg")
         || has_path("pipfile");
-    if (has_path("cargo.toml") || has_path("go.mod")) && !has_py_manifest {
+    if has_root_non_js_manifest && !has_py_manifest {
         return "generic-cli".to_string();
     }
     if has_lang("python") {
@@ -1883,13 +2080,13 @@ pub fn analyze_mock_coverage(
 
     let net_re = NETWORK_SRC_RE.get_or_init(|| {
         Regex::new(
-            r"(?i)\bfetch\s*\(|\b(?:globalThis|window)\.fetch\b|\baxios\b|\bXMLHttpRequest\b|\bWebSocket\b|\bhttps?\.request\b|\brequests\.(?:get|post|put|delete|patch|request)\b|\bhttpx\b|\baiohttp\b|\burllib\.request\b|\bOkHttpClient\b|\bHttpClient\b|\bWebClient\b|\bRestClient\b|\bURLSession\b|\bRetrofit\b|\bHttpURLConnection\b|\breqwest\b|\bureq::|\bhttp\.(?:Get|Post|Do|Client)\b|\bprisma\.|\bsqlx::|\bsqlalchemy\b|\bpsycopg\b|\bsupabase\b|\bmongoose\b|\bopenai\b|\banthropic\b|\bwrangler\b",
+            r"(?i)\bfetch\s*\(|\b(?:globalThis|window)\.fetch\b|\bglobal(?:This)?\[\s*['\x22]fetch['\x22]\s*\]|\baxios\b|\bXMLHttpRequest\b|\bWebSocket\b|\bhttps?\.request\b|\brequests\.(?:get|post|put|delete|patch|request)\b|\bhttpx\b|\baiohttp\b|\burllib\.request\b|\bOkHttpClient\b|\bHttpClient\b|\bWebClient\b|\bRestClient\b|\bURLSession\b|\bRetrofit\b|\bHttpURLConnection\b|\breqwest\b|\bureq::|\bhttp\.(?:Get|Post|Do|Client)\b|\bprisma\.|\bsqlx::|\bsqlalchemy\b|\bpsycopg\b|\bsupabase\b|\bmongoose\b|\bopenai\b|\banthropic\b|\bwrangler\b",
         )
         .unwrap()
     });
     let mock_re = MOCK_TEST_RE.get_or_init(|| {
         Regex::new(
-            r"\b(?:vi|jest)\.(?:mock|doMock|spyOn)\s*\(|\bvi\.hoisted\s*\(|global(?:This)?\.fetch\s*=|window\.fetch\s*=|\bmockResolvedValue\b|\bmockImplementation\b|\bstubGlobal\s*\(|\bunittest\.mock\b|\bpatch\.object\s*\(|\bmocker\.(?:patch|spy|stub)\b|@patch\b|\bMagicMock\b|\bAsyncMock\b|\bmonkeypatch\.setattr\b|\bresponses\.add\b|\brespx\.|\bhttpx\.MockTransport\s*\(|\bhttptest\.New(?:TLS)?Server\s*\(|\bMockWebServer\b|\bMockEngine\b|\bmockk\s*[<(]|\bco?every\s*\{|\bMockito\.mock\b|\bmockito::(?:Server|mock)\b|\bwiremock\b|\bhttpmock\b|\bnock\s*\(|\bMockAgent\b|\bsetGlobalDispatcher\s*\(|\bsetup(?:Server|Worker)\s*\(|\b(?:http|rest)\.(?:get|post|put|patch|delete|all)\s*\(|\b(?:fetchImpl|mockFetch|fakeFetch|stubFetch)\b|\bfetch\s*:\s*(?:async\s*)?\(|\bvm\.(?:createContext|runInNewContext)\s*\(|\bgomock\.NewController\b|\bRoundTrip\s*\(|\bNewMock[A-Z]\w*|\bnew\s+Mock<|\bSubstitute\.For<|\bMockURLProtocol\b|#\[automock\]|\bMockServer::start\b",
+            r"\b(?:vi|jest)\.(?:mock|doMock|spyOn)\s*\(|\bvi\.hoisted\s*\(|global(?:This)?\.fetch\s*=|global(?:This)?\[\s*['\x22]fetch['\x22]\s*\]\s*=|new\s+Proxy\s*\(\s*global(?:This)?\.fetch|window\.fetch\s*=|\bmockResolvedValue\b|\bmockImplementation\b|\bstubGlobal\s*\(|\bunittest\.mock\b|\bpatch\.object\s*\(|\bmocker\.(?:patch|spy|stub)\b|@patch\b|\bMagicMock\b|\bAsyncMock\b|\bmonkeypatch\.setattr\b|\bresponses\.add\b|\brespx\.|\bMockTransport\s*\(|\bhttptest\.New(?:TLS)?Server\s*\(|\bMockWebServer\b|\bMockEngine\b|\bmockk\s*[<(]|\bco?every\s*\{|\bMockito\.mock\b|\bmockito::(?:Server|mock)\b|\bwiremock\b|\bhttpmock\b|\bnock\s*\(|\bMockAgent\b|\bsetGlobalDispatcher\s*\(|\bsetup(?:Server|Worker)\s*\(|\b(?:http|rest)\.(?:get|post|put|patch|delete|all)\s*\(|\b(?:fetchImpl|mockFetch|fakeFetch|stubFetch)\b|\bfetch\s*:\s*(?:async\s*)?\(|\bvm\.(?:createContext|runInNewContext)\s*\(|\bgomock\.NewController\b|\bRoundTrip\s*\(|\bNewMock[A-Z]\w*|\bnew\s+Mock<|\bSubstitute\.For<|\bMockURLProtocol\b|#\[automock\]|\bMockServer::start\b",
         )
         .unwrap()
     });

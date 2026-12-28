@@ -88,6 +88,7 @@ fn is_zero_width(c: char) -> bool {
             | '\u{E0100}'..='\u{E01EF}'
             | '\u{034F}'
             | '\u{061C}'
+            | '\u{0640}' // Arabic Tatweel / Kashida
             | '\u{180E}'
             | '\u{3164}'
             | '\u{FFA0}'
@@ -101,6 +102,9 @@ fn is_nfd_combining(c: char) -> bool {
     matches!(
         c,
         '\u{0300}'..='\u{036F}'
+            | '\u{064B}'..='\u{065F}' // Arabic Harakat / Tashkeel
+            | '\u{0670}' // Arabic Superscript Alef
+            | '\u{06D6}'..='\u{06ED}' // Arabic Quranic annotation combining marks
             | '\u{1AB0}'..='\u{1AFF}'
             | '\u{1DC0}'..='\u{1DFF}'
             | '\u{20D0}'..='\u{20FF}'
@@ -206,39 +210,115 @@ fn map_homoglyph(c: char) -> Option<char> {
 }
 
 #[inline]
-fn fold_precomposed_latin(c: char) -> char {
+pub fn is_unspaced_script_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0E00}'..='\u{0E7F}' // Thai
+            | '\u{0E80}'..='\u{0EFF}' // Lao
+            | '\u{1000}'..='\u{109F}' // Myanmar
+            | '\u{1780}'..='\u{17FF}' // Khmer
+            | '\u{3040}'..='\u{309F}' // Hiragana
+            | '\u{30A0}'..='\u{30FF}' // Katakana
+            | '\u{3400}'..='\u{4DBF}' // CJK Ext A
+            | '\u{4E00}'..='\u{9FFF}' // CJK Unified Ideographs
+            | '\u{AC00}'..='\u{D7AF}' // Hangul Syllables
+            | '\u{F900}'..='\u{FAFF}' // CJK Compatibility Ideographs
+            | '\u{FF65}'..='\u{FF9F}' // Halfwidth Katakana
+    )
+}
+
+#[inline]
+fn push_folded_latin(c: char, out: &mut String) {
     match c {
+        'ß' | 'ẞ' => { out.push_str("ss"); return; }
+        'œ' | 'Œ' => { out.push_str("oe"); return; }
+        'æ' | 'Æ' => { out.push_str("ae"); return; }
+        'þ' | 'Þ' => { out.push_str("th"); return; }
+        'İ' => { out.push('i'); return; }
+        _ => {}
+    }
+    let single = match c {
         'á' | 'à' | 'ả' | 'ã' | 'ạ' | 'ă' | 'ắ' | 'ằ' | 'ẳ' | 'ẵ' | 'ặ' | 'â' | 'ấ' | 'ầ'
-        | 'ẩ' | 'ẫ' | 'ậ' | 'ä' | 'å' | 'ā' | 'Á' | 'À' | 'Ả' | 'Ã' | 'Ạ' | 'Ă' | 'Ắ' | 'Ằ'
-        | 'Ẳ' | 'Ẵ' | 'Ặ' | 'Â' | 'Ấ' | 'Ầ' | 'Ẩ' | 'Ẫ' | 'Ậ' | 'Ä' | 'Å' | 'Ā' => 'a',
-        'đ' | 'Đ' | 'ð' | 'Ð' => 'd',
-        'é' | 'è' | 'ẻ' | 'ẽ' | 'ẹ' | 'ê' | 'ế' | 'ề' | 'ể' | 'ễ' | 'ệ' | 'ë' | 'ē' | 'É'
-        | 'È' | 'Ẻ' | 'Ẽ' | 'Ẹ' | 'Ê' | 'Ế' | 'Ề' | 'Ể' | 'Ễ' | 'Ệ' | 'Ë' | 'Ē' => 'e',
+        | 'ẩ' | 'ẫ' | 'ậ' | 'ä' | 'å' | 'ā' | 'ą' | 'Á' | 'À' | 'Ả' | 'Ã' | 'Ạ' | 'Ă' | 'Ắ'
+        | 'Ằ' | 'Ẳ' | 'Ẵ' | 'Ặ' | 'Â' | 'Ấ' | 'Ầ' | 'Ẩ' | 'Ẫ' | 'Ậ' | 'Ä' | 'Å' | 'Ā' | 'Ą' => 'a',
+        'đ' | 'Đ' | 'ð' | 'Ð' | 'ď' | 'Ď' => 'd',
+        'é' | 'è' | 'ẻ' | 'ẽ' | 'ẹ' | 'ê' | 'ế' | 'ề' | 'ể' | 'ễ' | 'ệ' | 'ë' | 'ē' | 'ę'
+        | 'ě' | 'É' | 'È' | 'Ẻ' | 'Ẽ' | 'Ẹ' | 'Ê' | 'Ế' | 'Ề' | 'Ể' | 'Ễ' | 'Ệ' | 'Ë' | 'Ē'
+        | 'Ę' | 'Ě' => 'e',
+        'ğ' | 'Ğ' => 'g',
         'í' | 'ì' | 'ỉ' | 'ĩ' | 'ị' | 'î' | 'ï' | 'ī' | 'Í' | 'Ì' | 'Ỉ' | 'Ĩ' | 'Ị' | 'Î'
         | 'Ï' | 'Ī' => 'i',
+        'ł' | 'Ł' | 'ľ' | 'Ľ' | 'ĺ' | 'Ĺ' => 'l',
         'ó' | 'ò' | 'ỏ' | 'õ' | 'ọ' | 'ô' | 'ồ' | 'ố' | 'ổ' | 'ỗ' | 'ộ' | 'ơ' | 'ớ' | 'ờ'
-        | 'ở' | 'ỡ' | 'ợ' | 'ö' | 'ø' | 'ō' | 'Ó' | 'Ò' | 'Ỏ' | 'Õ' | 'Ọ' | 'Ô' | 'Ồ' | 'Ố'
-        | 'Ổ' | 'Ỗ' | 'Ộ' | 'Ơ' | 'Ớ' | 'Ờ' | 'Ở' | 'Ỡ' | 'Ợ' | 'Ö' | 'Ø' | 'Ō' => 'o',
+        | 'ở' | 'ỡ' | 'ợ' | 'ö' | 'ø' | 'ō' | 'ő' | 'Ó' | 'Ò' | 'Ỏ' | 'Õ' | 'Ọ' | 'Ô' | 'Ồ'
+        | 'Ố' | 'Ổ' | 'Ỗ' | 'Ộ' | 'Ơ' | 'Ớ' | 'Ờ' | 'Ở' | 'Ỡ' | 'Ợ' | 'Ö' | 'Ø' | 'Ō' | 'Ő' => 'o',
+        'ř' | 'Ř' | 'ŕ' | 'Ŕ' => 'r',
         'ú' | 'ù' | 'ủ' | 'ũ' | 'ụ' | 'ư' | 'ứ' | 'ừ' | 'ử' | 'ữ' | 'ự' | 'û' | 'ü' | 'ū'
-        | 'Ú' | 'Ù' | 'Ủ' | 'Ũ' | 'Ụ' | 'Ư' | 'Ứ' | 'Ừ' | 'Ử' | 'Ữ' | 'Ự' | 'Û' | 'Ü' | 'Ū' => {
-            'u'
-        }
+        | 'ů' | 'ű' | 'Ú' | 'Ù' | 'Ủ' | 'Ũ' | 'Ụ' | 'Ư' | 'Ứ' | 'Ừ' | 'Ử' | 'Ữ' | 'Ự' | 'Û'
+        | 'Ü' | 'Ū' | 'Ů' | 'Ű' => 'u',
         'ý' | 'ỳ' | 'ỷ' | 'ỹ' | 'ỵ' | 'ÿ' | 'Ý' | 'Ỳ' | 'Ỷ' | 'Ỹ' | 'Ỵ' | 'Ÿ' => 'y',
-        'ç' | 'Ç' => 'c',
-        'ñ' | 'Ñ' => 'n',
-        'š' | 'Š' => 's',
-        'ž' | 'Ž' => 'z',
+        'ç' | 'Ç' | 'ć' | 'Ć' | 'č' | 'Č' => 'c',
+        'ñ' | 'Ñ' | 'ń' | 'Ń' | 'ň' | 'Ň' => 'n',
+        'š' | 'Š' | 'ş' | 'Ş' | 'ș' | 'Ș' | 'ś' | 'Ś' => 's',
+        'ț' | 'Ț' | 'ť' | 'Ť' => 't',
+        'ž' | 'Ž' | 'ź' | 'Ź' | 'ż' | 'Ż' => 'z',
         other => other,
+    };
+    for lc in single.to_lowercase() {
+        out.push(lc);
     }
+}
+
+#[inline]
+fn is_natural_non_latin_script_homoglyph(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0370}'..='\u{03FF}' // Greek
+            | '\u{0400}'..='\u{04FF}' // Cyrillic
+            | '\u{0530}'..='\u{058F}' // Armenian
+            | '\u{A640}'..='\u{A69F}' // Cyrillic Extended-B
+    )
+}
+
+#[inline]
+fn is_latin_letter(c: char) -> bool {
+    c.is_ascii_alphabetic()
+        || ('\u{00C0}'..='\u{024F}').contains(&c)
+        || ('\u{1EA0}'..='\u{1EFF}').contains(&c)
 }
 
 pub fn normalize_for_match(input: &str) -> NormalizedText {
     let mut anomalies = BTreeSet::new();
     let mut normalized = String::with_capacity(input.len());
     let mut ascii_folded = String::with_capacity(input.len());
+
+    // Precompute per-token whether a whitespace-delimited token contains any Latin letter,
+    // so pure Russian/Greek/Armenian words are never corrupted into Latin while mixed-script
+    // spoofs (e.g. "rеfund", "рауоut", "thа̣ch") still fold & flag "homoglyph".
+    let chars: Vec<char> = input.chars().collect();
+    let mut token_has_latin = vec![false; chars.len()];
+    let mut t_start = 0usize;
+    while t_start < chars.len() {
+        while t_start < chars.len() && (chars[t_start] == ' ' || is_exotic_whitespace(chars[t_start])) {
+            t_start += 1;
+        }
+        let mut t_end = t_start;
+        let mut has_lat = false;
+        while t_end < chars.len() && chars[t_end] != ' ' && !is_exotic_whitespace(chars[t_end]) {
+            if is_latin_letter(chars[t_end]) {
+                has_lat = true;
+            }
+            t_end += 1;
+        }
+        for flag in &mut token_has_latin[t_start..t_end] {
+            *flag = has_lat;
+        }
+        t_start = t_end;
+    }
+
     let mut last_was_space = true; // trims leading spaces
 
-    for ch in input.chars() {
+    for (idx, &ch) in chars.iter().enumerate() {
         if is_zero_width(ch) {
             anomalies.insert("zero_width".to_string());
             continue;
@@ -262,9 +342,14 @@ pub fn normalize_for_match(input: &str) -> NormalizedText {
         }
 
         last_was_space = false;
-        let mapped = if let Some(h) = map_homoglyph(ch) {
-            anomalies.insert("homoglyph".to_string());
-            h
+        let allow_fold = !is_natural_non_latin_script_homoglyph(ch) || token_has_latin[idx];
+        let mapped = if allow_fold {
+            if let Some(h) = map_homoglyph(ch) {
+                anomalies.insert("homoglyph".to_string());
+                h
+            } else {
+                ch
+            }
         } else {
             ch
         };
@@ -280,10 +365,7 @@ pub fn normalize_for_match(input: &str) -> NormalizedText {
             continue;
         }
 
-        let folded = fold_precomposed_latin(mapped);
-        for lc in folded.to_lowercase() {
-            ascii_folded.push(lc);
-        }
+        push_folded_latin(mapped, &mut ascii_folded);
     }
 
     if normalized.ends_with(' ') {
@@ -309,16 +391,14 @@ fn find_token_boundary_spans(haystack: &str, needle: &str) -> Vec<(usize, usize)
     if needle.is_empty() || haystack.len() < needle.len() {
         return spans;
     }
-    let needle_first_alnum = needle
-        .chars()
-        .next()
-        .map(|c| c.is_alphanumeric())
-        .unwrap_or(false);
-    let needle_last_alnum = needle
-        .chars()
-        .last()
+    let needle_first = needle.chars().next();
+    let needle_last = needle.chars().last();
+    let needle_first_alnum = needle_first.map(|c| c.is_alphanumeric()).unwrap_or(false);
+    let needle_last_alnum = needle_last
         .map(|c| c.is_alphanumeric() || is_nfd_combining(c))
         .unwrap_or(false);
+    let needle_first_unspaced = needle_first.map(is_unspaced_script_char).unwrap_or(false);
+    let needle_last_unspaced = needle_last.map(is_unspaced_script_char).unwrap_or(false);
 
     let mut search_start = 0usize;
     while search_start + needle.len() <= haystack.len() {
@@ -328,7 +408,7 @@ fn find_token_boundary_spans(haystack: &str, needle: &str) -> Vec<(usize, usize)
         let idx = search_start + rel_idx;
         let end = idx + needle.len();
 
-        let left_ok = if !needle_first_alnum {
+        let left_ok = if !needle_first_alnum || needle_first_unspaced {
             true
         } else {
             match haystack[..idx].chars().next_back() {
@@ -337,7 +417,7 @@ fn find_token_boundary_spans(haystack: &str, needle: &str) -> Vec<(usize, usize)
             }
         };
 
-        let right_ok = if !needle_last_alnum {
+        let right_ok = if !needle_last_alnum || needle_last_unspaced {
             true
         } else {
             match haystack[end..].chars().next() {
@@ -361,17 +441,94 @@ fn find_token_boundary_spans(haystack: &str, needle: &str) -> Vec<(usize, usize)
 
 fn is_span_negated(haystack_folded: &str, start: usize) -> bool {
     let prefix = haystack_folded[..start].trim_end();
+    const UNSPACED_CUES: &[&str] = &[
+        "不是",
+        "并非",
+        "並非",
+        "绝非",
+        "絕非",
+        "不属于",
+        "不屬於",
+        "非",
+        "ではない",
+        "じゃない",
+        "ではなく",
+        "じゃなく",
+        "でない",
+        "아닌",
+        "아니다",
+        "아니라",
+        "없는",
+    ];
+    for cue in UNSPACED_CUES {
+        if prefix.ends_with(cue) {
+            return true;
+        }
+    }
     const CUES: &[&str] = &[
+        // Vietnamese
         "khong phai",
         "chang phai",
         "chua phai",
         "không phải",
         "chẳng phải",
         "chưa phải",
+        // English
+        "not the",
+        "not an",
+        "not a",
         "not",
         "isn't",
         "isnt",
+        "aren't",
+        "wasn't",
         "no longer",
+        "never",
+        // French
+        "pas un",
+        "pas une",
+        "pas de",
+        "pas du",
+        "pas le",
+        "pas la",
+        "aucune",
+        "aucun",
+        "pas",
+        "non",
+        // German
+        "nicht eine",
+        "nicht ein",
+        "keinen",
+        "keinem",
+        "keiner",
+        "keine",
+        "nicht",
+        "kein",
+        // Spanish
+        "no es una",
+        "no es un",
+        "no es el",
+        "no es la",
+        "no son",
+        "no es",
+        "no una",
+        "no un",
+        "no el",
+        "no la",
+        "ninguna",
+        "ninguno",
+        "ningun",
+        "no",
+        // Russian
+        "не является",
+        "вовсе не",
+        "нет",
+        "не",
+        // Arabic
+        "ليست",
+        "ليس",
+        "غير",
+        "لا",
     ];
     for cue in CUES {
         if let Some(rest) = prefix.strip_suffix(cue) {
