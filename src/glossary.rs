@@ -131,7 +131,167 @@ fn is_exotic_whitespace(c: char) -> bool {
 }
 
 #[inline]
+fn map_kangxi_radical(c: char) -> Option<char> {
+    const KANGXI_RADICALS: [char; 214] = [
+        '一', '丨', '丶', '丿', '乙', '亅', '二', '亠', '人', '儿', '入', '八', '冂', '冖', '冫', '几',
+        '凵', '刀', '力', '勹', '匕', '匚', '匸', '十', '卜', '卩', '厂', '厶', '又', '口', '囗', '土',
+        '士', '夂', '夊', '夕', '大', '女', '子', '宀', '寸', '小', '尢', '尸', '屮', '山', '巛', '工',
+        '己', '巾', '干', '幺', '广', '廴', '廾', '弋', '弓', '彐', '彡', '彳', '心', '戈', '戶', '手',
+        '支', '攴', '文', '斗', '斤', '方', '无', '日', '曰', '月', '木', '欠', '止', '歹', '殳', '毋',
+        '比', '毛', '氏', '气', '水', '火', '爪', '父', '爻', '爿', '片', '牙', '牛', '犬', '玄', '玉',
+        '瓜', '瓦', '甘', '生', '用', '田', '疋', '疒', '癶', '白', '皮', '皿', '目', '矛', '矢', '石',
+        '示', '禸', '禾', '穴', '立', '竹', '米', '糸', '缶', '网', '羊', '羽', '老', '而', '耒', '耳',
+        '聿', '肉', '臣', '自', '至', '臼', '舌', '舛', '舟', '艮', '色', '艸', '虍', '虫', '血', '行',
+        '衣', '襾', '見', '角', '言', '谷', '豆', '豕', '豸', '貝', '赤', '走', '足', '身', '車', '辛',
+        '辰', '辵', '邑', '酉', '釆', '里', '金', '長', '門', '阜', '隶', '隹', '雨', '靑', '非', '面',
+        '革', '韋', '韭', '音', '頁', '風', '飛', '食', '首', '香', '馬', '骨', '高', '髟', '鬥', '鬯',
+        '鬲', '鬼', '魚', '鳥', '鹵', '鹿', '麥', '麻', '黃', '黍', '黑', '黹', '黽', '鼎', '鼓', '鼠',
+        '鼻', '齊', '齒', '龍', '龜', '龠',
+    ];
+    let cp = c as u32;
+    if (0x2F00..=0x2FD5).contains(&cp) {
+        return Some(KANGXI_RADICALS[(cp - 0x2F00) as usize]);
+    }
+    match c {
+        '\u{2E9F}' => Some('母'),
+        '\u{2EF3}' => Some('龟'),
+        _ => None,
+    }
+}
+
+/// Composes Unicode Hangul conjoining Jamo (L+V, L+V+T, LV+T) into NFC Hangul Syllables (U+AC00..=U+D7A3).
+fn compose_hangul_jamo(s: &str) -> (String, bool) {
+    const S_BASE: u32 = 0xAC00;
+    const L_BASE: u32 = 0x1100;
+    const V_BASE: u32 = 0x1161;
+    const T_BASE: u32 = 0x11A7;
+    const V_COUNT: u32 = 21;
+    const T_COUNT: u32 = 28;
+    const N_COUNT: u32 = V_COUNT * T_COUNT; // 588
+    const L_COUNT: u32 = 19;
+    const S_COUNT: u32 = L_COUNT * N_COUNT; // 11172
+
+    if !s.chars().any(|c| matches!(c as u32, 0x1100..=0x1112 | 0x1161..=0x1175 | 0x11A8..=0x11C2)) {
+        return (s.to_string(), false);
+    }
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::with_capacity(s.len());
+    let mut changed = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i] as u32;
+        if (L_BASE..L_BASE + L_COUNT).contains(&c) && i + 1 < chars.len() {
+            let v = chars[i + 1] as u32;
+            if (V_BASE..V_BASE + V_COUNT).contains(&v) {
+                let l_idx = c - L_BASE;
+                let v_idx = v - V_BASE;
+                let mut s_val = S_BASE + (l_idx * V_COUNT + v_idx) * T_COUNT;
+                i += 2;
+                if i < chars.len() {
+                    let t = chars[i] as u32;
+                    if (T_BASE + 1..T_BASE + T_COUNT).contains(&t) {
+                        s_val += t - T_BASE;
+                        i += 1;
+                    }
+                }
+                if let Some(comp) = char::from_u32(s_val) {
+                    out.push(comp);
+                    changed = true;
+                    continue;
+                }
+            }
+        } else if (S_BASE..S_BASE + S_COUNT).contains(&c)
+            && (c - S_BASE) % T_COUNT == 0
+            && i + 1 < chars.len()
+        {
+            let t = chars[i + 1] as u32;
+            if (T_BASE + 1..T_BASE + T_COUNT).contains(&t) {
+                if let Some(comp) = char::from_u32(c + (t - T_BASE)) {
+                    out.push(comp);
+                    changed = true;
+                    i += 2;
+                    continue;
+                }
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    (out, changed)
+}
+
+#[inline]
+fn map_latin_to_cyrillic(c: char) -> Option<char> {
+    match c {
+        'a' => Some('а'), 'A' => Some('А'),
+        'B' => Some('В'),
+        'c' => Some('с'), 'C' => Some('С'),
+        'e' => Some('е'), 'E' => Some('Е'),
+        'H' => Some('Н'),
+        'i' => Some('і'), 'I' => Some('І'),
+        'j' => Some('ј'), 'J' => Some('Ј'),
+        'k' => Some('к'), 'K' => Some('К'),
+        'M' => Some('М'),
+        'o' => Some('о'), 'O' => Some('О'),
+        'p' => Some('р'), 'P' => Some('Р'),
+        's' => Some('ѕ'), 'S' => Some('Ѕ'),
+        'T' => Some('Т'),
+        'x' => Some('х'), 'X' => Some('Х'),
+        'y' => Some('у'), 'Y' => Some('У'),
+        _ => None,
+    }
+}
+
+/// Folds Latin lookalikes into Cyrillic only inside mixed-script Cyrillic+Latin tokens,
+/// so both "дoгoвop" and "rеfund" match their true script while pure Russian/English stay intact.
+fn fold_mixed_tokens_to_cyrillic(input: &str) -> Option<String> {
+    let chars: Vec<char> = input.chars().collect();
+    let mut out = String::with_capacity(input.len());
+    let mut changed = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let mut j = i;
+        while j < chars.len() && (chars[j] == ' ' || is_exotic_whitespace(chars[j])) {
+            out.push(if is_exotic_whitespace(chars[j]) { ' ' } else { chars[j] });
+            j += 1;
+        }
+        let mut k = j;
+        let mut has_cyr = false;
+        let mut has_lat = false;
+        while k < chars.len() && chars[k] != ' ' && !is_exotic_whitespace(chars[k]) {
+            let c = chars[k];
+            if !is_zero_width(c) {
+                if ('\u{0400}'..='\u{04FF}').contains(&c) {
+                    has_cyr = true;
+                } else if is_latin_letter(c) {
+                    has_lat = true;
+                }
+            }
+            k += 1;
+        }
+        for &c in &chars[j..k] {
+            if is_zero_width(c) {
+                continue;
+            }
+            if has_cyr && has_lat {
+                if let Some(cyr) = map_latin_to_cyrillic(c) {
+                    out.push(cyr);
+                    changed = true;
+                    continue;
+                }
+            }
+            out.push(c);
+        }
+        i = k;
+    }
+    if changed { Some(out.to_lowercase()) } else { None }
+}
+
+#[inline]
 fn map_homoglyph(c: char) -> Option<char> {
+    if let Some(kx) = map_kangxi_radical(c) {
+        return Some(kx);
+    }
     match c {
         // Cyrillic lookalikes
         'а' => Some('a'),
@@ -375,6 +535,12 @@ pub fn normalize_for_match(input: &str) -> NormalizedText {
         ascii_folded.pop();
     }
 
+    let (normalized, jamo_n) = compose_hangul_jamo(&normalized);
+    let (ascii_folded, jamo_a) = compose_hangul_jamo(&ascii_folded);
+    if jamo_n || jamo_a {
+        anomalies.insert("nfd_combining".to_string());
+    }
+
     let folded_case = normalized.to_lowercase();
     NormalizedText {
         original: input.to_string(),
@@ -592,6 +758,11 @@ pub fn classify_text(store: &GlossaryStore, input: &str) -> ClassificationResult
     let norm = normalize_for_match(input);
     let ascii_spaced = fold_hyphens_to_space(&norm.ascii_folded);
     let tag_decoded_norm = decode_tag_chars_ascii(input).map(|s| normalize_for_match(&s));
+    let cyrillic_folded = fold_mixed_tokens_to_cyrillic(input);
+    let mut anomalies_out = norm.anomalies_detected.clone();
+    if cyrillic_folded.is_some() && !anomalies_out.iter().any(|a| a == "homoglyph") {
+        anomalies_out.push("homoglyph".to_string());
+    }
     let mut matches = Vec::new();
     let mut canonical_classes = Vec::new();
     let mut validation_rules = Vec::new();
@@ -637,6 +808,18 @@ pub fn classify_text(store: &GlossaryStore, input: &str) -> ClassificationResult
                         }
                     }
                 }
+                if let Some(ref cf) = cyrillic_folded {
+                    let cand_low = candidate.to_lowercase();
+                    if cand_low.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c)) {
+                        let cyr_spans = find_token_boundary_spans(cf, &cand_low);
+                        if !cyr_spans.is_empty() {
+                            let replace = best.as_ref().map(|(s, _, _, _)| *s < 0.9).unwrap_or(true);
+                            if replace {
+                                best = Some((0.9, candidate.clone(), 4, cyr_spans));
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -650,10 +833,11 @@ pub fn classify_text(store: &GlossaryStore, input: &str) -> ClassificationResult
             0 => norm.folded_case.as_str(),
             1 => norm.ascii_folded.as_str(),
             2 => ascii_spaced.as_str(),
-            _ => tag_decoded_norm
+            3 => tag_decoded_norm
                 .as_ref()
                 .map(|t| t.ascii_folded.as_str())
                 .unwrap_or(norm.ascii_folded.as_str()),
+            _ => cyrillic_folded.as_deref().unwrap_or(norm.folded_case.as_str()),
         };
         let mut trap_spans: Vec<(usize, usize)> = Vec::new();
         let mut first_neg: Option<String> = None;
@@ -662,6 +846,7 @@ pub fn classify_text(store: &GlossaryStore, input: &str) -> ClassificationResult
             let neg_needle = match mode {
                 0 => neg_norm.folded_case.clone(),
                 1 => neg_norm.ascii_folded.clone(),
+                4 => neg.to_lowercase(),
                 _ => fold_hyphens_to_space(&neg_norm.ascii_folded),
             };
             if neg_needle.is_empty() {
@@ -744,7 +929,7 @@ pub fn classify_text(store: &GlossaryStore, input: &str) -> ClassificationResult
     ClassificationResult {
         normalized_input: norm.normalized,
         diacritic_folded: norm.ascii_folded,
-        anomalies_detected: norm.anomalies_detected,
+        anomalies_detected: anomalies_out,
         matches,
         canonical_classes,
         validation_rules,

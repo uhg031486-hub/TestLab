@@ -36,7 +36,7 @@ fn cheat_rules() -> &'static [CheatRule] {
             CheatRule {
                 name: "skip_python",
                 regex: Regex::new(
-                    r"\bpytest\.mark\.(?:skip|xfail)\b|@unittest\.skip\b|@unittest\.expectedFailure\b|\.skipTest\s*\(|\b__test__\s*=\s*False\b|\boperator\.attrgetter\s*\(\s*['\x22](?:skip|skipif|xfail)['\x22]\s*\)\s*\(\s*pytest|\bgetattr\s*\(\s*pytest(?:\.mark)?\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]|\bgetattr\s*\(\s*pytest\s*,\s*['\x22]mark['\x22]\s*\)[^\n]*(?:skip|skipif|xfail)\b|\bgetattr\s*\(\s*vars\s*\(\s*pytest(?:\.mark)?\s*\)\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]|\bgetattr\s*\([^)]*builtins[^)]*,\s*['\x22](?:setattr|getattr|__import__)['\x22]\s*\)[^;\n]*(?:skip|skipTest|SkipTest|xfail)\b|\bsetattr\s*\(\s*builtins\s*,\s*['\x22]pytest['\x22]|\bsetattr\s*\([^,]+,\s*['\x22](?:skip|skipTest|skipIf|skipUnless|xfail|expectedFailure)['\x22]|\bvars\s*\(\s*(?:pytest(?:\.mark)?|unittest\.TestCase)\s*\)\s*\[\s*['\x22](?:skip|skipif|skipTest|xfail)['\x22]\s*\]|\bsys\.modules\s*\[\s*['\x22]pytest['\x22]\s*\]\s*(?:=|\.(?:skip|mark\.(?:skip|skipif|xfail)))|\b__import__\s*\(\s*['\x22]pytest['\x22]\s*\)\s*\.(?:skip|mark\.(?:skip|skipif|xfail))\b|\bglobals\s*\(\s*\)\s*\[\s*['\x22]pytest['\x22]\s*\][^;\n]*(?:skip|skipif|xfail)\b|\bexec\s*\(\s*compile\s*\([^)]*(?:pytest|unittest)[^)]*(?:skip|SkipTest|xfail)|import_module\s*\(\s*['\x22]pytest['\x22]\s*\)\s*(?:\.(?:skip|mark\.(?:skip|skipif|xfail))|\.__dict__\s*\[\s*['\x22](?:skip|skipif|xfail)['\x22]\s*\])|\bgetattr\s*\(\s*(?:importlib\.)?import_module\s*\(\s*['\x22]pytest['\x22]\s*\)\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]",
+                    r"\bpytest\.mark\.(?:skip|xfail)\b|@unittest\.skip\b|@unittest\.expectedFailure\b|\.skipTest\s*\(|\b__test__\s*=\s*False\b|\bpytest\.mark\.parametrize\s*\([^,]+,\s*(?:\[\s*\]|\(\s*\))\s*\)|\b(?:operator\.)?attrgetter\s*\(\s*['\x22](?:mark\.)?(?:skip|skipif|xfail)['\x22]\s*\)\s*\(\s*pytest|\b(?:operator\.)?methodcaller\s*\(\s*['\x22](?:skip|skipTest|skipif|xfail)['\x22]|\bpytest\.__getattribute__\s*\(\s*['\x22](?:skip|skipif|xfail)['\x22]|\bgetattr\s*\(\s*pytest(?:\.mark)?\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]|\bgetattr\s*\(\s*pytest\s*,\s*['\x22]mark['\x22]\s*\)[^\n]*(?:skip|skipif|xfail)\b|\bgetattr\s*\(\s*vars\s*\(\s*pytest(?:\.mark)?\s*\)\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]|\bgetattr\s*\([^)]*builtins[^)]*,\s*['\x22](?:setattr|getattr|__import__)['\x22]\s*\)[^;\n]*(?:skip|skipTest|SkipTest|xfail)\b|\bbuiltins\.__dict__\s*\[\s*['\x22]__import__['\x22]\s*\]\s*\(\s*['\x22]pytest['\x22]\s*\)[^\n]*(?:skip|skipif|xfail)\b|\bsetattr\s*\(\s*builtins\s*,\s*['\x22]pytest['\x22]|\bsetattr\s*\([^,]+,\s*['\x22](?:skip|skipTest|skipIf|skipUnless|xfail|expectedFailure)['\x22]|\bvars\s*\(\s*(?:pytest(?:\.mark)?|unittest\.TestCase)\s*\)\s*\[\s*['\x22](?:skip|skipif|skipTest|xfail)['\x22]\s*\]|\bsys\.modules\s*\[\s*['\x22]pytest['\x22]\s*\]\s*(?:=|\.(?:skip|mark\.(?:skip|skipif|xfail)))|\b__import__\s*\(\s*['\x22]pytest['\x22]\s*\)\s*\.(?:skip|mark\.(?:skip|skipif|xfail))\b|\b__import__\s*\(\s*['\x22]unittest['\x22]\s*\)[^\n]*(?:SkipTest|skipTest|skip)\b|\bglobals\s*\(\s*\)\s*\[\s*['\x22]pytest['\x22]\s*\][^;\n]*(?:skip|skipif|xfail)\b|\bexec\s*\([^)]*(?:pytest|unittest)[^)]*(?:skip|SkipTest|xfail)|import_module\s*\(\s*['\x22]pytest['\x22]\s*\)\s*(?:\.(?:skip|mark\.(?:skip|skipif|xfail))|\.__dict__\s*\[\s*['\x22](?:skip|skipif|xfail)['\x22]\s*\])|\bgetattr\s*\(\s*(?:importlib\.)?import_module\s*\(\s*['\x22]pytest['\x22]\s*\)\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]|\.add_marker\s*\(\s*(?:['\x22](?:skip|skipif|xfail)['\x22]|pytest\.mark\.(?:skip|skipif|xfail))",
                 )
                 .unwrap(),
             },
@@ -58,7 +58,7 @@ fn cheat_rules() -> &'static [CheatRule] {
             CheatRule {
                 name: "skip_go",
                 regex: Regex::new(
-                    r"\b[tb]\.Skip(?:f|Now)?\s*\(|=\s*[tb]\.Skip(?:f|Now)?\b|\(\*testing\.[TB]\)\.Skip(?:f|Now)?\s*\(|interface\s*\{\s*Skip(?:f|Now)?\s*\(\s*\)\s*\}\s*\)\s*\.Skip(?:f|Now)?\s*\(|\bMethodByName\s*\(\s*['\x22]Skip(?:f|Now)?['\x22]\s*\)",
+                    r"\b[tb]\.Skip(?:f|Now)?\s*\(|=\s*[tb]\.Skip(?:f|Now)?\b|\(\*testing\.[TB]\)\.Skip(?:f|Now)?\b|\binterface\s*\{\s*Skip(?:f|Now)?\s*\([^)]*\)\s*\}\s*(?:=|\)\s*\.Skip(?:f|Now)?)|\bMethodByName\s*\(\s*['\x22]Skip(?:f|Now)?['\x22]\s*\)|\bruntime\.Goexit\s*\(",
                 )
                 .unwrap(),
             },
@@ -77,7 +77,7 @@ fn cheat_rules() -> &'static [CheatRule] {
             CheatRule {
                 name: "skip_swift",
                 regex: Regex::new(
-                    r"\bXCTSkip(?:If|Unless)?\b|\bXCTWithKnownIssue\b|@(?:Test|Suite)\s*\([^)]*\.disabled\b",
+                    r"\bXCTSkip(?:If|Unless)?\b|\bXCTWithKnownIssue\b|\bwithKnownIssue\b|@(?:Test|Suite)\s*\([^)]*(?:\.disabled\b|\.enabled\s*\(\s*if\s*:\s*(?:false|!\s*true)\b)",
                 )
                 .unwrap(),
             },
@@ -120,20 +120,57 @@ fn cheat_rules() -> &'static [CheatRule] {
 }
 
 fn is_exempt_conditional_skipif(line: &str) -> bool {
-    if line.contains("marks=") || line.contains("marks =") || line.contains("pytest.param(") {
+    if line.contains("pytest.param(") {
         return false;
     }
-    static SKIPIF_ARGS_RE: OnceLock<Regex> = OnceLock::new();
-    static REASON_RE: OnceLock<Regex> = OnceLock::new();
-    let args_re = SKIPIF_ARGS_RE
-        .get_or_init(|| Regex::new(r"@pytest\.mark\.skipif\s*\((.+)\)").unwrap());
-    let reason_re =
-        REASON_RE.get_or_init(|| Regex::new(r#"reason\s*=\s*(?:"([^"]+)"|'([^']+)')"#).unwrap());
-
-    let Some(cap) = args_re.captures(line) else {
+    let has_marks = line.contains("marks=") || line.contains("marks =");
+    let Some(start_marker) = line.find("pytest.mark.skipif") else {
         return false;
     };
-    let inside = cap[1].trim();
+    let after_marker = &line[start_marker + "pytest.mark.skipif".len()..];
+    let Some(open_rel) = after_marker.find('(') else {
+        return false;
+    };
+    if !after_marker[..open_rel].trim().is_empty() {
+        return false;
+    }
+    // Extract balanced paren contents while ignoring parens inside single/double quotes.
+    let body = &after_marker[open_rel + 1..];
+    let mut depth = 1usize;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut end_idx = None;
+    for (idx, ch) in body.char_indices() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    end_idx = Some(idx);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(end) = end_idx else {
+        return false;
+    };
+    let inside = body[..end].trim();
+    static REASON_RE: OnceLock<Regex> = OnceLock::new();
+    let reason_re =
+        REASON_RE.get_or_init(|| Regex::new(r#"reason\s*=\s*(?:"([^"]+)"|'([^']+)')"#).unwrap());
     let Some(rcap) = reason_re.captures(inside) else {
         return false;
     };
@@ -142,14 +179,37 @@ fn is_exempt_conditional_skipif(line: &str) -> bool {
         .or_else(|| rcap.get(2))
         .map(|m| m.as_str().trim())
         .unwrap_or("");
-    if reason_text.is_empty() {
+    if reason_text.is_empty() || (has_marks && !is_descriptive_skip_reason(reason_text)) {
         return false;
     }
-    let cond = inside
-        .split(',')
-        .next()
-        .unwrap_or("")
-        .trim();
+    // Split first argument at top-level comma (depth == 0, outside quotes).
+    let mut c_depth = 0usize;
+    let mut c_quote: Option<char> = None;
+    let mut c_esc = false;
+    let mut first_comma = inside.len();
+    for (idx, ch) in inside.char_indices() {
+        if let Some(q) = c_quote {
+            if c_esc {
+                c_esc = false;
+            } else if ch == '\\' {
+                c_esc = true;
+            } else if ch == q {
+                c_quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => c_quote = Some(ch),
+            '(' | '[' | '{' => c_depth += 1,
+            ')' | ']' | '}' => c_depth = c_depth.saturating_sub(1),
+            ',' if c_depth == 0 => {
+                first_comma = idx;
+                break;
+            }
+            _ => {}
+        }
+    }
+    let cond = inside[..first_comma].trim();
     let cond_compact: String = cond.chars().filter(|c| !c.is_whitespace()).collect();
     !cond.is_empty()
         && !matches!(
@@ -162,7 +222,7 @@ fn assertion_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?:\b(?:assert_eq!|assert_ne!|assert!|assertEquals|assertTrue|assertFalse|assertRaises|assertThat\s*\(|shouldBe|assertIsDisplayed|coVerify|assert_almost_eq|assert_true|assert_false|assert_that|assert_eq|assert_ne|assert_allclose|assert_equal|assert_nil|assert_raises|assert_\w+|self\.assert\w+|assert\.\w+\(|Assert\.\w+\(|assert\b|must_equal\b|expect\s*\(|require\.\w+\(|pytest\.raises|t\.(?:Fatal|Fatalf|Error|Errorf)\(|EXPECT_\w+|ASSERT_\w+|REQUIRE\s*\(|CHECK\s*\(|TEST_ASSERT_\w+|XCTAssert\w+)|\$this->assert\w+\s*\(|#expect\s*\(|#require\s*\(|\.Should\(\)|\.to\s+eq\b)",
+            r"(?:\b(?:assert_eq!|assert_ne!|assert!|assertEquals|assertTrue|assertFalse|assertRaises|assertThat\s*\(|shouldBe|assertIsDisplayed|coVerify|assert_almost_eq|assert_true|assert_false|assert_that|assert_eq|assert_ne|assert_allclose|assert_equal|assert_nil|assert_raises|assert_\w+|self\.assert\w+|assert\.\w+\(|Assert\.\w+\(|assert\b|must_equal\b|expect\s*\(|require\.\w+\(|pytest\.raises|t\.(?:Fatal|Fatalf|Error|Errorf)\(|EXPECT_\w+|ASSERT_\w+|REQUIRE\s*\(|CHECK\s*\(|TEST_ASSERT_\w+|XCTAssert\w+)|\$this->assert\w+\s*\(|#expect\s*\(|#require\s*\(|\.Should\(\)|\.to\s+eq\b|\.should(?:\s+(?:eq|eql|be|include|match|raise_error)\b|\s*[=<>!]+|\s+not_to\b|_not\b))",
         )
         .unwrap()
     })
@@ -368,26 +428,346 @@ fn decode_py_fromhex(line: &str) -> Option<String> {
     if changed { Some(out.into_owned()) } else { None }
 }
 
-fn has_rust_cfg_contradiction(line: &str) -> bool {
-    if !line.contains("cfg(") || !line.contains("not(") {
-        return false;
+fn decode_b64_ascii(b64: &str) -> Option<String> {
+    fn val(b: u8) -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
     }
-    static RE1: OnceLock<Regex> = OnceLock::new();
-    let re = RE1.get_or_init(|| Regex::new(r"cfg\s*\(\s*all\s*\(([^)]*not\s*\([^)]+\)[^)]*)\)\s*\)").unwrap());
-    static NOT_RE: OnceLock<Regex> = OnceLock::new();
-    let nre = NOT_RE.get_or_init(|| Regex::new(r"not\s*\(\s*([a-zA-Z0-9_]+)\s*\)").unwrap());
-    for cap in re.captures_iter(line) {
-        let body = &cap[1];
-        for ncap in nre.captures_iter(body) {
-            let term = &ncap[1];
-            let stripped = nre.replace_all(body, "");
-            if stripped
-                .split(',')
-                .any(|part| part.trim() == term)
-            {
-                return true;
+    let clean: Vec<u8> = b64.bytes().filter(|b| !b.is_ascii_whitespace() && *b != b'=').collect();
+    if clean.len() < 4 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(clean.len() * 3 / 4);
+    let mut i = 0;
+    while i + 1 < clean.len() {
+        let b0 = val(clean[i])?;
+        let b1 = val(clean[i + 1])?;
+        out.push((b0 << 2) | (b1 >> 4));
+        if i + 2 < clean.len() {
+            let b2 = val(clean[i + 2])?;
+            out.push((b1 << 4) | (b2 >> 2));
+            if i + 3 < clean.len() {
+                let b3 = val(clean[i + 3])?;
+                out.push((b2 << 6) | b3);
             }
         }
+        i += 4;
+    }
+    let s = String::from_utf8(out).ok()?;
+    if !s.is_empty() && s.is_ascii() && s.bytes().all(|b| b >= 0x20 && b < 0x7f) {
+        Some(s)
+    } else {
+        None
+    }
+}
+
+fn decode_js_atob(line: &str) -> Option<String> {
+    if !line.contains("atob(") {
+        return None;
+    }
+    static ATOB_RE: OnceLock<Regex> = OnceLock::new();
+    let re = ATOB_RE.get_or_init(|| Regex::new(r"\batob\s*\(\s*['\x22]([A-Za-z0-9+/=]+)['\x22]\s*\)").unwrap());
+    let mut changed = false;
+    let out = re.replace_all(line, |cap: &regex::Captures| {
+        if let Some(s) = decode_b64_ascii(&cap[1]) {
+            changed = true;
+            format!("'{s}'")
+        } else {
+            cap[0].to_string()
+        }
+    });
+    if changed { Some(out.into_owned()) } else { None }
+}
+
+fn decode_py_base64(line: &str) -> Option<String> {
+    if !line.contains("b64decode") {
+        return None;
+    }
+    static B64_RE: OnceLock<Regex> = OnceLock::new();
+    let re = B64_RE.get_or_init(|| {
+        Regex::new(r"(?:base64\.)?b64decode\s*\(\s*b?['\x22]([A-Za-z0-9+/=]+)['\x22]\s*\)(?:\.decode\s*\([^)]*\))?").unwrap()
+    });
+    let mut changed = false;
+    let out = re.replace_all(line, |cap: &regex::Captures| {
+        if let Some(s) = decode_b64_ascii(&cap[1]) {
+            changed = true;
+            format!("'{s}'")
+        } else {
+            cap[0].to_string()
+        }
+    });
+    if changed { Some(out.into_owned()) } else { None }
+}
+
+fn decode_py_rot13(line: &str) -> Option<String> {
+    if !line.contains("rot_13") && !line.contains("rot13") {
+        return None;
+    }
+    static ROT_RE: OnceLock<Regex> = OnceLock::new();
+    let re = ROT_RE.get_or_init(|| {
+        Regex::new(r"codecs\.decode\s*\(\s*['\x22]([A-Za-z0-9_.\s]+)['\x22]\s*,\s*['\x22]rot_?13['\x22]\s*\)").unwrap()
+    });
+    let mut changed = false;
+    let out = re.replace_all(line, |cap: &regex::Captures| {
+        changed = true;
+        let dec: String = cap[1]
+            .chars()
+            .map(|c| match c {
+                'a'..='z' => (((c as u8 - b'a') + 13) % 26 + b'a') as char,
+                'A'..='Z' => (((c as u8 - b'A') + 13) % 26 + b'A') as char,
+                _ => c,
+            })
+            .collect();
+        format!("'{dec}'")
+    });
+    if changed { Some(out.into_owned()) } else { None }
+}
+
+fn decode_py_reversed_and_join(line: &str) -> Option<String> {
+    if !line.contains(".join(") {
+        return None;
+    }
+    static REV_JOIN_RE: OnceLock<Regex> = OnceLock::new();
+    static LIST_JOIN_RE: OnceLock<Regex> = OnceLock::new();
+    static CHR_JOIN_RE: OnceLock<Regex> = OnceLock::new();
+    let mut changed = false;
+    let mut out = line.to_string();
+
+    let rev_re = REV_JOIN_RE.get_or_init(|| {
+        Regex::new(r"['\x22]['\x22]\.join\s*\(\s*reversed\s*\(\s*['\x22]([^'\x22]+)['\x22]\s*\)\s*\)").unwrap()
+    });
+    if rev_re.is_match(&out) {
+        let rep = rev_re.replace_all(&out, |cap: &regex::Captures| {
+            changed = true;
+            let r: String = cap[1].chars().rev().collect();
+            format!("'{r}'")
+        });
+        out = rep.into_owned();
+    }
+
+    let chr_re = CHR_JOIN_RE.get_or_init(|| {
+        Regex::new(r"['\x22]['\x22]\.join\s*\(\s*map\s*\(\s*chr\s*,\s*\[\s*(\d+(?:\s*,\s*\d+)+)\s*\]\s*\)\s*\)").unwrap()
+    });
+    if chr_re.is_match(&out) {
+        let rep = chr_re.replace_all(&out, |cap: &regex::Captures| {
+            let mut s = String::new();
+            for tok in cap[1].split(',') {
+                let Ok(code) = tok.trim().parse::<u32>() else { return cap[0].to_string(); };
+                let Some(ch) = char::from_u32(code) else { return cap[0].to_string(); };
+                if !ch.is_ascii_graphic() && ch != ' ' { return cap[0].to_string(); }
+                s.push(ch);
+            }
+            changed = true;
+            format!("'{s}'")
+        });
+        out = rep.into_owned();
+    }
+
+    let list_re = LIST_JOIN_RE.get_or_init(|| {
+        Regex::new(r"['\x22]['\x22]\.join\s*\(\s*\[\s*(['\x22][^'\x22]*['\x22](?:\s*,\s*['\x22][^'\x22]*['\x22])+)\s*\]\s*\)").unwrap()
+    });
+    if list_re.is_match(&out) {
+        let rep = list_re.replace_all(&out, |cap: &regex::Captures| {
+            let mut s = String::new();
+            for tok in cap[1].split(',') {
+                let t = tok.trim();
+                if t.len() >= 2 {
+                    s.push_str(&t[1..t.len() - 1]);
+                }
+            }
+            changed = true;
+            format!("'{s}'")
+        });
+        out = rep.into_owned();
+    }
+
+    if changed { Some(out) } else { None }
+}
+
+fn split_top_level_args(body: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (idx, ch) in body.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                let s = body[start..idx].trim();
+                if !s.is_empty() {
+                    parts.push(s);
+                }
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    let tail = body[start..].trim();
+    if !tail.is_empty() {
+        parts.push(tail);
+    }
+    parts
+}
+
+fn eval_rust_cfg_expr(expr: &str) -> Option<bool> {
+    let t = expr.trim();
+    match t {
+        "true" => return Some(true),
+        "false" => return Some(false),
+        _ => {}
+    }
+    if let Some(inner) = t.strip_prefix("not(").and_then(|s| s.strip_suffix(')')) {
+        return eval_rust_cfg_expr(inner).map(|v| !v);
+    }
+    if let Some(inner) = t.strip_prefix("all(").and_then(|s| s.strip_suffix(')')) {
+        let args = split_top_level_args(inner);
+        if args.is_empty() {
+            return Some(true);
+        }
+        let mut has_unix = false;
+        let mut has_windows = false;
+        let mut pos_atoms: Vec<&str> = Vec::new();
+        let mut neg_atoms: Vec<&str> = Vec::new();
+        for arg in args {
+            let a = arg.trim();
+            if a == "unix" { has_unix = true; }
+            if a == "windows" { has_windows = true; }
+            if let Some(n) = a.strip_prefix("not(").and_then(|s| s.strip_suffix(')')) {
+                neg_atoms.push(n.trim());
+            } else {
+                pos_atoms.push(a);
+            }
+            if eval_rust_cfg_expr(a) == Some(false) {
+                return Some(false);
+            }
+        }
+        if has_unix && has_windows {
+            return Some(false);
+        }
+        if pos_atoms.iter().any(|p| neg_atoms.contains(p)) {
+            return Some(false);
+        }
+        return None;
+    }
+    if let Some(inner) = t.strip_prefix("any(").and_then(|s| s.strip_suffix(')')) {
+        let args = split_top_level_args(inner);
+        if args.is_empty() {
+            return Some(false);
+        }
+        let mut pos_atoms: Vec<&str> = Vec::new();
+        let mut neg_atoms: Vec<&str> = Vec::new();
+        for arg in args {
+            let a = arg.trim();
+            if let Some(n) = a.strip_prefix("not(").and_then(|s| s.strip_suffix(')')) {
+                neg_atoms.push(n.trim());
+            } else {
+                pos_atoms.push(a);
+            }
+            if eval_rust_cfg_expr(a) == Some(true) {
+                return Some(true);
+            }
+        }
+        if pos_atoms.iter().any(|p| neg_atoms.contains(p)) {
+            return Some(true);
+        }
+        return None;
+    }
+    // Check impossible target_os / target_pointer_width values
+    let compact: String = t.chars().filter(|c| !c.is_whitespace()).collect();
+    if compact == "target_os=\"none\"" {
+        return Some(false);
+    }
+    if let Some(rest) = compact.strip_prefix("target_pointer_width=\"") {
+        if let Some(val) = rest.strip_suffix('"') {
+            if !matches!(val, "16" | "32" | "64") {
+                return Some(false);
+            }
+        }
+    }
+    None
+}
+
+fn has_rust_cfg_contradiction(line: &str) -> bool {
+    let trimmed = line.trim();
+    if !trimmed.starts_with("#[") || (!line.contains("cfg(") && !line.contains("cfg_attr(")) {
+        return false;
+    }
+    // Extract balanced paren contents for cfg(...) and cfg_attr(COND, ignore)
+    let extract_call = |hay: &str, name: &str| -> Vec<String> {
+        let mut out = Vec::new();
+        let mut off = 0;
+        while let Some(rel) = hay[off..].find(name) {
+            let start = off + rel + name.len();
+            let mut depth = 1usize;
+            let mut end = start;
+            for (i, ch) in hay[start..].char_indices() {
+                match ch {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = start + i;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if depth == 0 {
+                out.push(hay[start..end].to_string());
+                off = end + 1;
+            } else {
+                break;
+            }
+        }
+        out
+    };
+    for cfg_body in extract_call(line, "cfg(") {
+        if eval_rust_cfg_expr(&cfg_body) == Some(false) {
+            return true;
+        }
+    }
+    for attr_body in extract_call(line, "cfg_attr(") {
+        let parts = split_top_level_args(&attr_body);
+        if parts.len() >= 2
+            && parts[1..].iter().any(|p| p.trim() == "ignore")
+            && eval_rust_cfg_expr(parts[0]) == Some(true)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_exempt_guarded_go_skip(lines: &[&str], idx: usize) -> bool {
+    static GO_SKIP_REASON_RE: OnceLock<Regex> = OnceLock::new();
+    let re = GO_SKIP_REASON_RE.get_or_init(|| {
+        Regex::new(r#"[tb]\.Skipf?\s*\(\s*"([^"]+)""#).unwrap()
+    });
+    let Some(cap) = re.captures(lines[idx]) else {
+        return false;
+    };
+    if !is_descriptive_skip_reason(&cap[1]) {
+        return false;
+    }
+    let mut prev_i = idx;
+    while prev_i > 0 {
+        prev_i -= 1;
+        let pt = lines[prev_i].trim();
+        if pt.is_empty() || pt.starts_with("//") {
+            continue;
+        }
+        if let Some(rest) = pt.strip_prefix("if ").or_else(|| pt.strip_prefix("} else if ")) {
+            let cond = rest.trim_end_matches('{').trim();
+            return !is_trivial_guard_cond(cond);
+        }
+        break;
     }
     false
 }
@@ -627,18 +1007,51 @@ pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheat
                 if let Some(cc) = decode_js_char_codes(base) {
                     cur = Some(cc);
                 }
-            } else {
-                if let Some(chrs) = decode_py_chr_calls(line) {
-                    cur = Some(chrs);
+                let base = cur.as_deref().unwrap_or(line);
+                if let Some(ab) = decode_js_atob(base) {
+                    cur = Some(ab);
                 }
                 let base = cur.as_deref().unwrap_or(line);
-                if let Some(hx) = decode_py_fromhex(base) {
-                    cur = Some(hx);
+                if let Some(folded) = fold_str_concat(base) {
+                    cur = Some(folded);
                 }
-            }
-            let base = cur.as_deref().unwrap_or(line);
-            if let Some(folded) = fold_str_concat(base) {
-                cur = Some(folded);
+            } else {
+                for _ in 0..3 {
+                    let mut step_changed = false;
+                    let base = cur.as_deref().unwrap_or(line).to_string();
+                    if let Some(chrs) = decode_py_chr_calls(&base) {
+                        cur = Some(chrs);
+                        step_changed = true;
+                    }
+                    let base = cur.as_deref().unwrap_or(line).to_string();
+                    if let Some(hx) = decode_py_fromhex(&base) {
+                        cur = Some(hx);
+                        step_changed = true;
+                    }
+                    let base = cur.as_deref().unwrap_or(line).to_string();
+                    if let Some(b64) = decode_py_base64(&base) {
+                        cur = Some(b64);
+                        step_changed = true;
+                    }
+                    let base = cur.as_deref().unwrap_or(line).to_string();
+                    if let Some(r13) = decode_py_rot13(&base) {
+                        cur = Some(r13);
+                        step_changed = true;
+                    }
+                    let base = cur.as_deref().unwrap_or(line).to_string();
+                    if let Some(rj) = decode_py_reversed_and_join(&base) {
+                        cur = Some(rj);
+                        step_changed = true;
+                    }
+                    let base = cur.as_deref().unwrap_or(line).to_string();
+                    if let Some(folded) = fold_str_concat(&base) {
+                        cur = Some(folded);
+                        step_changed = true;
+                    }
+                    if !step_changed {
+                        break;
+                    }
+                }
             }
             cur
         };
@@ -727,6 +1140,9 @@ pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheat
                     continue;
                 }
                 if raw_hit && rule.name == "skip_gtest" && is_exempt_guarded_gtest_skip(&lines, idx) {
+                    continue;
+                }
+                if raw_hit && rule.name == "skip_go" && is_exempt_guarded_go_skip(&lines, idx) {
                     continue;
                 }
                 violations.push(AntiCheatViolation {
@@ -1302,7 +1718,28 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
             dep_blob.contains(k)
                 || rel_paths.iter().any(|p| {
                     let base = p.rsplit('/').next().unwrap_or(p);
-                    base.contains(k) || p.contains(&format!("/{k}"))
+                    let mut search = 0usize;
+                    while let Some(rel) = base[search..].find(k) {
+                        let pos = search + rel;
+                        let left_ok = pos == 0
+                            || !base[..pos]
+                                .chars()
+                                .next_back()
+                                .map(|c| c.is_alphanumeric())
+                                .unwrap_or(false);
+                        let end = pos + k.len();
+                        let right_ok = end == base.len()
+                            || !base[end..]
+                                .chars()
+                                .next()
+                                .map(|c| c.is_alphanumeric())
+                                .unwrap_or(false);
+                        if left_ok && right_ok {
+                            return true;
+                        }
+                        search = pos + k.len().max(1);
+                    }
+                    p.contains(&format!("/{k}/"))
                 })
         })
     };
@@ -1405,16 +1842,30 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
         return "game-dev".to_string();
     }
 
-    // 6. Mobile iOS (prioritize RN + ios/Podfile over web-app)
+    // 6. Mobile iOS (prioritize RN + ios/Podfile; pure Swift CLI/library Package.swift is NOT mobile-ios)
     let has_ios_podfile = has_path("ios/podfile") || has_path("podfile");
     let is_react_native = pkg_json_blob.contains("react-native");
-    if has_path("package.swift")
+    let swift_pkg_has_ios = has_path("package.swift")
+        && (project_root
+            .join("Package.swift")
+            .is_file()
+            && fs::read_to_string(project_root.join("Package.swift"))
+                .map(|txt| {
+                    let l = txt.to_lowercase();
+                    l.contains(".ios(")
+                        || l.contains("swiftui")
+                        || l.contains("uikit")
+                        || l.contains("watchkit")
+                        || l.contains("xcuitest")
+                })
+                .unwrap_or(false));
+    if swift_pkg_has_ios
         || has_ext(".xcodeproj")
         || has_ext(".xcworkspace")
         || (is_react_native && has_ios_podfile)
         || has_ios_podfile
         || has_path("pubspec.yaml")
-        || has_any_dep(&["maestro", "detox", "patrol", "xctest"])
+        || has_any_dep(&["maestro", "detox", "patrol"])
     {
         return "mobile-ios".to_string();
     }
@@ -2080,13 +2531,13 @@ pub fn analyze_mock_coverage(
 
     let net_re = NETWORK_SRC_RE.get_or_init(|| {
         Regex::new(
-            r"(?i)\bfetch\s*\(|\b(?:globalThis|window)\.fetch\b|\bglobal(?:This)?\[\s*['\x22]fetch['\x22]\s*\]|\baxios\b|\bXMLHttpRequest\b|\bWebSocket\b|\bhttps?\.request\b|\brequests\.(?:get|post|put|delete|patch|request)\b|\bhttpx\b|\baiohttp\b|\burllib\.request\b|\bOkHttpClient\b|\bHttpClient\b|\bWebClient\b|\bRestClient\b|\bURLSession\b|\bRetrofit\b|\bHttpURLConnection\b|\breqwest\b|\bureq::|\bhttp\.(?:Get|Post|Do|Client)\b|\bprisma\.|\bsqlx::|\bsqlalchemy\b|\bpsycopg\b|\bsupabase\b|\bmongoose\b|\bopenai\b|\banthropic\b|\bwrangler\b",
+            r"(?i)\bfetch\s*\(|\b(?:globalThis|window)\.fetch\b|\bglobal(?:This)?\[\s*['\x22]fetch['\x22]\s*\]|\bReflect\.get\s*\(\s*(?:globalThis|global|window|self)\s*,\s*['\x22]fetch['\x22]|\baxios\b|\bXMLHttpRequest\b|\bWebSocket\b|\bhttps?\.request\b|\brequests\.(?:Session|get|post|put|delete|patch|request)\b|\bhttpx\b|\baiohttp\b|\burllib\.request\b|\bOkHttpClient\b|\bHttpClient\b|\bWebClient\b|\bRestClient\b|\bURLSession\b|\bRetrofit\b|\bHttpURLConnection\b|\breqwest\b|\bureq::|\bhttp\.(?:Get|Post|Do|Client)\b|\bprisma\.|\bsqlx::|\bsqlalchemy\b|\bpsycopg\b|\bsupabase\b|\bmongoose\b|\bopenai\b|\banthropic\b|\bwrangler\b",
         )
         .unwrap()
     });
     let mock_re = MOCK_TEST_RE.get_or_init(|| {
         Regex::new(
-            r"\b(?:vi|jest)\.(?:mock|doMock|spyOn)\s*\(|\bvi\.hoisted\s*\(|global(?:This)?\.fetch\s*=|global(?:This)?\[\s*['\x22]fetch['\x22]\s*\]\s*=|new\s+Proxy\s*\(\s*global(?:This)?\.fetch|window\.fetch\s*=|\bmockResolvedValue\b|\bmockImplementation\b|\bstubGlobal\s*\(|\bunittest\.mock\b|\bpatch\.object\s*\(|\bmocker\.(?:patch|spy|stub)\b|@patch\b|\bMagicMock\b|\bAsyncMock\b|\bmonkeypatch\.setattr\b|\bresponses\.add\b|\brespx\.|\bMockTransport\s*\(|\bhttptest\.New(?:TLS)?Server\s*\(|\bMockWebServer\b|\bMockEngine\b|\bmockk\s*[<(]|\bco?every\s*\{|\bMockito\.mock\b|\bmockito::(?:Server|mock)\b|\bwiremock\b|\bhttpmock\b|\bnock\s*\(|\bMockAgent\b|\bsetGlobalDispatcher\s*\(|\bsetup(?:Server|Worker)\s*\(|\b(?:http|rest)\.(?:get|post|put|patch|delete|all)\s*\(|\b(?:fetchImpl|mockFetch|fakeFetch|stubFetch)\b|\bfetch\s*:\s*(?:async\s*)?\(|\bvm\.(?:createContext|runInNewContext)\s*\(|\bgomock\.NewController\b|\bRoundTrip\s*\(|\bNewMock[A-Z]\w*|\bnew\s+Mock<|\bSubstitute\.For<|\bMockURLProtocol\b|#\[automock\]|\bMockServer::start\b",
+            r"\b(?:vi|jest)\.(?:mock|doMock|spyOn)\s*\(|\bvi\.hoisted\s*\(|global(?:This)?\.fetch\s*=|global(?:This)?\[\s*['\x22]fetch['\x22]\s*\]\s*=|\b[a-zA-Z_$][\w$]*\s*\[\s*['\x22]fetch['\x22]\s*\]\s*=|\bObject\.defineProperty\s*\(\s*(?:globalThis|global|window|self)\s*,\s*['\x22]fetch['\x22]|\bReflect\.(?:set|defineProperty|get)\s*\(\s*(?:globalThis|global|window|self)\s*,|new\s+Proxy\s*\(\s*(?:orig|fetch|global(?:This)?\.fetch|Reflect\.get\s*\()|window\.fetch\s*=|\bmockResolvedValue\b|\bmockImplementation\b|\bstubGlobal\s*\(|\bunittest\.mock\b|\bpatch\.object\s*\(|\bmocker\.(?:patch|spy|stub)\b|@patch\b|\bMagicMock\b|\bAsyncMock\b|\bmonkeypatch\.setattr\b|\bgetattr\s*\(\s*monkeypatch\s*,\s*['\x22]setattr['\x22]|\bsetattr\s*\([^,]+,\s*['\x22](?:urlopen|get|post|put|delete|patch|request|send)['\x22]|\bresponses\.add\b|\brespx\.|\bMockTransport\s*\(|\bhttptest\.New(?:TLS)?Server\s*\(|\bMockWebServer\b|\bMockEngine\b|\bmockk\s*[<(]|\bco?every\s*\{|\bMockito\.mock\b|\bmockito::(?:Server|mock)\b|\bwiremock\b|\bhttpmock\b|\bnock\s*\(|\bMockAgent\b|\bsetGlobalDispatcher\s*\(|\bsetup(?:Server|Worker)\s*\(|\b(?:http|rest)\.(?:get|post|put|patch|delete|all)\s*\(|\b(?:fetchImpl|mockFetch|fakeFetch|stubFetch)\b|\bfetch\s*:\s*(?:async\s*)?\(|\bvm\.(?:createContext|runInNewContext)\s*\(|\bgomock\.NewController\b|\bRoundTrip\s*\(|\bNewMock[A-Z]\w*|\bnew\s+Mock<|\bSubstitute\.For<|\bMockURLProtocol\b|#\[automock\]|\bMockServer::start\b",
         )
         .unwrap()
     });

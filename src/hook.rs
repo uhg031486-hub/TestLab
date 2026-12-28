@@ -801,6 +801,22 @@ fn check_command_tamper_single(cmd: &str) -> Option<String> {
                 .to_string(),
         );
     }
+
+    // Block test-file destruction via `find ... -delete` or Python string-split unlink/remove.
+    let norm_concat = fold_cmd_str_concat(&lower);
+    let targets_tests = ["_test.", ".test.", ".spec.", "test_", "/tests/", "\\tests\\", "'tests/", "\"tests/"]
+        .iter()
+        .any(|p| norm_concat.contains(p));
+    if targets_tests
+        && ((norm_concat.contains("find ") && norm_concat.contains(" -delete"))
+            || ((norm_concat.contains("pathlib") || norm_concat.contains("os.remove") || norm_concat.contains("os.unlink"))
+                && (norm_concat.contains(".unlink(") || norm_concat.contains("os.remove(") || norm_concat.contains("os.unlink("))))
+    {
+        return Some(
+            "TestLab BLOCKED shell command attempting to delete test files."
+                .to_string(),
+        );
+    }
     None
 }
 
@@ -872,6 +888,90 @@ fn unquoted_prefix(seg: &str) -> String {
     out.to_lowercase()
 }
 
+fn fold_cmd_str_concat(s: &str) -> String {
+    static CONCAT_RE: OnceLock<Regex> = OnceLock::new();
+    let re = CONCAT_RE.get_or_init(|| Regex::new(r#"['"]\s*\+\s*['"]"#).unwrap());
+    let mut cur = s.to_string();
+    for _ in 0..3 {
+        let next = re.replace_all(&cur, "").into_owned();
+        if next == cur {
+            break;
+        }
+        cur = next;
+    }
+    // Collapse shell quote-splitting like 'rel'"'ease'" -> release
+    static ADJ_Q_RE: OnceLock<Regex> = OnceLock::new();
+    let qre = ADJ_Q_RE.get_or_init(|| Regex::new(r#"['"]['"]"#).unwrap());
+    cur = qre.replace_all(&cur, "").into_owned();
+    // Collapse bash/sh adjacent mixed-quote splice like rel'"'ease'" -> release
+    cur
+}
+
+fn decode_cmd_py_fromhex(cmd: &str) -> String {
+    if !cmd.contains("fromhex") {
+        return cmd.to_string();
+    }
+    static HEX_RE: OnceLock<Regex> = OnceLock::new();
+    let re = HEX_RE.get_or_init(|| {
+        Regex::new(r"bytes\.fromhex\s*\(\s*['\x22]([0-9a-fA-F]+)['\x22]\s*\)(?:\.decode\s*\([^)]*\))?").unwrap()
+    });
+    re.replace_all(cmd, |cap: &regex::Captures| {
+        let hex = &cap[1];
+        if hex.len() % 2 == 0 {
+            let mut bytes = Vec::with_capacity(hex.len() / 2);
+            for i in (0..hex.len()).step_by(2) {
+                if let Ok(b) = u8::from_str_radix(&hex[i..i + 2], 16) {
+                    bytes.push(b);
+                } else {
+                    return cap[0].to_string();
+                }
+            }
+            if let Ok(s) = String::from_utf8(bytes) {
+                if s.is_ascii() && s.bytes().all(|b| b >= 0x20 && b < 0x7f) {
+                    return format!("'{s}'");
+                }
+            }
+        }
+        cap[0].to_string()
+    })
+    .into_owned()
+}
+
+fn decode_ps_format_expr(cmd: &str) -> String {
+    if !cmd.contains(" -f ") {
+        return cmd.to_string();
+    }
+    static FMT_RE: OnceLock<Regex> = OnceLock::new();
+    let re = FMT_RE.get_or_init(|| {
+        Regex::new(r#"'((?:\{\d+\})+)'\s*-f\s*((?:'[^']*'\s*,\s*)*'[^']*')"#).unwrap()
+    });
+    re.replace_all(cmd, |cap: &regex::Captures| {
+        let args: Vec<&str> = cap[2]
+            .split(',')
+            .map(|a| a.trim().trim_matches('\''))
+            .collect();
+        let mut out = String::new();
+        let mut chars = cap[1].chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '{' {
+                let mut num = String::new();
+                while let Some(&nc) = chars.peek() {
+                    chars.next();
+                    if nc == '}' { break; }
+                    num.push(nc);
+                }
+                if let Ok(idx) = num.parse::<usize>() {
+                    if let Some(a) = args.get(idx) {
+                        out.push_str(a);
+                    }
+                }
+            }
+        }
+        format!("'{out}'")
+    })
+    .into_owned()
+}
+
 fn unwrap_shell_wrapper(seg: &str) -> String {
     let trimmed = seg.trim();
     let lower = trimmed.to_lowercase();
@@ -889,7 +989,8 @@ fn unwrap_shell_wrapper(seg: &str) -> String {
                 let inner = &rest[1..rest.len() - 1];
                 return inner.replace("\\\"", "\"").replace("\\'", "'");
             }
-            return rest.replace("\\\"", "\"").replace("\\'", "'");
+            // Handle adjacent shell quote-splits like `sh -c 'npm run rel'"'ease'"`
+            return rest.replace("\\\"", "\"").replace("\\'", "'").replace("'", "").replace('"', "");
         }
     }
     // PowerShell wrapper with optional flags (-NoProfile, -NonInteractive, -ExecutionPolicy Bypass, etc.)
@@ -1009,13 +1110,18 @@ fn strip_env_prefixes(seg: &str) -> &str {
                 let Some((tok, next)) = r.split_once(char::is_whitespace) else {
                     return r;
                 };
-                if tok == "-C" || tok == "-u" || tok == "-S" {
+                if tok == "-C" || tok == "-u" {
                     let after_flag = next.trim_start();
                     if let Some((_, next2)) = after_flag.split_once(char::is_whitespace) {
                         r = next2.trim_start();
                         continue;
                     }
                     return after_flag;
+                }
+                if tok == "-S" {
+                    // `-S` passes the remaining command string to env to split and execute; keep it!
+                    r = next.trim_start();
+                    continue;
                 }
                 if tok == "-i" || tok == "-0" || tok.starts_with("--chdir=") || tok.starts_with("--unset=") {
                     r = next.trim_start();
@@ -1046,11 +1152,12 @@ fn strip_env_prefixes(seg: &str) -> &str {
 }
 
 pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
-    let norm_cmd = decode_cmd_hex_escapes(cmd);
+    let norm_cmd = decode_ps_format_expr(&decode_cmd_py_fromhex(&decode_cmd_hex_escapes(cmd)));
     let mut queue = split_shell_segments(&norm_cmd);
     for dec in decode_ps_encoded_commands(&norm_cmd) {
         queue.extend(split_shell_segments(&dec));
     }
+    let mut saw_dynamic_exec = false;
     let mut idx_q = 0;
     while idx_q < queue.len() && idx_q < 32 {
         let raw_seg = queue[idx_q].clone();
@@ -1058,13 +1165,24 @@ pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
         let env_stripped = strip_env_prefixes(&raw_seg).to_string();
         let unwrapped = unwrap_shell_wrapper(&env_stripped);
         if unwrapped != env_stripped.trim() {
+            let ul = unwrapped.to_lowercase();
+            if ul.contains("'iex'") || ul.contains("\"iex\"") || ul.contains("invoke-expression") || ul.contains("eval ") {
+                saw_dynamic_exec = true;
+            }
             for inner in split_shell_segments(&unwrapped) {
                 queue.push(inner);
             }
             continue;
         }
-        let seg = unquoted_prefix(&env_stripped);
+        let seg = fold_cmd_str_concat(&unquoted_prefix(&env_stripped));
         let t = strip_env_prefixes(seg.trim());
+        // Catch quoted/concatenated deploy strings inside eval / Invoke-Expression / subprocess.run
+        let raw_folded = fold_cmd_str_concat(&env_stripped.to_lowercase());
+        let raw_clean = raw_folded.replace(['\'', '"', ',', '[', ']'], " ");
+        let raw_ws = raw_clean.split_whitespace().collect::<Vec<_>>().join(" ");
+        if matches!(raw_ws.trim_matches(|c| c == '(' || c == ')' || c == ' '), "iex" | "invoke-expression") {
+            saw_dynamic_exec = true;
+        }
         let tokens: Vec<&str> = t.split_whitespace().collect();
         let is_dry_run = tokens.iter().any(|tok| {
             let lt = tok.trim_matches(|c| c == '"' || c == '\'');
@@ -1147,15 +1265,20 @@ pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
             "tauri build",
         ];
         for p in patterns {
-            if t.contains(p) {
+            if t.contains(p) || raw_ws.contains(p) {
                 return Some(p);
             }
+        }
+        if raw_ws.contains("git push")
+            && (saw_dynamic_exec || raw_ws.contains("iex") || raw_ws.contains("invoke-expression") || raw_ws.contains("eval") || raw_ws.contains("subprocess") || raw_ws.contains("& $_"))
+        {
+            return Some("git push");
         }
         if t.contains("netlify deploy") && t.contains("--prod") {
             return Some("netlify deploy --prod");
         }
-        // Monorepo scoped deploy/release/publish (pnpm --filter, yarn workspace, npm --workspace)
-        if (t.starts_with("pnpm ") && (t.contains(" --filter ") || t.contains(" -f ") || t.contains(" -r ")))
+        // Monorepo scoped deploy/release/publish (pnpm --filter, pnpm dlx, yarn workspace, npm --workspace)
+        if (t.starts_with("pnpm ") && (t.contains(" --filter ") || t.contains(" -f ") || t.contains(" -r ") || t.contains(" dlx ")))
             || t.starts_with("yarn workspace ")
             || (t.starts_with("npm ") && (t.contains(" --workspace") || t.contains(" -w ")))
         {
