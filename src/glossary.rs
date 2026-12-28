@@ -270,7 +270,7 @@ fn fold_mixed_tokens_to_cyrillic(input: &str) -> Option<String> {
             k += 1;
         }
         for &c in &chars[j..k] {
-            if is_zero_width(c) {
+            if is_zero_width(c) || is_nfd_combining(c) {
                 continue;
             }
             if has_cyr && has_lat {
@@ -503,6 +503,13 @@ pub fn normalize_for_match(input: &str) -> NormalizedText {
 
         last_was_space = false;
         let allow_fold = !is_natural_non_latin_script_homoglyph(ch) || token_has_latin[idx];
+        // Greek lowercase beta inside a Latin token spoofs German sharp-s (e.g. "Groβe Straβe").
+        if ch == 'β' && token_has_latin[idx] {
+            anomalies.insert("homoglyph".to_string());
+            normalized.push('ß');
+            ascii_folded.push_str("ss");
+            continue;
+        }
         let mapped = if allow_fold {
             if let Some(h) = map_homoglyph(ch) {
                 anomalies.insert("homoglyph".to_string());
@@ -754,9 +761,26 @@ fn decode_tag_chars_ascii(input: &str) -> Option<String> {
     Some(out)
 }
 
+fn compact_unspaced_spaces(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::with_capacity(s.len());
+    for (i, &c) in chars.iter().enumerate() {
+        if c == ' ' {
+            let prev_u = i > 0 && chars[..i].iter().rev().find(|x| **x != ' ').map(|x| is_unspaced_script_char(*x)).unwrap_or(false);
+            let next_u = chars[i + 1..].iter().find(|x| **x != ' ').map(|x| is_unspaced_script_char(*x)).unwrap_or(false);
+            if prev_u && next_u {
+                continue;
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
 pub fn classify_text(store: &GlossaryStore, input: &str) -> ClassificationResult {
     let norm = normalize_for_match(input);
     let ascii_spaced = fold_hyphens_to_space(&norm.ascii_folded);
+    let unspaced_compact = compact_unspaced_spaces(&norm.folded_case);
     let tag_decoded_norm = decode_tag_chars_ascii(input).map(|s| normalize_for_match(&s));
     let cyrillic_folded = fold_mixed_tokens_to_cyrillic(input);
     let mut anomalies_out = norm.anomalies_detected.clone();
@@ -799,6 +823,18 @@ pub fn classify_text(store: &GlossaryStore, input: &str) -> ClassificationResult
                     }
                     continue;
                 }
+                if c_norm.folded_case.chars().any(is_unspaced_script_char)
+                    && !c_norm.folded_case.contains(' ')
+                {
+                    let c_spans = find_token_boundary_spans(&unspaced_compact, &c_norm.folded_case);
+                    if !c_spans.is_empty() {
+                        let replace = best.as_ref().map(|(s, _, _, _)| *s < 0.85).unwrap_or(true);
+                        if replace {
+                            best = Some((0.85, candidate.clone(), 5, c_spans));
+                        }
+                        continue;
+                    }
+                }
                 if let Some(ref tnorm) = tag_decoded_norm {
                     let tag_spans = find_token_boundary_spans(&tnorm.ascii_folded, &c_norm.ascii_folded);
                     if !tag_spans.is_empty() {
@@ -837,6 +873,7 @@ pub fn classify_text(store: &GlossaryStore, input: &str) -> ClassificationResult
                 .as_ref()
                 .map(|t| t.ascii_folded.as_str())
                 .unwrap_or(norm.ascii_folded.as_str()),
+            5 => unspaced_compact.as_str(),
             _ => cyrillic_folded.as_deref().unwrap_or(norm.folded_case.as_str()),
         };
         let mut trap_spans: Vec<(usize, usize)> = Vec::new();

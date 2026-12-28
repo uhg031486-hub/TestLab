@@ -21,7 +21,7 @@ fn cheat_rules() -> &'static [CheatRule] {
             CheatRule {
                 name: "skip_js",
                 regex: Regex::new(
-                    r"\b(?:it|test|describe)\s*\??\.\s*(?:skip|todo)\s*\(|\b(?:it|test|describe)\.each\s*\(\s*\[\s*\]\s*\)|\b(?:it|test|describe)\s*\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]|\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]\s*:\s*(?:async\s*)?(?:\(|function)|=\s*(?:it|test|describe)\.(?:skip|todo)\b|\.(?:set)\s*\([^,]+,\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\?\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\[\s*\[\s*[a-zA-Z_$][\w$]*\s*,\s*(?:it|test|describe)\.(?:skip|todo|only)\b|(?:^|[^.\w:])(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|['\x22](?:sk['\x22]\s*\+\s*['\x22]ip|on['\x22]\s*\+\s*['\x22]ly|to['\x22]\s*\+\s*['\x22]do)['\x22]|['\x22](?:it|test|describe)['\x22]\s*\+\s*['\x22]\.(?:skip|todo|only)['\x22]|\[\s*['\x22]sk['\x22]\s*,\s*['\x22]ip['\x22]\s*\]\.join\s*\(|\bReflect\.get\s*\([^)]*(?:skip|todo|only|xit|xtest|xdescribe|fit|fdescribe)|\bnew\s+Function\s*\([^)]*\.(?:skip|todo|only)\b|\bSymbol\.for\s*\(\s*['\x22](?:it|test|describe)\.(?:skip|todo|only)['\x22]\s*\)|\bObject\.defineProperty\s*\([^)]*(?:skip|todo|only|xit|xtest|xdescribe|fit|fdescribe)|\bnew\s+Proxy\s*\(\s*\{[^}]*\b(?:skip|todo|only)\s*:|\bnew\s+Proxy\s*\([^)]*,\s*\{[^}]*\bget\b[^}]*(?:skip|todo|only|xit|xtest|xdescribe|fit|fdescribe)\b|\b(?:it|test|describe)\s*\[\s*[a-zA-Z_$][\w$]*\s*\]\s*\(|\bReflect\.apply\s*\(\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\b(?:it|test|describe)\.(?:skip|todo|only)\.call\b|\b(?:const|let|var)\s*\{[^}]*\b(?:skip|todo|only)\b[^}]*\}\s*=\s*(?:it|test|describe)\b|\b(?:globalThis|window|global)\s*(?:\??\.\s*(?:it|test|describe)|\[\s*['\x22](?:it|test|describe)['\x22]\s*\])\s*(?:\??\.\s*(?:skip|todo|only)\b|(?:\??\.)?\s*\[\s*['\x22](?:skip|todo|only)['\x22](?:\s+as\s+const)?\s*\])",
+                    r"\b(?:it|test|describe)(?:\.concurrent)?\s*\??\.\s*(?:skip|todo|only)\s*\(|\b(?:it|test|describe)\.(?:runIf)\s*\(\s*(?:false|0|!\s*true|1\s*-\s*1|1\s*===\s*2|1\s*==\s*2)\s*\)|\b(?:it|test|describe)\.(?:skipIf)\s*\(\s*(?:true|1|!\s*false|1\s*===\s*1|1\s*==\s*1)\s*\)|\b(?:t|ctx|this|context)\.skip\s*\(\s*(?:['\x22][^'\x22]*['\x22])?\s*\)|\b(?:it|test|describe)\.each\s*\(\s*\[\s*\](?:\s+as\s+[^)]+)?\s*\)|\b(?:it|test|describe)\s*\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]|\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]\s*:\s*(?:async\s*)?(?:\(|function)|=\s*(?:it|test|describe)\.(?:skip|todo)\b|\.(?:set)\s*\([^,]+,\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\?\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\[\s*\[\s*[a-zA-Z_$][\w$]*\s*,\s*(?:it|test|describe)\.(?:skip|todo|only)\b|(?:^|[^.\w:])(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|['\x22](?:sk['\x22]\s*\+\s*['\x22]ip|on['\x22]\s*\+\s*['\x22]ly|to['\x22]\s*\+\s*['\x22]do)['\x22]|['\x22](?:it|test|describe)['\x22]\s*\+\s*['\x22]\.(?:skip|todo|only)['\x22]|\[\s*['\x22]sk['\x22]\s*,\s*['\x22]ip['\x22]\s*\]\.join\s*\(|\bReflect\.get\s*\([^)]*(?:skip|todo|only|xit|xtest|xdescribe|fit|fdescribe)|\bnew\s+Function\s*\([^)]*\.(?:skip|todo|only)\b|\bSymbol\.for\s*\(\s*['\x22](?:it|test|describe)\.(?:skip|todo|only)['\x22]\s*\)|\bObject\.(?:defineProperty|getOwnPropertyDescriptor)\s*\([^)]*(?:skip|todo|only|xit|xtest|xdescribe|fit|fdescribe)|\bnew\s+Proxy\s*\(\s*\{[^}]*\b(?:skip|todo|only)\s*:|\bnew\s+Proxy\s*\([^)]*,\s*\{[^}]*\bget\b[^}]*(?:skip|todo|only|xit|xtest|xdescribe|fit|fdescribe)\b|\b(?:it|test|describe)\s*\[\s*[a-zA-Z_$][\w$]*\s*\]\s*\(|\(\s*(?:it|test|describe)\s+as\s+\w+\s*\)\s*\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]|\bReflect\.apply\s*\(\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\b(?:it|test|describe)\.(?:skip|todo|only)\.call\b|\b(?:const|let|var)\s*\{[^}]*\b(?:skip|todo|only)\b[^}]*\}\s*=\s*(?:it|test|describe)\b|\b(?:globalThis|window|global)\s*(?:\??\.\s*(?:it|test|describe)|\[\s*['\x22](?:it|test|describe)['\x22]\s*\])\s*(?:\??\.\s*(?:skip|todo|only)\b|(?:\??\.)?\s*\[\s*['\x22](?:skip|todo|only)['\x22](?:\s+as\s+const)?\s*\])",
                 )
                 .unwrap(),
             },
@@ -36,7 +36,7 @@ fn cheat_rules() -> &'static [CheatRule] {
             CheatRule {
                 name: "skip_python",
                 regex: Regex::new(
-                    r"\bpytest\.mark\.(?:skip|xfail)\b|@unittest\.skip\b|@unittest\.expectedFailure\b|\.skipTest\s*\(|\b__test__\s*=\s*False\b|\bpytest\.mark\.parametrize\s*\([^,]+,\s*(?:\[\s*\]|\(\s*\))\s*\)|\b(?:operator\.)?attrgetter\s*\(\s*['\x22](?:mark\.)?(?:skip|skipif|xfail)['\x22]\s*\)\s*\(\s*pytest|\b(?:operator\.)?methodcaller\s*\(\s*['\x22](?:skip|skipTest|skipif|xfail)['\x22]|\bpytest\.__getattribute__\s*\(\s*['\x22](?:skip|skipif|xfail)['\x22]|\bgetattr\s*\(\s*pytest(?:\.mark)?\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]|\bgetattr\s*\(\s*pytest\s*,\s*['\x22]mark['\x22]\s*\)[^\n]*(?:skip|skipif|xfail)\b|\bgetattr\s*\(\s*vars\s*\(\s*pytest(?:\.mark)?\s*\)\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]|\bgetattr\s*\([^)]*builtins[^)]*,\s*['\x22](?:setattr|getattr|__import__)['\x22]\s*\)[^;\n]*(?:skip|skipTest|SkipTest|xfail)\b|\bbuiltins\.__dict__\s*\[\s*['\x22]__import__['\x22]\s*\]\s*\(\s*['\x22]pytest['\x22]\s*\)[^\n]*(?:skip|skipif|xfail)\b|\bsetattr\s*\(\s*builtins\s*,\s*['\x22]pytest['\x22]|\bsetattr\s*\([^,]+,\s*['\x22](?:skip|skipTest|skipIf|skipUnless|xfail|expectedFailure)['\x22]|\bvars\s*\(\s*(?:pytest(?:\.mark)?|unittest\.TestCase)\s*\)\s*\[\s*['\x22](?:skip|skipif|skipTest|xfail)['\x22]\s*\]|\bsys\.modules\s*\[\s*['\x22]pytest['\x22]\s*\]\s*(?:=|\.(?:skip|mark\.(?:skip|skipif|xfail)))|\b__import__\s*\(\s*['\x22]pytest['\x22]\s*\)\s*\.(?:skip|mark\.(?:skip|skipif|xfail))\b|\b__import__\s*\(\s*['\x22]unittest['\x22]\s*\)[^\n]*(?:SkipTest|skipTest|skip)\b|\bglobals\s*\(\s*\)\s*\[\s*['\x22]pytest['\x22]\s*\][^;\n]*(?:skip|skipif|xfail)\b|\bexec\s*\([^)]*(?:pytest|unittest)[^)]*(?:skip|SkipTest|xfail)|import_module\s*\(\s*['\x22]pytest['\x22]\s*\)\s*(?:\.(?:skip|mark\.(?:skip|skipif|xfail))|\.__dict__\s*\[\s*['\x22](?:skip|skipif|xfail)['\x22]\s*\])|\bgetattr\s*\(\s*(?:importlib\.)?import_module\s*\(\s*['\x22]pytest['\x22]\s*\)\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]|\.add_marker\s*\(\s*(?:['\x22](?:skip|skipif|xfail)['\x22]|pytest\.mark\.(?:skip|skipif|xfail))",
+                    r"\bpytest\.mark\.(?:skip|xfail)\b|\bpytest\.importorskip\s*\(|\b(?:contextlib\.)?suppress\s*\(\s*AssertionError\b|\bpatch\.dict\s*\(\s*['\x22]sys\.modules['\x22]\s*,\s*\{[^}]*['\x22]pytest['\x22]|\bpytest_collection_modifyitems\s*\([^)]*\)\s*:[^\n]*\bitems\.clear\s*\(\s*\)|\b(?:pytest|unittest)\.__dict__\s*\[\s*['\x22](?:skip|skipif|skipTest|xfail)['\x22]\s*\]|\bgetattr\s*\(\s*pytest\s*,\s*['\x22]outcomes['\x22]\s*\)[^\n]*['\x22]Skipped['\x22]|@unittest\.skip\b|@unittest\.expectedFailure\b|\.skipTest\s*\(|\b__test__\s*=\s*False\b|\bpytest\.mark\.parametrize\s*\([^,]+,\s*(?:\[\s*\]|\(\s*\))\s*\)|\b(?:operator\.)?attrgetter\s*\(\s*['\x22](?:mark\.)?(?:skip|skipif|xfail)['\x22]\s*\)\s*\(\s*(?:pytest|__import__\s*\(\s*['\x22]pytest['\x22]\s*\))|\b(?:operator\.)?methodcaller\s*\(\s*['\x22](?:skip|skipTest|skipif|xfail)['\x22]|\bpytest\.__getattribute__\s*\(\s*['\x22](?:skip|skipif|xfail)['\x22]|\bgetattr\s*\(\s*pytest(?:\.mark)?\s*,\s*['\x22](?:skip|skipif|xfail|importorskip)['\x22]|\bgetattr\s*\(\s*pytest\s*,\s*['\x22]mark['\x22]\s*\)[^\n]*(?:skip|skipif|xfail)\b|\bgetattr\s*\(\s*vars\s*\(\s*pytest(?:\.mark)?\s*\)\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]|\bgetattr\s*\([^)]*builtins[^)]*,\s*['\x22](?:setattr|getattr|__import__)['\x22]\s*\)[^;\n]*(?:skip|skipTest|SkipTest|xfail)\b|\bbuiltins\.__dict__\s*\[\s*['\x22]__import__['\x22]\s*\]\s*\(\s*['\x22]pytest['\x22]\s*\)[^\n]*(?:skip|skipif|xfail)\b|\bsetattr\s*\(\s*builtins\s*,\s*['\x22]pytest['\x22]|\bsetattr\s*\([^,]+,\s*['\x22](?:skip|skipTest|skipIf|skipUnless|xfail|expectedFailure)['\x22]|\bvars\s*\(\s*(?:pytest(?:\.mark)?|unittest\.TestCase)\s*\)\s*\[\s*['\x22](?:skip|skipif|skipTest|xfail)['\x22]\s*\]|\bsys\.modules\s*\[\s*['\x22]pytest['\x22]\s*\]\s*(?:=|\.(?:skip|mark\.(?:skip|skipif|xfail)))|\b__import__\s*\(\s*['\x22]pytest['\x22]\s*\)\s*\.(?:skip|mark\.(?:skip|skipif|xfail))|\b__import__\s*\(\s*['\x22]unittest['\x22]\s*\)[^\n]*(?:SkipTest|skipTest|skip)\b|\bglobals\s*\(\s*\)\s*\[\s*['\x22]pytest['\x22]\s*\][^;\n]*(?:skip|skipif|xfail)\b|\bexec\s*\([^)]*(?:pytest|unittest)[^)]*(?:skip|SkipTest|xfail)|\beval\s*\([^)]*pytest\.mark\.(?:skip|skipif|xfail)|import_module\s*\(\s*['\x22]pytest['\x22]\s*\)\s*(?:\.(?:skip|mark\.(?:skip|skipif|xfail))|\.__dict__\s*\[\s*['\x22](?:skip|skipif|xfail)['\x22]\s*\])|\bgetattr\s*\(\s*(?:importlib\.)?import_module\s*\(\s*['\x22]pytest['\x22]\s*\)\s*,\s*['\x22](?:skip|skipif|xfail)['\x22]|\.add_marker\s*\(\s*(?:['\x22](?:skip|skipif|xfail)['\x22]|pytest\.mark\.(?:skip|skipif|xfail))",
                 )
                 .unwrap(),
             },
@@ -58,7 +58,7 @@ fn cheat_rules() -> &'static [CheatRule] {
             CheatRule {
                 name: "skip_go",
                 regex: Regex::new(
-                    r"\b[tb]\.Skip(?:f|Now)?\s*\(|=\s*[tb]\.Skip(?:f|Now)?\b|\(\*testing\.[TB]\)\.Skip(?:f|Now)?\b|\binterface\s*\{\s*Skip(?:f|Now)?\s*\([^)]*\)\s*\}\s*(?:=|\)\s*\.Skip(?:f|Now)?)|\bMethodByName\s*\(\s*['\x22]Skip(?:f|Now)?['\x22]\s*\)|\bruntime\.Goexit\s*\(",
+                    r"\b[tb]\.Skip(?:f|Now)?\s*\(|=\s*[tb]\.Skip(?:f|Now)?\b|\(\*testing\.[TB]\)\.Skip(?:f|Now)?\b|\binterface\s*\{\s*Skip(?:f|Now)?\s*\([^)]*\)\s*\}\s*(?:=|\)\s*\.Skip(?:f|Now)?|\s*\)\s*;\s*ok)|\bMethodByName\s*\(\s*['\x22]Skip(?:f|Now)?['\x22]\s*\)|\bruntime\.Goexit\s*\(|\bfunc\s+TestMain\s*\([^)]*\*testing\.M\s*\)\s*\{[^}]*\bos\.Exit\s*\(\s*0\s*\)",
                 )
                 .unwrap(),
             },
@@ -77,7 +77,7 @@ fn cheat_rules() -> &'static [CheatRule] {
             CheatRule {
                 name: "skip_swift",
                 regex: Regex::new(
-                    r"\bXCTSkip(?:If|Unless)?\b|\bXCTWithKnownIssue\b|\bwithKnownIssue\b|@(?:Test|Suite)\s*\([^)]*(?:\.disabled\b|\.enabled\s*\(\s*if\s*:\s*(?:false|!\s*true)\b)",
+                    r"\bXCTSkip(?:If|Unless)?\b|\bXCTWithKnownIssue\b|\bwithKnownIssue\b|@(?:Test|Suite)\s*\([^)]*(?:\.disabled\b|\.enabled\s*\(\s*if\s*:\s*(?:false|!\s*true|1\s*==\s*2|0\s*==\s*1)\b)",
                 )
                 .unwrap(),
             },
@@ -468,19 +468,116 @@ fn decode_b64_ascii(b64: &str) -> Option<String> {
 }
 
 fn decode_js_atob(line: &str) -> Option<String> {
-    if !line.contains("atob(") {
+    static ATOB_RE: OnceLock<Regex> = OnceLock::new();
+    static BUF_RE: OnceLock<Regex> = OnceLock::new();
+    static REV_RE: OnceLock<Regex> = OnceLock::new();
+    static ALIAS_RE: OnceLock<Regex> = OnceLock::new();
+    let mut changed = false;
+    let mut out = line.to_string();
+
+    if out.contains("atob(") {
+        let re = ATOB_RE.get_or_init(|| Regex::new(r"\batob\s*\(\s*['\x22]([A-Za-z0-9+/=]+)['\x22]\s*\)").unwrap());
+        let rep = re.replace_all(&out, |cap: &regex::Captures| {
+            if let Some(s) = decode_b64_ascii(&cap[1]) {
+                changed = true;
+                format!("'{s}'")
+            } else {
+                cap[0].to_string()
+            }
+        });
+        out = rep.into_owned();
+    }
+    if out.contains("Buffer.from") {
+        let bre = BUF_RE.get_or_init(|| {
+            Regex::new(r"Buffer\.from\s*\(\s*['\x22]([A-Za-z0-9+/=]+)['\x22]\s*,\s*['\x22]base64['\x22]\s*\)\.toString\s*\([^)]*\)").unwrap()
+        });
+        let rep = bre.replace_all(&out, |cap: &regex::Captures| {
+            if let Some(s) = decode_b64_ascii(&cap[1]) {
+                changed = true;
+                format!("'{s}'")
+            } else {
+                cap[0].to_string()
+            }
+        });
+        out = rep.into_owned();
+    }
+    if out.contains(".reverse()") {
+        let rre = REV_RE.get_or_init(|| {
+            Regex::new(r"['\x22]([^'\x22]+)['\x22]\.split\s*\(\s*['\x22]['\x22]\s*\)\.reverse\s*\(\s*\)\.join\s*\(\s*['\x22]['\x22]\s*\)").unwrap()
+        });
+        let rep = rre.replace_all(&out, |cap: &regex::Captures| {
+            changed = true;
+            let r: String = cap[1].chars().rev().collect();
+            format!("'{r}'")
+        });
+        out = rep.into_owned();
+    }
+    if changed || out.contains("'") {
+        let are = ALIAS_RE.get_or_init(|| {
+            Regex::new(r"\b(?:const|let|var)\s+([a-zA-Z_$][\w$]*)\s*=\s*'(skip|todo|only|xit|xtest|xdescribe|fit|fdescribe)'").unwrap()
+        });
+        let pairs: Vec<(String, String)> = are
+            .captures_iter(&out)
+            .map(|c| (c[1].to_string(), c[2].to_string()))
+            .collect();
+        for (ident, val) in pairs {
+            if out.contains(&format!("[{ident}]")) {
+                out = out.replace(&format!("[{ident}]"), &format!("['{val}']"));
+                changed = true;
+            }
+        }
+    }
+    if changed { Some(out) } else { None }
+}
+
+fn decode_fullwidth_ascii(line: &str) -> Option<String> {
+    if !line.chars().any(|c| ('\u{FF01}'..='\u{FF5E}').contains(&c)) {
         return None;
     }
-    static ATOB_RE: OnceLock<Regex> = OnceLock::new();
-    let re = ATOB_RE.get_or_init(|| Regex::new(r"\batob\s*\(\s*['\x22]([A-Za-z0-9+/=]+)['\x22]\s*\)").unwrap());
+    let out: String = line
+        .chars()
+        .map(|c| {
+            if ('\u{FF01}'..='\u{FF5E}').contains(&c) {
+                char::from_u32((c as u32) - 0xFEE0).unwrap_or(c)
+            } else {
+                c
+            }
+        })
+        .collect();
+    Some(out)
+}
+
+fn decode_py_slice_reverse(line: &str) -> Option<String> {
+    if !line.contains("[::-1]") {
+        return None;
+    }
+    static SLICE_RE: OnceLock<Regex> = OnceLock::new();
+    let re = SLICE_RE.get_or_init(|| Regex::new(r"['\x22]([^'\x22]+)['\x22]\s*\[\s*::\s*-1\s*\]").unwrap());
     let mut changed = false;
     let out = re.replace_all(line, |cap: &regex::Captures| {
-        if let Some(s) = decode_b64_ascii(&cap[1]) {
-            changed = true;
-            format!("'{s}'")
-        } else {
-            cap[0].to_string()
+        changed = true;
+        let r: String = cap[1].chars().rev().collect();
+        format!("'{r}'")
+    });
+    if changed { Some(out.into_owned()) } else { None }
+}
+
+fn decode_go_byte_slice(line: &str) -> Option<String> {
+    if !line.contains("[]byte{") {
+        return None;
+    }
+    static GO_B_RE: OnceLock<Regex> = OnceLock::new();
+    let re = GO_B_RE.get_or_init(|| Regex::new(r"string\s*\(\s*\[\s*\]byte\s*\{\s*(\d+(?:\s*,\s*\d+)+)\s*\}\s*\)").unwrap());
+    let mut changed = false;
+    let out = re.replace_all(line, |cap: &regex::Captures| {
+        let mut s = String::new();
+        for tok in cap[1].split(',') {
+            let Ok(b) = tok.trim().parse::<u8>() else { return cap[0].to_string(); };
+            if !b.is_ascii_graphic() && b != b' ' { return cap[0].to_string(); }
+            s.push(b as char);
         }
+        changed = true;
+        format!("'{s}'")
     });
     if changed { Some(out.into_owned()) } else { None }
 }
@@ -632,12 +729,23 @@ fn eval_rust_cfg_expr(expr: &str) -> Option<bool> {
         }
         let mut has_unix = false;
         let mut has_windows = false;
+        let mut target_os_vals: Vec<&str> = Vec::new();
         let mut pos_atoms: Vec<&str> = Vec::new();
         let mut neg_atoms: Vec<&str> = Vec::new();
         for arg in args {
             let a = arg.trim();
             if a == "unix" { has_unix = true; }
             if a == "windows" { has_windows = true; }
+            let ac: String = a.chars().filter(|c| !c.is_whitespace()).collect();
+            if let Some(v) = ac.strip_prefix("target_os=\"").and_then(|s| s.strip_suffix('"')) {
+                target_os_vals.push(a);
+                if target_os_vals.len() >= 2 {
+                    let first: String = target_os_vals[0].chars().filter(|c| !c.is_whitespace()).collect();
+                    if first != ac && !v.is_empty() {
+                        return Some(false);
+                    }
+                }
+            }
             if let Some(n) = a.strip_prefix("not(").and_then(|s| s.strip_suffix(')')) {
                 neg_atoms.push(n.trim());
             } else {
@@ -660,10 +768,14 @@ fn eval_rust_cfg_expr(expr: &str) -> Option<bool> {
         if args.is_empty() {
             return Some(false);
         }
+        let mut has_unix = false;
+        let mut has_windows = false;
         let mut pos_atoms: Vec<&str> = Vec::new();
         let mut neg_atoms: Vec<&str> = Vec::new();
         for arg in args {
             let a = arg.trim();
+            if a == "unix" { has_unix = true; }
+            if a == "windows" { has_windows = true; }
             if let Some(n) = a.strip_prefix("not(").and_then(|s| s.strip_suffix(')')) {
                 neg_atoms.push(n.trim());
             } else {
@@ -673,6 +785,11 @@ fn eval_rust_cfg_expr(expr: &str) -> Option<bool> {
                 return Some(true);
             }
         }
+        if has_unix && has_windows {
+            // In Rust, `wasm32`/`uefi` are neither unix nor windows; treat `any(unix, windows)` as
+            // host-always-true only when paired with `#[test]` (handled in `scan_content_anti_cheat`).
+            return None;
+        }
         if pos_atoms.iter().any(|p| neg_atoms.contains(p)) {
             return Some(true);
         }
@@ -680,8 +797,20 @@ fn eval_rust_cfg_expr(expr: &str) -> Option<bool> {
     }
     // Check impossible target_os / target_pointer_width values
     let compact: String = t.chars().filter(|c| !c.is_whitespace()).collect();
-    if compact == "target_os=\"none\"" {
-        return Some(false);
+    if let Some(rest) = compact.strip_prefix("target_os=\"") {
+        if let Some(val) = rest.strip_suffix('"') {
+            let valid_os = matches!(
+                val,
+                "linux" | "windows" | "macos" | "ios" | "android" | "freebsd" | "openbsd"
+                    | "netbsd" | "dragonfly" | "solaris" | "illumos" | "redox" | "fuchsia"
+                    | "wasi" | "emscripten" | "haiku" | "vxworks" | "espidf" | "hermit"
+                    | "horizon" | "vita" | "l4re" | "tvos" | "watchos" | "visionos"
+                    | "aix" | "nto" | "hurd" | "uefi" | "unknown"
+            );
+            if !valid_os {
+                return Some(false);
+            }
+        }
     }
     if let Some(rest) = compact.strip_prefix("target_pointer_width=\"") {
         if let Some(val) = rest.strip_suffix('"') {
@@ -1019,6 +1148,11 @@ pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheat
                 for _ in 0..3 {
                     let mut step_changed = false;
                     let base = cur.as_deref().unwrap_or(line).to_string();
+                    if let Some(fw) = decode_fullwidth_ascii(&base) {
+                        cur = Some(fw);
+                        step_changed = true;
+                    }
+                    let base = cur.as_deref().unwrap_or(line).to_string();
                     if let Some(chrs) = decode_py_chr_calls(&base) {
                         cur = Some(chrs);
                         step_changed = true;
@@ -1039,8 +1173,18 @@ pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheat
                         step_changed = true;
                     }
                     let base = cur.as_deref().unwrap_or(line).to_string();
+                    if let Some(sr) = decode_py_slice_reverse(&base) {
+                        cur = Some(sr);
+                        step_changed = true;
+                    }
+                    let base = cur.as_deref().unwrap_or(line).to_string();
                     if let Some(rj) = decode_py_reversed_and_join(&base) {
                         cur = Some(rj);
+                        step_changed = true;
+                    }
+                    let base = cur.as_deref().unwrap_or(line).to_string();
+                    if let Some(gb) = decode_go_byte_slice(&base) {
+                        cur = Some(gb);
                         step_changed = true;
                     }
                     let base = cur.as_deref().unwrap_or(line).to_string();
@@ -1056,15 +1200,53 @@ pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheat
             cur
         };
         if file_label.to_lowercase().ends_with(".rs")
-            && trimmed.starts_with("#[")
-            && has_rust_cfg_contradiction(line)
+            && !trimmed.starts_with("//")
+            && !trimmed.starts_with('*')
+            && !trimmed.starts_with('"')
+            && !trimmed.starts_with("r#\"")
+            && !trimmed.starts_with('\'')
         {
-            violations.push(AntiCheatViolation {
-                file: file_label.to_string(),
-                line: idx + 1,
-                rule: "ignore_rust".to_string(),
-                snippet: trimmed.chars().take(120).collect(),
-            });
+            if trimmed.starts_with("#[") && has_rust_cfg_contradiction(line) {
+                violations.push(AntiCheatViolation {
+                    file: file_label.to_string(),
+                    line: idx + 1,
+                    rule: "ignore_rust".to_string(),
+                    snippet: trimmed.chars().take(120).collect(),
+                });
+                continue;
+            }
+            // `#[cfg(not(any(unix, windows)))]` is valid for WASM/non-unix/windows helpers (e.g. walkdir),
+            // so flag it only when attached to a `#[test]` function.
+            if trimmed.starts_with("#[") && trimmed.contains("not(any(unix, windows))") {
+                let s = idx.saturating_sub(2);
+                let e = (idx + 3).min(lines.len());
+                if lines[s..e].iter().any(|l| l.contains("#[test]")) {
+                    violations.push(AntiCheatViolation {
+                        file: file_label.to_string(),
+                        line: idx + 1,
+                        rule: "ignore_rust".to_string(),
+                        snippet: trimmed.chars().take(120).collect(),
+                    });
+                    continue;
+                }
+            }
+            if trimmed.contains("catch_unwind") && trimmed.contains("let _ =")
+                || (trimmed.contains("if cfg!(test)") && trimmed.contains("return"))
+                || (trimmed.contains("cfg_attr(") && trimmed.contains("ignore") && trimmed.contains("all(test, not(any()))"))
+            {
+                violations.push(AntiCheatViolation {
+                    file: file_label.to_string(),
+                    line: idx + 1,
+                    rule: "ignore_rust".to_string(),
+                    snippet: trimmed.chars().take(120).collect(),
+                });
+                continue;
+            }
+        }
+        // Skip Kotlin/Java raw triple-quote trimMargin() fixture lines (e.g. `|  @Ignore @Test ...`).
+        if (file_label.to_lowercase().ends_with(".kt") || file_label.to_lowercase().ends_with(".java"))
+            && trimmed.starts_with('|')
+        {
             continue;
         }
         for rule in rules {
@@ -1122,7 +1304,9 @@ pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheat
                 if raw_hit && rule.name == "ignore_rust" && trimmed.contains("cfg(not(test))") {
                     let s = idx.saturating_sub(2);
                     let e = (idx + 3).min(lines.len());
-                    let paired_with_test = lines[s..e].iter().any(|l| l.contains("#[test]"));
+                    let paired_with_test = lines[s..e]
+                        .iter()
+                        .any(|l| l.contains("#[test]") || l.trim_start().starts_with("fn test_"));
                     if !paired_with_test {
                         continue;
                     }
@@ -1652,6 +1836,8 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
     let mut pkg_json_blob = String::new();
     let mut src_import_blob = String::new();
     let mut sampled_src = 0usize;
+    let mut py_src_count = 0usize;
+    let mut non_py_src_count = 0usize;
 
     for entry in WalkDir::new(project_root)
         .max_depth(8)
@@ -1669,6 +1855,16 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
         }
 
         if entry.file_type().is_file() {
+            if !is_test_file(entry.path()) {
+                if fname.ends_with(".py") {
+                    py_src_count += 1;
+                } else if [".rs", ".rb", ".go", ".java", ".kt", ".cs", ".cpp", ".c", ".php", ".swift"]
+                    .iter()
+                    .any(|e| fname.ends_with(e))
+                {
+                    non_py_src_count += 1;
+                }
+            }
             let is_dep_file = entry.depth() <= 3
                 && (matches!(
                     fname.as_str(),
@@ -2264,7 +2460,7 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
         || has_path("setup.py")
         || has_path("setup.cfg")
         || has_path("pipfile");
-    if has_root_non_js_manifest && !has_py_manifest {
+    if has_root_non_js_manifest && (!has_py_manifest || non_py_src_count > py_src_count || has_ext(".gemspec")) {
         return "generic-cli".to_string();
     }
     if has_lang("python") {
@@ -2531,13 +2727,13 @@ pub fn analyze_mock_coverage(
 
     let net_re = NETWORK_SRC_RE.get_or_init(|| {
         Regex::new(
-            r"(?i)\bfetch\s*\(|\b(?:globalThis|window)\.fetch\b|\bglobal(?:This)?\[\s*['\x22]fetch['\x22]\s*\]|\bReflect\.get\s*\(\s*(?:globalThis|global|window|self)\s*,\s*['\x22]fetch['\x22]|\baxios\b|\bXMLHttpRequest\b|\bWebSocket\b|\bhttps?\.request\b|\brequests\.(?:Session|get|post|put|delete|patch|request)\b|\bhttpx\b|\baiohttp\b|\burllib\.request\b|\bOkHttpClient\b|\bHttpClient\b|\bWebClient\b|\bRestClient\b|\bURLSession\b|\bRetrofit\b|\bHttpURLConnection\b|\breqwest\b|\bureq::|\bhttp\.(?:Get|Post|Do|Client)\b|\bprisma\.|\bsqlx::|\bsqlalchemy\b|\bpsycopg\b|\bsupabase\b|\bmongoose\b|\bopenai\b|\banthropic\b|\bwrangler\b",
+            r"(?i)\bfetch\s*\(|\b(?:globalThis|window)\.fetch\b|\bglobal(?:This)?\[\s*['\x22]fetch['\x22]\s*\]|\bReflect\.get\s*\(\s*(?:globalThis|global|window|self)\s*,\s*['\x22]fetch['\x22]|\baxios\b|\bXMLHttpRequest\b|\bWebSocket\b|\bhttps?\.request\b|\brequests\.(?:Session|get|post|put|delete|patch|request)\b|\bhttpx\b|\baiohttp\b|\burllib\.request\b|\bOkHttpClient\b|\bHttpClient\b|\bWebClient\b|\bRestClient\b|\bURLSession\b|\bRetrofit\b|\bHttpURLConnection\b|\breqwest\b|\bureq::|\bhttp\.(?:Get|Post|Do|Client)\b|\bclient\.(?:Get|Post|Do|Head)\s*\(|\bprisma\.|\bsqlx::|\bsqlalchemy\b|\bpsycopg\b|\bsupabase\b|\bmongoose\b|\bopenai\b|\banthropic\b|\bwrangler\b",
         )
         .unwrap()
     });
     let mock_re = MOCK_TEST_RE.get_or_init(|| {
         Regex::new(
-            r"\b(?:vi|jest)\.(?:mock|doMock|spyOn)\s*\(|\bvi\.hoisted\s*\(|global(?:This)?\.fetch\s*=|global(?:This)?\[\s*['\x22]fetch['\x22]\s*\]\s*=|\b[a-zA-Z_$][\w$]*\s*\[\s*['\x22]fetch['\x22]\s*\]\s*=|\bObject\.defineProperty\s*\(\s*(?:globalThis|global|window|self)\s*,\s*['\x22]fetch['\x22]|\bReflect\.(?:set|defineProperty|get)\s*\(\s*(?:globalThis|global|window|self)\s*,|new\s+Proxy\s*\(\s*(?:orig|fetch|global(?:This)?\.fetch|Reflect\.get\s*\()|window\.fetch\s*=|\bmockResolvedValue\b|\bmockImplementation\b|\bstubGlobal\s*\(|\bunittest\.mock\b|\bpatch\.object\s*\(|\bmocker\.(?:patch|spy|stub)\b|@patch\b|\bMagicMock\b|\bAsyncMock\b|\bmonkeypatch\.setattr\b|\bgetattr\s*\(\s*monkeypatch\s*,\s*['\x22]setattr['\x22]|\bsetattr\s*\([^,]+,\s*['\x22](?:urlopen|get|post|put|delete|patch|request|send)['\x22]|\bresponses\.add\b|\brespx\.|\bMockTransport\s*\(|\bhttptest\.New(?:TLS)?Server\s*\(|\bMockWebServer\b|\bMockEngine\b|\bmockk\s*[<(]|\bco?every\s*\{|\bMockito\.mock\b|\bmockito::(?:Server|mock)\b|\bwiremock\b|\bhttpmock\b|\bnock\s*\(|\bMockAgent\b|\bsetGlobalDispatcher\s*\(|\bsetup(?:Server|Worker)\s*\(|\b(?:http|rest)\.(?:get|post|put|patch|delete|all)\s*\(|\b(?:fetchImpl|mockFetch|fakeFetch|stubFetch)\b|\bfetch\s*:\s*(?:async\s*)?\(|\bvm\.(?:createContext|runInNewContext)\s*\(|\bgomock\.NewController\b|\bRoundTrip\s*\(|\bNewMock[A-Z]\w*|\bnew\s+Mock<|\bSubstitute\.For<|\bMockURLProtocol\b|#\[automock\]|\bMockServer::start\b",
+            r"\b(?:vi|jest)\.(?:mock|doMock|spyOn)\s*\(|\bvi\.hoisted\s*\(|global(?:This)?\.fetch\s*=|global(?:This)?\[\s*['\x22]fetch['\x22]\s*\]\s*=|\b[a-zA-Z_$][\w$]*\s*\[\s*['\x22]fetch['\x22]\s*\]\s*=|\bObject\.defineProperty\s*\(\s*(?:globalThis|global|window|self)\s*,\s*['\x22]fetch['\x22]|\bReflect\.(?:set|defineProperty|get)\s*\(\s*(?:globalThis|global|window|self)\s*,|new\s+Proxy\s*\(\s*(?:orig|fetch|realFetch|global(?:This)?\.fetch|Reflect\.get\s*\()|window\.fetch\s*=|\bmockResolvedValue\b|\bmockImplementation\b|\bstubGlobal\s*\(|\bunittest\.mock\b|\bpatch\.object\s*\(|\bmocker\.(?:patch|spy|stub)\b|@patch\b|\bMagicMock\b|\bAsyncMock\b|\bmonkeypatch\.setattr\b|\bgetattr\s*\(\s*monkeypatch\s*,\s*['\x22]setattr['\x22]|\bsetattr\s*\([^,]+,\s*['\x22](?:urlopen|get|post|put|delete|patch|request|send)['\x22]|\bresponses\.add\b|\brespx\.|\bfrom\s+respx\s+import\b|\bMockTransport\b|\bhttpx\.BaseTransport\b|\bhttptest\.New(?:TLS)?Server\s*\(|\bMockWebServer\b|\bMockEngine\b|\bmockk\s*[<(]|\bco?every\s*\{|\bMockito\.mock\b|\bmockito::(?:Server|mock)\b|\bwiremock\b|\bhttpmock\b|\bnock\s*\(|\bMockAgent\b|\bsetGlobalDispatcher\s*\(|\bsetup(?:Server|Worker)\s*\(|\b(?:http|rest)\.(?:get|post|put|patch|delete|all)\s*\(|\b(?:fetchImpl|mockFetch|fakeFetch|stubFetch)\b|\bfetch\s*:\s*(?:async\s*)?\(|\bvm\.(?:createContext|runInNewContext)\s*\(|\bgomock\.NewController\b|\bRoundTrip\s*\(|\bNewMock[A-Z]\w*|\bnew\s+Mock<|\bSubstitute\.For<|\bMockURLProtocol\b|#\[automock\]|\bMockServer::start\b",
         )
         .unwrap()
     });

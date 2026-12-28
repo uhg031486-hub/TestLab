@@ -931,6 +931,11 @@ pub fn dispatch_tool(name: &str, args: &Value) -> Result<String> {
             if !decision.approved {
                 bail!("SUPERSEDE_DENIED: {}", decision.reasons.join(" | "));
             }
+            let old_file_opt = registry
+                .cases
+                .iter()
+                .find(|c| c.id == old_id)
+                .map(|c| c.file.clone());
             if let Some(pos) = registry.cases.iter().position(|c| c.id == old_id) {
                 let mut archived = registry.cases.remove(pos);
                 archived.status = CaseStatus::Superseded;
@@ -969,14 +974,24 @@ pub fn dispatch_tool(name: &str, args: &Value) -> Result<String> {
                 &format!("replaced_by={new_id} reason={reason}"),
                 "autonomous-ratchet-gate",
             )?;
-            Ok(json!({
+            let note = old_file_opt
+                .filter(|old_f| !old_f.eq_ignore_ascii_case(&scan.file) && resolve_path(&root, old_f).exists())
+                .map(|old_f| {
+                    format!(
+                        "Old locked file '{old_f}' is now unlocked/superseded. Remove or update it before running full-suite lab_run if your runner auto-discovers it."
+                    )
+                });
+            let mut resp = json!({
                 "status": "APPROVED_AND_LOCKED",
                 "superseded": old_id,
                 "new_case_id": new_id,
                 "variants": scan.variants,
                 "assertions": scan.assertions
-            })
-            .to_string())
+            });
+            if let Some(n) = note {
+                resp["note"] = Value::String(n);
+            }
+            Ok(resp.to_string())
         }
         "lab_save_domain_rubric" => {
             require_lab(&root)?;
@@ -1412,14 +1427,69 @@ fn verify_replacement_execution(
         let (passed, failed, _, _, _) = parse_test_output(&combined);
         return Ok(out.status.success() && passed > 0 && failed == 0);
     }
-    if (norm.ends_with(".ts") || norm.ends_with(".tsx") || norm.ends_with(".js") || norm.ends_with(".jsx"))
-        && (fast_low.contains("vitest") || fast_low.contains("jest"))
-    {
+    let is_js_ext = [
+        ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs",
+    ]
+    .iter()
+    .any(|ext| norm.ends_with(ext));
+    let uses_node_test = fast_low.contains("node --test")
+        || ((fast_low.contains("npm test")
+            || fast_low.contains("pnpm test")
+            || fast_low.contains("yarn test"))
+            && std::fs::read_to_string(project_root.join("package.json"))
+                .ok()
+                .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                .and_then(|v| v["scripts"]["test"].as_str().map(|s| s.to_lowercase()))
+                .map(|s| s.contains("node --test"))
+                .unwrap_or(false));
+    let quoted_norm = if norm.contains(' ') {
+        format!("\"{norm}\"")
+    } else {
+        norm.clone()
+    };
+    if is_js_ext && uses_node_test {
+        let cmd = format!("node --test {quoted_norm}");
+        let out = run_shell(project_root, &cmd, &[])?;
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let (passed, failed, _, _, _) = parse_test_output(&combined);
+        return Ok(out.status.success() && passed > 0 && failed == 0);
+    }
+    if is_js_ext && (fast_low.contains("vitest") || fast_low.contains("jest")) {
         let cmd = if fast_low.contains("vitest") {
-            format!("npx vitest run {norm}")
+            format!("npx vitest run {quoted_norm}")
         } else {
-            format!("npx jest {norm}")
+            format!("npx jest {quoted_norm}")
         };
+        let out = run_shell(project_root, &cmd, &[])?;
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let (passed, failed, _, _, _) = parse_test_output(&combined);
+        return Ok(out.status.success() && passed > 0 && failed == 0);
+    }
+    if norm.ends_with(".rb") && fast_low.contains("rspec") {
+        let cmd = if fast_low.contains("bundle exec") {
+            format!("bundle exec rspec {quoted_norm}")
+        } else {
+            format!("rspec {quoted_norm}")
+        };
+        let out = run_shell(project_root, &cmd, &[])?;
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let (passed, failed, _, _, _) = parse_test_output(&combined);
+        return Ok(out.status.success() && passed > 0 && failed == 0);
+    }
+    if norm.ends_with(".php") && fast_low.contains("phpunit") {
+        let cmd = format!("{} {quoted_norm}", manifest.commands.fast.split_whitespace().next().unwrap_or("phpunit"));
         let out = run_shell(project_root, &cmd, &[])?;
         let combined = format!(
             "{}\n{}",

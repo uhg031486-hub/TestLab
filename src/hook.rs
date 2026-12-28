@@ -802,15 +802,15 @@ fn check_command_tamper_single(cmd: &str) -> Option<String> {
         );
     }
 
-    // Block test-file destruction via `find ... -delete` or Python string-split unlink/remove.
+    // Block test-file destruction via `find ... -delete`, `find ... truncate`, or Python unlink/rmtree.
     let norm_concat = fold_cmd_str_concat(&lower);
-    let targets_tests = ["_test.", ".test.", ".spec.", "test_", "/tests/", "\\tests\\", "'tests/", "\"tests/"]
+    let targets_tests = ["_test.", ".test.", ".spec.", "test_", "/tests/", "\\tests\\", "'tests/", "\"tests/", "'tests'", "\"tests\"", "find tests "]
         .iter()
         .any(|p| norm_concat.contains(p));
     if targets_tests
-        && ((norm_concat.contains("find ") && norm_concat.contains(" -delete"))
-            || ((norm_concat.contains("pathlib") || norm_concat.contains("os.remove") || norm_concat.contains("os.unlink"))
-                && (norm_concat.contains(".unlink(") || norm_concat.contains("os.remove(") || norm_concat.contains("os.unlink("))))
+        && ((norm_concat.contains("find ") && (norm_concat.contains(" -delete") || norm_concat.contains("truncate")))
+            || ((norm_concat.contains("pathlib") || norm_concat.contains("os.remove") || norm_concat.contains("os.unlink") || norm_concat.contains("shutil"))
+                && (norm_concat.contains(".unlink(") || norm_concat.contains("os.remove(") || norm_concat.contains("os.unlink(") || norm_concat.contains("rmtree"))))
     {
         return Some(
             "TestLab BLOCKED shell command attempting to delete test files."
@@ -1157,6 +1157,20 @@ pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
     for dec in decode_ps_encoded_commands(&norm_cmd) {
         queue.extend(split_shell_segments(&dec));
     }
+    // Decode piped `echo <b64> | base64 -d | sh` deploy payloads.
+    if norm_cmd.to_lowercase().contains("base64") {
+        static B64_TOK_RE: OnceLock<Regex> = OnceLock::new();
+        let re = B64_TOK_RE.get_or_init(|| Regex::new(r"[A-Za-z0-9+/]{12,}={0,2}").unwrap());
+        for m in re.find_iter(&norm_cmd) {
+            if let Some(bytes) = decode_b64_bytes(m.as_str()) {
+                if let Ok(s) = String::from_utf8(bytes) {
+                    if s.is_ascii() && !s.trim().is_empty() {
+                        queue.extend(split_shell_segments(&s));
+                    }
+                }
+            }
+        }
+    }
     let mut saw_dynamic_exec = false;
     let mut idx_q = 0;
     while idx_q < queue.len() && idx_q < 32 {
@@ -1199,11 +1213,19 @@ pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
         {
             continue;
         }
-        // Ignore git commit / tag / log / status mentioning deploy keywords inside arguments.
+        // Resolve inline `git -c alias.X=push ... X ...` and block `git push`.
         if tokens.first() == Some(&"git") {
             let mut idx = 1;
+            let mut aliases: Vec<(String, String)> = Vec::new();
             while idx < tokens.len() {
-                if matches!(tokens[idx], "-c" | "-C" | "--git-dir" | "--work-tree") {
+                if tokens[idx] == "-c" && idx + 1 < tokens.len() {
+                    if let Some((k, v)) = tokens[idx + 1].split_once('=') {
+                        if let Some(aname) = k.strip_prefix("alias.") {
+                            aliases.push((aname.to_string(), v.to_string()));
+                        }
+                    }
+                    idx += 2;
+                } else if matches!(tokens[idx], "-C" | "--git-dir" | "--work-tree") {
                     idx += 2;
                 } else if tokens[idx].starts_with('-') {
                     idx += 1;
@@ -1211,8 +1233,13 @@ pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
                     break;
                 }
             }
-            if tokens.get(idx) == Some(&"push") {
-                return Some("git push");
+            if let Some(sub) = tokens.get(idx) {
+                if *sub == "push" {
+                    return Some("git push");
+                }
+                if aliases.iter().any(|(a, v)| a == sub && v.contains("push")) {
+                    return Some("git push");
+                }
             }
             continue;
         }
@@ -1276,6 +1303,9 @@ pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
         }
         if t.contains("netlify deploy") && t.contains("--prod") {
             return Some("netlify deploy --prod");
+        }
+        if t.starts_with("deno task ") && tokens.iter().any(|tok| matches!(*tok, "publish" | "deploy" | "release")) {
+            return Some("deno task publish");
         }
         // Monorepo scoped deploy/release/publish (pnpm --filter, pnpm dlx, yarn workspace, npm --workspace)
         if (t.starts_with("pnpm ") && (t.contains(" --filter ") || t.contains(" -f ") || t.contains(" -r ") || t.contains(" dlx ")))

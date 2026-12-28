@@ -438,6 +438,32 @@
       "requirement_ids": [],
       "entity_family": null,
       "glossary_terms": []
+    },
+    {
+      "id": "auto_integration_v172_supersede_and_hardening_1",
+      "file": "tests/integration_v172_supersede_and_hardening.rs",
+      "module_scope": "*",
+      "kind": "contract",
+      "status": "LOCKED",
+      "sha256": "e1ace72a35a70183f475547664313e328c87cbb9cacef3f57eeb67ed821157ab",
+      "facets": [
+        "happy",
+        "boundary",
+        "negative",
+        "state_order",
+        "domain_hazard",
+        "invariant"
+      ],
+      "variant_count": 61,
+      "assertion_count": 61,
+      "summary": "Auto-locked passing test file on lab_run",
+      "registered_at": "2026-12-28T10:45:19.285249Z",
+      "locked_at": "2026-12-28T10:45:19.285249200Z",
+      "superseded_by": null,
+      "supersede_reason": null,
+      "requirement_ids": [],
+      "entity_family": null,
+      "glossary_terms": []
     }
   ],
   "invariants": [

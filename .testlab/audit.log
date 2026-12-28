@@ -35,3 +35,6 @@
 {"timestamp":"2026-12-28T03:56:35.672843600Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=108 failed=0 skipped=0 variants=108 ratchet=LOCKED_UP","actor":"runner"}
 {"timestamp":"2026-12-28T04:06:01.248461300Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=108 failed=0 skipped=0 variants=108 ratchet=LOCKED_UP","actor":"runner"}
 {"timestamp":"2026-12-28T04:06:01.286753900Z","action":"CASE_AUTO_LOCKED","case_id":"auto_integration_v171_hardening_1","detail":"file=tests/integration_v171_hardening.rs variants=55 assertions=55","actor":"auto-lock"}
+{"timestamp":"2026-12-28T10:41:32.947043200Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=113 failed=0 skipped=0 variants=113 ratchet=LOCKED_UP","actor":"runner"}
+{"timestamp":"2026-12-28T10:45:19.272165800Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=113 failed=0 skipped=0 variants=113 ratchet=LOCKED_UP","actor":"runner"}
+{"timestamp":"2026-12-28T10:45:19.285345Z","action":"CASE_AUTO_LOCKED","case_id":"auto_integration_v172_supersede_and_hardening_1","detail":"file=tests/integration_v172_supersede_and_hardening.rs variants=61 assertions=61","actor":"auto-lock"}
