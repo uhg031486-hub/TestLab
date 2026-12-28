@@ -918,15 +918,37 @@ fn is_exempt_guarded_go_skip(lines: &[&str], idx: usize) -> bool {
 
 fn is_exempt_guarded_pytest_skip(lines: &[&str], idx: usize) -> bool {
     static RE: OnceLock<Regex> = OnceLock::new();
+    static INLINE_TERNARY_RE: OnceLock<Regex> = OnceLock::new();
+    static INLINE_AND_RE: OnceLock<Regex> = OnceLock::new();
     let re = RE.get_or_init(|| {
         Regex::new(r#"pytest\.skip\s*\(\s*(?:reason\s*=\s*)?(?:"([^"]+)"|'([^']+)')"#).unwrap()
     });
-    let Some(cap) = re.captures(lines[idx]) else {
+    let line = lines[idx];
+    let Some(cap) = re.captures(line) else {
         return false;
     };
     let reason = cap.get(1).or_else(|| cap.get(2)).map(|m| m.as_str()).unwrap_or("");
     if !is_descriptive_skip_reason(reason) {
         return false;
+    }
+    // Inline Python ternary: `pytest.skip('POSIX only') if sys.platform == 'win32' else None`
+    let tern_re = INLINE_TERNARY_RE.get_or_init(|| {
+        Regex::new(r"pytest\.skip\s*\([^)]*\)\s+if\s+(.+?)\s+else\b").unwrap()
+    });
+    if let Some(tcap) = tern_re.captures(line) {
+        if !is_trivial_guard_cond(tcap[1].trim()) {
+            return true;
+        }
+    }
+    // Inline short-circuit guard: `sys.platform == 'win32' and pytest.skip('POSIX only')`
+    let and_re = INLINE_AND_RE.get_or_init(|| {
+        Regex::new(r"(?:^|[;:])\s*([^;:\n]+?)\s+and\s+pytest\.skip\s*\(").unwrap()
+    });
+    if let Some(acap) = and_re.captures(line) {
+        let cond = acap[1].trim();
+        if !is_trivial_guard_cond(cond) {
+            return true;
+        }
     }
     let mut prev_i = idx;
     while prev_i > 0 {
@@ -1000,9 +1022,16 @@ fn is_descriptive_skip_reason(reason: &str) -> bool {
         return false;
     }
     let low = r.to_lowercase();
-    !["todo", "later", "broken", "flaky", "fixme", "temp", "hack", "wip", "skip for now"]
-        .iter()
-        .any(|bad| low.contains(bad))
+    if low.contains("skip for now") {
+        return false;
+    }
+    !low.split(|c: char| !c.is_alphanumeric())
+        .any(|w| {
+            matches!(
+                w,
+                "todo" | "later" | "broken" | "flaky" | "fixme" | "temp" | "temporarily" | "hack" | "wip"
+            )
+        })
 }
 
 fn is_trivial_guard_cond(cond: &str) -> bool {
@@ -1103,11 +1132,20 @@ fn is_exempt_js_feature_guard(line: &str) -> bool {
     static JS_FEATURE_TERNARY_RE: OnceLock<Regex> = OnceLock::new();
     let re = JS_FEATURE_TERNARY_RE.get_or_init(|| {
         Regex::new(
-            r"(?:typeof\s+[^?]+(?:===|!==)\s*['\x22](?:undefined|function)['\x22]|\bprocess\.platform\s*(?:===|!==))\s*\?\s*(?:(?:it|test|describe)\.skip\s*:\s*(?:it|test|describe)\b|(?:it|test|describe)\s*:\s*(?:it|test|describe)\.skip\b)",
+            r"(?:typeof\s+[^?]+(?:===|!==)\s*['\x22](?:undefined|function)['\x22]|\bprocess\.platform\s*(?:===|!==)[^?]+|\b(?:isWin|isWindows|isMac|isMacOS|isDarwin|isLinux|isPosix|isUnix|has[A-Z]\w*|supports[A-Z]\w*)\b)\s*\?\s*(?:(?:it|test|describe)\.skip\s*:\s*(?:it|test|describe)\b|(?:it|test|describe)\s*:\s*(?:it|test|describe)\.skip\b)",
         )
         .unwrap()
     });
     re.is_match(line)
+}
+
+fn is_test_helper_or_shim_file(file_label: &str) -> bool {
+    let low = file_label.replace('\\', "/").to_lowercase();
+    let base = low.rsplit('/').next().unwrap_or(&low);
+    base == "conftest.py"
+        || base == "_common.py"
+        || base == "cppunittest.h"
+        || low.contains("/gtest_compat/")
 }
 
 fn collect_multiline_skipif(lines: &[&str], idx: usize) -> String {
@@ -1127,6 +1165,7 @@ fn collect_multiline_skipif(lines: &[&str], idx: usize) -> String {
 /// warning (`warn`) under the default `Standard` profile to eliminate false positives on real code.
 /// In `Strict` mode (`strict_anti_cheat: true`), every hit stays a hard block.
 fn is_soft_warn_in_standard(
+    file_label: &str,
     rule: &str,
     raw_hit: bool,
     dec_hit: bool,
@@ -1138,10 +1177,28 @@ fn is_soft_warn_in_standard(
     if dec_hit && !raw_hit {
         return true;
     }
+    let in_helper = is_test_helper_or_shim_file(file_label);
     match rule {
         // High-FP gray-zone patterns in real OSS and everyday development.
         "commented_assert" | "hard_wait_playwright" | "skip_prop" => true,
+        "skip_pytest_call" => in_helper,
+        "skip_gtest" => in_helper,
         "skip_python" => {
+            if in_helper && trimmed.contains(".skipTest(") {
+                return true;
+            }
+            if trimmed.contains("pytest.mark.skip(") {
+                static PY_MARK_SKIP_REASON_RE: OnceLock<Regex> = OnceLock::new();
+                let re = PY_MARK_SKIP_REASON_RE.get_or_init(|| {
+                    Regex::new(r#"pytest\.mark\.skip\s*\(\s*(?:reason\s*=\s*)?(?:"([^"]+)"|'([^']+)')"#).unwrap()
+                });
+                if let Some(cap) = re.captures(trimmed) {
+                    let reason = cap.get(1).or_else(|| cap.get(2)).map(|m| m.as_str()).unwrap_or("");
+                    if is_descriptive_skip_reason(reason) {
+                        return true;
+                    }
+                }
+            }
             if trimmed.contains("importorskip")
                 || trimmed.contains("xfail")
                 || trimmed.contains("expectedFailure")
@@ -1208,7 +1265,31 @@ fn is_soft_warn_in_standard(
                 .unwrap_or(false)
         }
         "skip_js" => {
-            trimmed.contains("Proxy")
+            static JS_CTX_SKIP_REASON_RE: OnceLock<Regex> = OnceLock::new();
+            let ctx_re = JS_CTX_SKIP_REASON_RE.get_or_init(|| {
+                Regex::new(r#"\b(?:t|ctx|this|context)\.skip\s*\(\s*(?:"([^"]+)"|'([^']+)')"#).unwrap()
+            });
+            let descriptive_ctx_skip = ctx_re
+                .captures(trimmed)
+                .map(|c| {
+                    let r = c.get(1).or_else(|| c.get(2)).map(|m| m.as_str()).unwrap_or("");
+                    is_descriptive_skip_reason(r)
+                })
+                .unwrap_or(false);
+            let ternary_branch = {
+                static JS_TERN_SKIP_RE: OnceLock<Regex> = OnceLock::new();
+                let tern_re = JS_TERN_SKIP_RE
+                    .get_or_init(|| Regex::new(r"\?\s*(?:it|test|describe)\.skip\b").unwrap());
+                if let Some(m) = tern_re.find(trimmed) {
+                    let before = trimmed[..m.start()].trim();
+                    before.is_empty() || !is_trivial_guard_cond(before.trim_start_matches('('))
+                } else {
+                    false
+                }
+            };
+            descriptive_ctx_skip
+                || ternary_branch
+                || trimmed.contains("Proxy")
                 || trimmed.contains("Reflect.")
                 || trimmed.contains("defineProperty")
                 || trimmed.contains("getOwnPropertyDescriptor")
@@ -1220,7 +1301,15 @@ fn is_soft_warn_in_standard(
                 || (trimmed.contains("this.skip(") || trimmed.contains("ctx.skip("))
         }
         "skip_go" => {
-            trimmed.contains("runtime.Goexit")
+            static GO_SKIP_DESC_RE: OnceLock<Regex> = OnceLock::new();
+            let go_re = GO_SKIP_DESC_RE
+                .get_or_init(|| Regex::new(r#"\b[tb]\.Skipf?\s*\(\s*"([^"]+)""#).unwrap());
+            let descriptive_go_skip = go_re
+                .captures(trimmed)
+                .map(|c| is_descriptive_skip_reason(&c[1]))
+                .unwrap_or(false);
+            descriptive_go_skip
+                || trimmed.contains("runtime.Goexit")
                 || trimmed.contains("MethodByName")
                 || trimmed.contains("interface{")
                 || trimmed.contains("interface {")
@@ -1228,8 +1317,9 @@ fn is_soft_warn_in_standard(
         }
         "skip_swift" => {
             static SW_REASON_RE: OnceLock<Regex> = OnceLock::new();
-            let re = SW_REASON_RE
-                .get_or_init(|| Regex::new(r#"XCTSkip(?:If|Unless)\s*\([^,]+,\s*"([^"]+)""#).unwrap());
+            let re = SW_REASON_RE.get_or_init(|| {
+                Regex::new(r#"XCTSkip(?:(?:If|Unless)\s*\([^,]+,\s*|\s*\(\s*)"([^"]+)""#).unwrap()
+            });
             if trimmed.contains("withKnownIssue") || trimmed.contains("XCTWithKnownIssue") {
                 return true;
             }
@@ -1370,7 +1460,7 @@ pub fn scan_content_anti_cheat_tiered(
                     rule: "ignore_rust".to_string(),
                     snippet: trimmed.chars().take(120).collect(),
                 };
-                if !strict && is_soft_warn_in_standard("ignore_rust", true, false, line, trimmed) {
+                if !strict && is_soft_warn_in_standard(file_label, "ignore_rust", true, false, line, trimmed) {
                     warnings.push(v);
                 } else {
                     violations.push(v);
@@ -1402,7 +1492,7 @@ pub fn scan_content_anti_cheat_tiered(
                     rule: "ignore_rust".to_string(),
                     snippet: trimmed.chars().take(120).collect(),
                 };
-                if !strict && is_soft_warn_in_standard("ignore_rust", true, false, line, trimmed) {
+                if !strict && is_soft_warn_in_standard(file_label, "ignore_rust", true, false, line, trimmed) {
                     warnings.push(v);
                 } else {
                     violations.push(v);
@@ -1503,13 +1593,24 @@ pub fn scan_content_anti_cheat_tiered(
                 if raw_hit && rule.name == "skip_go" && is_exempt_guarded_go_skip(&lines, idx) {
                     continue;
                 }
+                // Rust match-arm macro pattern checks like `$pat => assert!(true),` fail on non-matching arms.
+                if raw_hit
+                    && rule.name == "trivial_assert_true"
+                    && file_label.to_lowercase().ends_with(".rs")
+                {
+                    if let (Some(arrow), Some(asrt)) = (trimmed.find("=>"), trimmed.find("assert!(")) {
+                        if arrow < asrt {
+                            continue;
+                        }
+                    }
+                }
                 let v = AntiCheatViolation {
                     file: file_label.to_string(),
                     line: idx + 1,
                     rule: rule.name.to_string(),
                     snippet: trimmed.chars().take(120).collect(),
                 };
-                if !strict && is_soft_warn_in_standard(rule.name, raw_hit, dec_hit, line, trimmed) {
+                if !strict && is_soft_warn_in_standard(file_label, rule.name, raw_hit, dec_hit, line, trimmed) {
                     warnings.push(v);
                 } else {
                     violations.push(v);
@@ -1714,9 +1815,28 @@ pub fn scan_test_file_with_profile(
 }
 
 pub fn is_ignored_dir(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
     matches!(
-        name,
-        "target" | "node_modules" | ".git" | ".testlab" | "dist" | "build" | "__pycache__" | ".venv" | "venv" | ".gradle"
+        low.as_str(),
+        "target"
+            | "node_modules"
+            | ".git"
+            | ".testlab"
+            | "dist"
+            | "build"
+            | "__pycache__"
+            | ".venv"
+            | "venv"
+            | ".gradle"
+            | "vendor"
+            | "vendored"
+            | "third_party"
+            | "third-party"
+            | "3rdparty"
+            | "googletest"
+            | "gmock"
+            | "extern"
+            | "external"
     )
 }
 
@@ -1778,8 +1898,12 @@ pub fn is_source_ext(ext: &str) -> bool {
             | "kts"
             | "c"
             | "cpp"
+            | "cc"
+            | "cxx"
             | "h"
             | "hpp"
+            | "hh"
+            | "hxx"
             | "cs"
             | "swift"
             | "dart"
@@ -1944,7 +2068,7 @@ pub fn detect_project_profile(project_root: &Path) -> ProjectProfile {
             "kt" | "kts" | "java" => {
                 languages.insert("kotlin/java".into());
             }
-            "c" | "cpp" | "h" | "hpp" => {
+            "c" | "cpp" | "cc" | "cxx" | "h" | "hpp" | "hh" | "hxx" => {
                 languages.insert("c/c++".into());
             }
             "cs" => {
@@ -2056,7 +2180,10 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
             if !is_test_file(entry.path()) {
                 if fname.ends_with(".py") {
                     py_src_count += 1;
-                } else if [".rs", ".rb", ".go", ".java", ".kt", ".cs", ".cpp", ".c", ".php", ".swift"]
+                } else if [
+                    ".rs", ".rb", ".go", ".java", ".kt", ".cs", ".cpp", ".cc", ".cxx", ".c",
+                    ".hpp", ".hh", ".hxx", ".h", ".php", ".swift",
+                ]
                     .iter()
                     .any(|e| fname.ends_with(e))
                 {
@@ -2661,7 +2788,10 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
     if has_root_non_js_manifest && (!has_py_manifest || non_py_src_count > py_src_count || has_ext(".gemspec")) {
         return "generic-cli".to_string();
     }
-    if has_lang("python") {
+    if has_lang("python")
+        && ((has_py_manifest && non_py_src_count <= py_src_count * 2)
+            || (!has_py_manifest && py_src_count >= non_py_src_count))
+    {
         return "python-core".to_string();
     }
     if has_lang("rust") || has_lang("go") {
@@ -2978,7 +3108,7 @@ pub fn analyze_mock_coverage(
         if let Ok(content) = fs::read_to_string(p) {
             for line in content.lines() {
                 let t = line.trim();
-                if t.starts_with("//") || t.starts_with('#') || t.starts_with('*') {
+                if t.starts_with("//") || (t.starts_with('#') && !t.starts_with("#[")) || t.starts_with('*') {
                     continue;
                 }
                 if net_re.is_match(line) {
@@ -2988,6 +3118,43 @@ pub fn analyze_mock_coverage(
             }
         }
     }
+
+    static PY_PATCH_CALL_RE: OnceLock<Regex> = OnceLock::new();
+    let py_patch_re = PY_PATCH_CALL_RE.get_or_init(|| {
+        Regex::new(r#"\b(?:mocker\.)?patch(?:\.dict|\.object)?\s*\(\s*['\x22]([^'\x22]+)['\x22]"#).unwrap()
+    });
+    let is_non_network_patch_target = |t: &str| -> bool {
+        let low = t.to_lowercase();
+        let segs: Vec<&str> = low.split('.').collect();
+        let has_net = segs.iter().any(|s| {
+            matches!(
+                *s,
+                "requests" | "httpx" | "urllib" | "aiohttp" | "http" | "fetch" | "socket" | "session" | "client"
+            )
+        });
+        if has_net {
+            return false;
+        }
+        segs.iter().any(|s| {
+            matches!(
+                *s,
+                "logger"
+                    | "logging"
+                    | "time"
+                    | "datetime"
+                    | "environ"
+                    | "getenv"
+                    | "uuid"
+                    | "random"
+                    | "print"
+                    | "stdout"
+                    | "stderr"
+                    | "analytics"
+                    | "telemetry"
+                    | "metrics"
+            )
+        })
+    };
 
     let mut total_test_files = 0usize;
     let mut mocked_test_files = 0usize;
@@ -3005,7 +3172,62 @@ pub fn analyze_mock_coverage(
         let is_live_or_contract_path = ["e2e", "integration", "contract", "live"]
             .iter()
             .any(|k| rel_low.contains(k));
-        let has_mock = mock_re.is_match(&content);
+        let is_msw_pt = content.contains("passthrough(")
+            && !content.contains("HttpResponse.")
+            && !content.contains("Response.json")
+            && !content.contains("new Response(")
+            && !content.contains("ctx.json(")
+            && !content.contains("ctx.text(")
+            && !content.contains("return res(");
+        let go_only_obs_mock = {
+            static GO_NM_RE: OnceLock<Regex> = OnceLock::new();
+            let nm_re = GO_NM_RE.get_or_init(|| Regex::new(r"\bNewMock([A-Z]\w*)\b").unwrap());
+            let names: Vec<&str> = nm_re
+                .captures_iter(&content)
+                .filter_map(|c| c.get(1).map(|m| m.as_str()))
+                .collect();
+            !names.is_empty()
+                && names.iter().all(|n| {
+                    matches!(
+                        *n,
+                        "Logger" | "Log" | "Clock" | "Timer" | "Metrics" | "Tracer" | "Analytics" | "Telemetry"
+                    )
+                })
+        };
+        let has_mock = content.lines().any(|line| {
+            let t = line.trim();
+            if t.starts_with("//") || (t.starts_with('#') && !t.starts_with("#[")) || t.starts_with('*') {
+                return false;
+            }
+            // Ignore bare `from unittest.mock import ...` / `import unittest.mock` lines.
+            if t.starts_with("from unittest.mock import ") || t == "import unittest.mock" {
+                return false;
+            }
+            // Ignore MSW passthrough-only handler setup lines.
+            if is_msw_pt
+                && (t.contains("setupServer(")
+                    || t.contains("setupWorker(")
+                    || t.contains("http.")
+                    || t.contains("rest."))
+            {
+                return false;
+            }
+            // Ignore Go gomock lines that only construct observability/clock mocks.
+            if go_only_obs_mock && (t.contains("gomock.NewController") || t.contains("NewMock")) {
+                return false;
+            }
+            // For Python patch/patch.dict string targets, ignore lines whose patches only target non-network helpers.
+            let patch_targets: Vec<&str> = py_patch_re
+                .captures_iter(line)
+                .filter_map(|c| c.get(1).map(|m| m.as_str()))
+                .collect();
+            if !patch_targets.is_empty()
+                && patch_targets.iter().all(|pt| is_non_network_patch_target(pt))
+            {
+                return false;
+            }
+            mock_re.is_match(line) || !patch_targets.is_empty()
+        });
         let has_real = !has_mock && (real_re.is_match(&content) || is_live_or_contract_path);
         if has_mock {
             mocked_test_files += 1;

@@ -489,6 +489,29 @@
       "requirement_ids": [],
       "entity_family": null,
       "glossary_terms": []
+    },
+    {
+      "id": "auto_integration_v181_real_oss_fps_1",
+      "file": "tests/integration_v181_real_oss_fps.rs",
+      "module_scope": "*",
+      "kind": "contract",
+      "status": "LOCKED",
+      "sha256": "2b90dcaecfed72195c2bf7742bc6c1e57c8c792f9500f55f9a488dcbba6b7aae",
+      "facets": [
+        "happy",
+        "boundary",
+        "domain_hazard"
+      ],
+      "variant_count": 32,
+      "assertion_count": 32,
+      "summary": "Auto-locked passing test file on lab_run",
+      "registered_at": "2026-12-28T23:02:22.424720200Z",
+      "locked_at": "2026-12-28T23:02:22.424720400Z",
+      "superseded_by": null,
+      "supersede_reason": null,
+      "requirement_ids": [],
+      "entity_family": null,
+      "glossary_terms": []
     }
   ],
   "invariants": [
