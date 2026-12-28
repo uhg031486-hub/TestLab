@@ -4,7 +4,7 @@ use crate::models::{CaseStatus, RequirementStatus, RunFailure, RunSummary, RunTi
 use crate::ratchet::{check_run_ratchet, escalate_ratchet};
 use crate::scanner::{
     analyze_mock_coverage, detect_project_profile, find_unlocked_test_files, infer_scope,
-    scan_optimization_hotspots, scan_test_file,
+    scan_optimization_hotspots, scan_test_file_with_profile,
 };
 use crate::storage::{
     append_audit, compute_module_hash, load_corpus_entries, load_entity_families, load_manifest,
@@ -732,9 +732,12 @@ pub fn auto_lock_new_test_files(project_root: &Path) -> Result<(Vec<String>, Vec
     let mut rejected_files = Vec::new();
     let mut changed = false;
 
+    let strict = load_manifest(project_root)
+        .map(|m| m.strict_anti_cheat)
+        .unwrap_or(false);
     for rel in unlocked {
         let abs = project_root.join(&rel);
-        let Ok(scan) = scan_test_file(project_root, &abs) else {
+        let Ok((scan, _)) = scan_test_file_with_profile(project_root, &abs, strict) else {
             rejected_files.push(format!("{rel}: unreadable"));
             continue;
         };
@@ -1225,6 +1228,7 @@ mod tests {
             commands: cmds,
             profile,
             ratchet: floor_for_level(1),
+            strict_anti_cheat: false,
         };
         save_manifest(&dir, &manifest).unwrap();
 

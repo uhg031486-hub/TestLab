@@ -464,6 +464,31 @@
       "requirement_ids": [],
       "entity_family": null,
       "glossary_terms": []
+    },
+    {
+      "id": "auto_integration_v180_standard_strict_1",
+      "file": "tests/integration_v180_standard_strict.rs",
+      "module_scope": "*",
+      "kind": "contract",
+      "status": "LOCKED",
+      "sha256": "5cadba6f81aa138f2ab54425de87a9abc2dd749d3308363a2ae8fb05fc5f5539",
+      "facets": [
+        "happy",
+        "boundary",
+        "negative",
+        "state_order",
+        "domain_hazard"
+      ],
+      "variant_count": 39,
+      "assertion_count": 39,
+      "summary": "Auto-locked passing test file on lab_run",
+      "registered_at": "2026-12-28T11:18:31.884550900Z",
+      "locked_at": "2026-12-28T11:18:31.884551Z",
+      "superseded_by": null,
+      "supersede_reason": null,
+      "requirement_ids": [],
+      "entity_family": null,
+      "glossary_terms": []
     }
   ],
   "invariants": [

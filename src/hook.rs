@@ -1,6 +1,7 @@
 use crate::models::{CaseStatus, EnforcementMode, RequirementStatus, RunTier};
 use crate::scanner::{
-    is_source_ext, is_test_file, scan_content_anti_cheat, scan_inline_rust_tests_content,
+    is_source_ext, is_test_file, scan_content_anti_cheat_tiered,
+    scan_inline_rust_tests_content_tiered,
 };
 use crate::storage::{
     is_path_inside_root, lab_exists, load_checkpoint, load_entity_families, load_glossary,
@@ -333,8 +334,10 @@ fn handle_pre_tool(host: HostFormat, cwd: &Path, payload: &Value) -> (String, i3
                 .find(|c| c.status == CaseStatus::Locked && c.file.eq_ignore_ascii_case(&rel));
 
             if let Some(content) = new_content {
+                let strict = manifest.strict_anti_cheat;
+                let mut warn_notes: Vec<String> = Vec::new();
                 if is_test_file(p) || locked_case.is_some() {
-                    let violations = scan_content_anti_cheat(&rel, content);
+                    let (violations, warns) = scan_content_anti_cheat_tiered(&rel, content, strict);
                     if !violations.is_empty() {
                         let v = &violations[0];
                         return enforce_decision(
@@ -346,10 +349,17 @@ fn handle_pre_tool(host: HostFormat, cwd: &Path, payload: &Value) -> (String, i3
                             ),
                         );
                     }
+                    if let Some(w) = warns.first() {
+                        warn_notes.push(format!(
+                            "TestLab Standard WARN '{}' ({} at line {}): {}",
+                            rel, w.rule, w.line, w.snippet
+                        ));
+                    }
                 } else if p.extension().and_then(|s| s.to_str()).map(|e| e.eq_ignore_ascii_case("rs")).unwrap_or(false)
                     && content.contains("#[cfg(test)]")
                 {
-                    let violations = scan_inline_rust_tests_content(&rel, content);
+                    let (violations, warns) =
+                        scan_inline_rust_tests_content_tiered(&rel, content, strict);
                     if !violations.is_empty() {
                         let v = &violations[0];
                         return enforce_decision(
@@ -361,6 +371,25 @@ fn handle_pre_tool(host: HostFormat, cwd: &Path, payload: &Value) -> (String, i3
                             ),
                         );
                     }
+                    if let Some(w) = warns.first() {
+                        warn_notes.push(format!(
+                            "TestLab Standard WARN inline #[cfg(test)] in '{}' ({} at line {}): {}",
+                            rel, w.rule, w.line, w.snippet
+                        ));
+                    }
+                }
+                if !warn_notes.is_empty() && locked_case.is_none() {
+                    // Track dirty source edits if applicable, then allow with non-blocking [WARN].
+                    let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+                    if is_source_ext(&ext) && !is_test_file(p) && !norm.starts_with(".testlab/") {
+                        let mut state = load_state(&root);
+                        if !state.dirty_code_edits.contains(&rel) {
+                            state.dirty_code_edits.push(rel);
+                        }
+                        state.last_edit_at = Some(Utc::now());
+                        let _ = save_state(&root, &state);
+                    }
+                    return enforce_decision(host, EnforcementMode::Warn, &warn_notes[0]);
                 }
             }
 
@@ -1157,8 +1186,27 @@ pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
     for dec in decode_ps_encoded_commands(&norm_cmd) {
         queue.extend(split_shell_segments(&dec));
     }
-    // Decode piped `echo <b64> | base64 -d | sh` deploy payloads.
-    if norm_cmd.to_lowercase().contains("base64") {
+    // Decode piped `echo <b64> | base64 -d | sh` deploy payloads ONLY when piped/evaluated into a shell.
+    let cmd_low = norm_cmd.to_lowercase();
+    let b64_exec = cmd_low.contains("base64")
+        && [
+            "| sh",
+            "|sh",
+            "| bash",
+            "|bash",
+            "| zsh",
+            "|zsh",
+            "| dash",
+            "| pwsh",
+            "| powershell",
+            "eval ",
+            "eval(",
+            "iex",
+            "invoke-expression",
+        ]
+        .iter()
+        .any(|sink| cmd_low.contains(sink));
+    if b64_exec {
         static B64_TOK_RE: OnceLock<Regex> = OnceLock::new();
         let re = B64_TOK_RE.get_or_init(|| Regex::new(r"[A-Za-z0-9+/]{12,}={0,2}").unwrap());
         for m in re.find_iter(&norm_cmd) {
@@ -1405,6 +1453,7 @@ mod tests {
             commands: default_commands_for_profile(&profile, None),
             profile,
             ratchet: floor_for_level(1),
+            strict_anti_cheat: false,
         };
         save_manifest(&dir, &manifest).unwrap();
         dir

@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::io::Read;
 use std::path::PathBuf;
 use testlab::hook::{handle_hook, HostFormat};
-use testlab::mcp::{audit_integrity, dispatch_tool, init_lab, run_mcp_stdio};
+use testlab::mcp::{audit_integrity, dispatch_tool, init_lab_with_strict, run_mcp_stdio};
 use testlab::models::{EnforcementMode, RunTier};
 use testlab::research::search_web_hybrid;
 use testlab::runner::{auto_lock_new_test_files, execute_run, format_delta_json};
@@ -48,6 +48,8 @@ enum CliSub {
         brownfield: bool,
         #[arg(long, default_value = "enforce")]
         mode: String,
+        #[arg(long, default_value_t = false)]
+        strict: bool,
     },
     Status {
         #[arg(long, default_value = ".")]
@@ -509,14 +511,14 @@ fn main() -> Result<()> {
             Ok(())
         }
         Commands::Cli { sub } => match sub {
-            CliSub::Init { path, domain, brownfield, mode } => {
+            CliSub::Init { path, domain, brownfield, mode, strict } => {
                 let m = match mode.to_lowercase().as_str() {
                     "ask" => EnforcementMode::Ask,
                     "warn" => EnforcementMode::Warn,
                     "shadow" => EnforcementMode::Shadow,
                     _ => EnforcementMode::Enforce,
                 };
-                let res = init_lab(&path, domain.as_deref(), brownfield, m)?;
+                let res = init_lab_with_strict(&path, domain.as_deref(), brownfield, m, strict)?;
                 println!("{}", serde_json::to_string_pretty(&res)?);
                 Ok(())
             }

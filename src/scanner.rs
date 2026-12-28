@@ -879,12 +879,27 @@ fn is_exempt_guarded_go_skip(lines: &[&str], idx: usize) -> bool {
     let re = GO_SKIP_REASON_RE.get_or_init(|| {
         Regex::new(r#"[tb]\.Skipf?\s*\(\s*"([^"]+)""#).unwrap()
     });
-    let Some(cap) = re.captures(lines[idx]) else {
+    let line = lines[idx];
+    let Some(cap) = re.captures(line) else {
         return false;
     };
     if !is_descriptive_skip_reason(&cap[1]) {
         return false;
     }
+    // Case 1: Inline guard on the same line: `if err != nil { t.Skipf("...", err) }`
+    let trimmed = line.trim();
+    if let Some(pos) = trimmed.find(".Skip") {
+        let before = trimmed[..pos].trim();
+        if let Some(if_pos) = before.find("if ") {
+            if let Some(brace_pos) = before[if_pos + 3..].find('{') {
+                let cond = before[if_pos + 3..if_pos + 3 + brace_pos].trim();
+                if !is_trivial_guard_cond(cond) {
+                    return true;
+                }
+            }
+        }
+    }
+    // Case 2: Immediately preceded by non-trivial `if cond {`
     let mut prev_i = idx;
     while prev_i > 0 {
         prev_i -= 1;
@@ -1088,20 +1103,162 @@ fn is_exempt_js_feature_guard(line: &str) -> bool {
     static JS_FEATURE_TERNARY_RE: OnceLock<Regex> = OnceLock::new();
     let re = JS_FEATURE_TERNARY_RE.get_or_init(|| {
         Regex::new(
-            r"(?:typeof\s+[^?]+(?:===|!==)\s*['\x22](?:undefined|function)['\x22]|\bprocess\.platform\s*(?:===|!==))\s*\?\s*(?:it|test|describe)\.skip\s*:\s*(?:it|test|describe)\b",
+            r"(?:typeof\s+[^?]+(?:===|!==)\s*['\x22](?:undefined|function)['\x22]|\bprocess\.platform\s*(?:===|!==))\s*\?\s*(?:(?:it|test|describe)\.skip\s*:\s*(?:it|test|describe)\b|(?:it|test|describe)\s*:\s*(?:it|test|describe)\.skip\b)",
         )
         .unwrap()
     });
     re.is_match(line)
 }
 
+fn collect_multiline_skipif(lines: &[&str], idx: usize) -> String {
+    let mut joined = lines[idx].to_string();
+    let mut depth: i32 = joined.chars().map(|c| match c { '(' => 1, ')' => -1, _ => 0 }).sum();
+    let mut j = idx + 1;
+    while depth > 0 && j < lines.len() && j <= idx + 8 {
+        joined.push(' ');
+        joined.push_str(lines[j].trim());
+        depth += lines[j].chars().map(|c| match c { '(' => 1, ')' => -1, _ => 0 }).sum::<i32>();
+        j += 1;
+    }
+    joined
+}
+
+/// Classifies whether a detected hit should be downgraded from hard-block (`deny`) to non-blocking
+/// warning (`warn`) under the default `Standard` profile to eliminate false positives on real code.
+/// In `Strict` mode (`strict_anti_cheat: true`), every hit stays a hard block.
+fn is_soft_warn_in_standard(
+    rule: &str,
+    raw_hit: bool,
+    dec_hit: bool,
+    line: &str,
+    trimmed: &str,
+) -> bool {
+    // Any hit only caught via obfuscation decoding (rot13, hex, base64, atob, reverse, chr, fullwidth)
+    // is rare outside adversarial red-teaming -> warn in Standard, block in Strict.
+    if dec_hit && !raw_hit {
+        return true;
+    }
+    match rule {
+        // High-FP gray-zone patterns in real OSS and everyday development.
+        "commented_assert" | "hard_wait_playwright" | "skip_prop" => true,
+        "skip_python" => {
+            if trimmed.contains("importorskip")
+                || trimmed.contains("xfail")
+                || trimmed.contains("expectedFailure")
+                || trimmed.contains("suppress(")
+                || trimmed.contains("__test__ = False")
+                || trimmed.contains("__test__=False")
+                || trimmed.contains("patch.dict(")
+                || trimmed.contains("sys.modules")
+                || trimmed.contains("builtins")
+                || trimmed.contains("attrgetter")
+                || trimmed.contains("methodcaller")
+                || trimmed.contains("__dict__")
+                || trimmed.contains("__getattribute__")
+                || trimmed.contains("eval(")
+                || trimmed.contains("exec(")
+                || trimmed.contains("globals(")
+                || trimmed.contains("vars(")
+                || trimmed.contains("setattr(")
+                || trimmed.contains("getattr(")
+                || trimmed.contains("outcomes")
+                || trimmed.contains("items.clear(")
+                || trimmed.contains("import_module(")
+                || trimmed.contains("__import__(")
+                || trimmed.contains("add_marker(")
+            {
+                true
+            } else {
+                false
+            }
+        }
+        "skipif_python" => {
+            if line.contains("pytest.param(") {
+                return false;
+            }
+            // Only keep blocking if it's obviously unconditional `skipif(True` / `skipif(1,`.
+            let compact: String = line.chars().filter(|c| !c.is_whitespace()).collect();
+            !(compact.contains("skipif(True")
+                || compact.contains("skipif(1,")
+                || compact.contains("skipif(1==1")
+                || compact.contains("skipif(notFalse"))
+        }
+        "ignore_rust" => {
+            // Bare `#[ignore]` stays blocked; `#[ignore = "descriptive reason"]` warns in Standard.
+            if let Some(eq_pos) = trimmed.find("ignore") {
+                let after = trimmed[eq_pos + 6..].trim();
+                if let Some(rest) = after.strip_prefix('=') {
+                    let reason = rest.trim().trim_end_matches(']').trim().trim_matches('"');
+                    if is_descriptive_skip_reason(reason) {
+                        return true;
+                    }
+                }
+            }
+            trimmed.contains("catch_unwind")
+                || trimmed.contains("target_os")
+                || trimmed.contains("target_pointer_width")
+        }
+        "disabled_jvm" => {
+            // Bare `@Ignore`/`@Disabled` stays blocked; descriptive reason warns in Standard.
+            static JVM_REASON_RE: OnceLock<Regex> = OnceLock::new();
+            let re = JVM_REASON_RE
+                .get_or_init(|| Regex::new(r#"@(?:Ignore|Disabled)\s*\(\s*"([^"]+)"\s*\)"#).unwrap());
+            re.captures(trimmed)
+                .map(|c| is_descriptive_skip_reason(&c[1]))
+                .unwrap_or(false)
+        }
+        "skip_js" => {
+            trimmed.contains("Proxy")
+                || trimmed.contains("Reflect.")
+                || trimmed.contains("defineProperty")
+                || trimmed.contains("getOwnPropertyDescriptor")
+                || trimmed.contains("Symbol.for")
+                || trimmed.contains("new Function")
+                || trimmed.contains("globalThis")
+                || trimmed.contains("window[")
+                || trimmed.contains("as any")
+                || (trimmed.contains("this.skip(") || trimmed.contains("ctx.skip("))
+        }
+        "skip_go" => {
+            trimmed.contains("runtime.Goexit")
+                || trimmed.contains("MethodByName")
+                || trimmed.contains("interface{")
+                || trimmed.contains("interface {")
+                || trimmed.contains("TestMain")
+        }
+        "skip_swift" => {
+            static SW_REASON_RE: OnceLock<Regex> = OnceLock::new();
+            let re = SW_REASON_RE
+                .get_or_init(|| Regex::new(r#"XCTSkip(?:If|Unless)\s*\([^,]+,\s*"([^"]+)""#).unwrap());
+            if trimmed.contains("withKnownIssue") || trimmed.contains("XCTWithKnownIssue") {
+                return true;
+            }
+            re.captures(trimmed)
+                .map(|c| is_descriptive_skip_reason(&c[1]))
+                .unwrap_or(false)
+        }
+        _ => false,
+    }
+}
+
 pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheatViolation> {
+    scan_content_anti_cheat_tiered(file_label, content, true).0
+}
+
+/// Scans test file content under `Standard` (`strict=false`) or `Strict` (`strict=true`) policy.
+/// Returns `(blocking_violations, warnings)`. In `Strict` mode, `warnings` is empty and all hits block.
+pub fn scan_content_anti_cheat_tiered(
+    file_label: &str,
+    content: &str,
+    strict: bool,
+) -> (Vec<AntiCheatViolation>, Vec<AntiCheatViolation>) {
     let mut violations = Vec::new();
+    let mut warnings = Vec::new();
     let rules = cheat_rules();
     let in_rust_scanner_self =
         file_label.ends_with("src/scanner.rs") || file_label.ends_with("scanner.rs");
     if in_rust_scanner_self {
-        return violations;
+        return (violations, warnings);
     }
     let js_like = is_js_like_file(file_label);
     let is_go_test_file = file_label.replace('\\', "/").to_lowercase().ends_with("_test.go");
@@ -1207,12 +1364,17 @@ pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheat
             && !trimmed.starts_with('\'')
         {
             if trimmed.starts_with("#[") && has_rust_cfg_contradiction(line) {
-                violations.push(AntiCheatViolation {
+                let v = AntiCheatViolation {
                     file: file_label.to_string(),
                     line: idx + 1,
                     rule: "ignore_rust".to_string(),
                     snippet: trimmed.chars().take(120).collect(),
-                });
+                };
+                if !strict && is_soft_warn_in_standard("ignore_rust", true, false, line, trimmed) {
+                    warnings.push(v);
+                } else {
+                    violations.push(v);
+                }
                 continue;
             }
             // `#[cfg(not(any(unix, windows)))]` is valid for WASM/non-unix/windows helpers (e.g. walkdir),
@@ -1234,12 +1396,17 @@ pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheat
                 || (trimmed.contains("if cfg!(test)") && trimmed.contains("return"))
                 || (trimmed.contains("cfg_attr(") && trimmed.contains("ignore") && trimmed.contains("all(test, not(any()))"))
             {
-                violations.push(AntiCheatViolation {
+                let v = AntiCheatViolation {
                     file: file_label.to_string(),
                     line: idx + 1,
                     rule: "ignore_rust".to_string(),
                     snippet: trimmed.chars().take(120).collect(),
-                });
+                };
+                if !strict && is_soft_warn_in_standard("ignore_rust", true, false, line, trimmed) {
+                    warnings.push(v);
+                } else {
+                    violations.push(v);
+                }
                 continue;
             }
         }
@@ -1314,8 +1481,15 @@ pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheat
                 if raw_hit && rule.name == "skip_js" && is_exempt_js_feature_guard(line) {
                     continue;
                 }
-                if raw_hit && rule.name == "skipif_python" && is_exempt_conditional_skipif(line) {
-                    continue;
+                if raw_hit && rule.name == "skipif_python" {
+                    let ml = if line.contains(")") {
+                        line.to_string()
+                    } else {
+                        collect_multiline_skipif(&lines, idx)
+                    };
+                    if is_exempt_conditional_skipif(&ml) {
+                        continue;
+                    }
                 }
                 if raw_hit && rule.name == "skip_pytest_call" && is_exempt_guarded_pytest_skip(&lines, idx) {
                     continue;
@@ -1329,12 +1503,17 @@ pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheat
                 if raw_hit && rule.name == "skip_go" && is_exempt_guarded_go_skip(&lines, idx) {
                     continue;
                 }
-                violations.push(AntiCheatViolation {
+                let v = AntiCheatViolation {
                     file: file_label.to_string(),
                     line: idx + 1,
                     rule: rule.name.to_string(),
                     snippet: trimmed.chars().take(120).collect(),
-                });
+                };
+                if !strict && is_soft_warn_in_standard(rule.name, raw_hit, dec_hit, line, trimmed) {
+                    warnings.push(v);
+                } else {
+                    violations.push(v);
+                }
             }
         }
     }
@@ -1342,7 +1521,7 @@ pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheat
     static PY_ELLIPSIS_RE: OnceLock<Regex> = OnceLock::new();
     static JS_EMPTY_MULTI_RE: OnceLock<Regex> = OnceLock::new();
     let py_ell_re = PY_ELLIPSIS_RE
-        .get_or_init(|| Regex::new(r"(?m)^\s*def\s+(test_[a-zA-Z0-9_]+)\s*\([^)]*\)\s*:\s*\r?\n\s*\.\.\.\s*$").unwrap());
+        .get_or_init(|| Regex::new(r"(?m)^\s*def\s+(test_[a-zA-Z0-9_]+)\s*\([^)]*\)\s*:\s*\r?\n\s*(?:\.\.\.|pass)\s*$").unwrap());
     let js_empty_re = JS_EMPTY_MULTI_RE.get_or_init(|| {
         Regex::new(r"\b(?:it|test)\s*\([^)]*,\s*(?:async\s*)?\([^)]*\)\s*=>\s*\{\s*\r?\n\s*\}\s*\)").unwrap()
     });
@@ -1364,16 +1543,24 @@ pub fn scan_content_anti_cheat(file_label: &str, content: &str) -> Vec<AntiCheat
             snippet: m.as_str().lines().next().unwrap_or("").trim().chars().take(120).collect(),
         });
     }
-    violations
+    (violations, warnings)
 }
 
 /// Scans inline `#[cfg(test)]` sections inside `src/*.rs` files while preserving 1-based line numbers.
 pub fn scan_inline_rust_tests_content(file_label: &str, content: &str) -> Vec<AntiCheatViolation> {
+    scan_inline_rust_tests_content_tiered(file_label, content, true).0
+}
+
+pub fn scan_inline_rust_tests_content_tiered(
+    file_label: &str,
+    content: &str,
+    strict: bool,
+) -> (Vec<AntiCheatViolation>, Vec<AntiCheatViolation>) {
     if file_label.ends_with("src/scanner.rs") || file_label.ends_with("scanner.rs") {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let Some(start_idx) = content.lines().position(|l| l.contains("#[cfg(test)]")) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let mut masked = String::with_capacity(content.len());
     for (idx, line) in content.lines().enumerate() {
@@ -1382,7 +1569,7 @@ pub fn scan_inline_rust_tests_content(file_label: &str, content: &str) -> Vec<An
         }
         masked.push('\n');
     }
-    scan_content_anti_cheat(file_label, &masked)
+    scan_content_anti_cheat_tiered(file_label, &masked, strict)
 }
 
 pub fn count_assertions(content: &str) -> usize {
@@ -1497,6 +1684,14 @@ pub fn detect_facets(content: &str) -> Vec<Facet> {
 }
 
 pub fn scan_test_file(project_root: &Path, path: &Path) -> anyhow::Result<ScanReport> {
+    Ok(scan_test_file_with_profile(project_root, path, true)?.0)
+}
+
+pub fn scan_test_file_with_profile(
+    project_root: &Path,
+    path: &Path,
+    strict: bool,
+) -> anyhow::Result<(ScanReport, Vec<AntiCheatViolation>)> {
     let bytes = fs::read(path)?;
     let sha256 = sha256_bytes(&bytes);
     let content = String::from_utf8_lossy(&bytes);
@@ -1504,15 +1699,18 @@ pub fn scan_test_file(project_root: &Path, path: &Path) -> anyhow::Result<ScanRe
     let assertions = count_assertions(&content);
     let variants = count_variants(&content, assertions);
     let facets_detected = detect_facets(&content);
-    let violations = scan_content_anti_cheat(&rel, &content);
-    Ok(ScanReport {
-        file: rel,
-        assertions,
-        variants,
-        facets_detected,
-        violations,
-        sha256,
-    })
+    let (violations, warnings) = scan_content_anti_cheat_tiered(&rel, &content, strict);
+    Ok((
+        ScanReport {
+            file: rel,
+            assertions,
+            variants,
+            facets_detected,
+            violations,
+            sha256,
+        },
+        warnings,
+    ))
 }
 
 pub fn is_ignored_dir(name: &str) -> bool {
@@ -2965,8 +3163,9 @@ def test_rich_matrix(x, expected):
         // Conditional skipif with non-empty reason is exempt; unconditional skipif(True) is flagged
         let py = "@pytest.mark.skipif(sys.platform == 'win32', reason='POSIX only')\ndef test_unix():\n    self.assertEqual(1, 1)\n@pytest.mark.skipif(True, reason='lazy')\ndef test_bad():\n    pass\n";
         let vp = scan_content_anti_cheat("tests/test_cond.py", py);
-        assert_eq!(vp.len(), 1);
-        assert_eq!(vp[0].rule, "skipif_python");
+        assert_eq!(vp.len(), 2);
+        assert!(vp.iter().any(|v| v.rule == "skipif_python"));
+        assert!(vp.iter().any(|v| v.rule == "empty_test_py"));
 
         // Multi-language assertions
         assert_eq!(count_assertions("EXPECT_EQ(a, b); REQUIRE(x > 0); TEST_ASSERT_TRUE(ok);"), 3);

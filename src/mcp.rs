@@ -18,8 +18,8 @@ use crate::runner::{
 };
 use crate::scanner::{
     analyze_mock_coverage, detect_domain, detect_project_profile, discover_test_files,
-    find_unlocked_test_files, infer_scope, is_ignored_dir, scan_inline_rust_tests_content,
-    scan_test_file,
+    find_unlocked_test_files, infer_scope, is_ignored_dir, scan_inline_rust_tests_content_tiered,
+    scan_test_file_with_profile,
 };
 use crate::storage::{
     append_archive_case, append_audit, clear_checkpoint, lab_exists, load_checkpoint,
@@ -140,7 +140,8 @@ pub fn tool_definitions() -> Value {
                     "path": { "type": "string", "description": "Project root path (default: cwd)" },
                     "domain": { "type": "string", "description": "Domain id (web-app, python-core, quant-trading, mobile-android, mobile-ios, embedded-gateway, generic-cli, ai-agent-llm, data-ml, backend-api, desktop-windows, game-dev, 3d-cad-blender, fintech-accounting, healthcare-clinical, devops-infra, cybersecurity, robotics-control, legal-contracts, ecommerce-logistics, edtech-lms, tax-audit, insurance-claims, agri-manufacturing, biotech-pharma, media-content, or custom)" },
                     "brownfield": { "type": "boolean", "description": "If true, snapshots existing tests as baseline without rejecting legacy shallow tests" },
-                    "mode": { "type": "string", "enum": ["enforce", "ask", "warn", "shadow"] }
+                    "mode": { "type": "string", "enum": ["enforce", "ask", "warn", "shadow"] },
+                    "strict_anti_cheat": { "type": "boolean", "description": "If true, enables Strict paranoid anti-cheat mode (blocks gray-zone/obfuscation patterns). Default false (Standard low-FP daily driver)." }
                 }
             }
         },
@@ -533,7 +534,11 @@ pub fn dispatch_tool(name: &str, args: &Value) -> Result<String> {
                 Some("shadow") => EnforcementMode::Shadow,
                 _ => EnforcementMode::Enforce,
             };
-            let res = init_lab(&root, domain, brownfield, mode)?;
+            let strict = args
+                .get("strict_anti_cheat")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let res = init_lab_with_strict(&root, domain, brownfield, mode, strict)?;
             Ok(serde_json::to_string(&res)?)
         }
         "lab_memory_query" => {
@@ -736,7 +741,7 @@ pub fn dispatch_tool(name: &str, args: &Value) -> Result<String> {
                 );
             }
             let abs = resolve_path(&root, file_arg);
-            let scan = scan_test_file(&root, &abs)?;
+            let (scan, _) = scan_test_file_with_profile(&root, &abs, manifest.strict_anti_cheat)?;
             if let Err(errs) = validate_new_case(&manifest.ratchet, &declared_facets, &scan, false) {
                 bail!("CASE_REJECTED: {}", errs.join(" | "));
             }
@@ -917,7 +922,7 @@ pub fn dispatch_tool(name: &str, args: &Value) -> Result<String> {
             }
 
             let abs = resolve_path(&root, new_file);
-            let scan = scan_test_file(&root, &abs)?;
+            let (scan, _) = scan_test_file_with_profile(&root, &abs, manifest.strict_anti_cheat)?;
             let replacement_passed = verify_replacement_execution(&root, &manifest, &scan.file)?;
             let decision = validate_supersede(
                 &manifest.ratchet,
@@ -2143,6 +2148,16 @@ pub fn init_lab(
     brownfield: bool,
     mode: EnforcementMode,
 ) -> Result<Value> {
+    init_lab_with_strict(project_root, domain_override, brownfield, mode, false)
+}
+
+pub fn init_lab_with_strict(
+    project_root: &Path,
+    domain_override: Option<&str>,
+    brownfield: bool,
+    mode: EnforcementMode,
+    strict_anti_cheat: bool,
+) -> Result<Value> {
     let prev_domain = load_manifest(project_root).ok().map(|m| m.domain);
     let profile = detect_project_profile(project_root);
     let domain = domain_override
@@ -2163,7 +2178,7 @@ pub fn init_lab(
     // Baseline snapshot for existing tests in brownfield projects (or any already present tests).
     let existing_tests = discover_test_files(project_root);
     for (i, tf) in existing_tests.iter().enumerate() {
-        if let Ok(scan) = scan_test_file(project_root, tf) {
+        if let Ok((scan, _)) = scan_test_file_with_profile(project_root, tf, strict_anti_cheat) {
             if scan.violations.is_empty() && scan.assertions > 0 {
                 let id = format!("baseline_{:03}", i + 1);
                 if !registry.cases.iter().any(|c| c.file == scan.file) {
@@ -2272,6 +2287,7 @@ pub fn init_lab(
         profile: profile.clone(),
         commands,
         ratchet: floor.clone(),
+        strict_anti_cheat,
     };
 
     save_manifest(project_root, &manifest)?;
@@ -2306,10 +2322,13 @@ pub fn init_lab(
 }
 
 pub fn audit_integrity(project_root: &Path) -> Result<Value> {
+    let manifest_opt = load_manifest(project_root).ok();
+    let strict = manifest_opt.as_ref().map(|m| m.strict_anti_cheat).unwrap_or(false);
     let registry = load_registry(project_root)?;
     let mut hash_mismatches = Vec::new();
     let mut missing_files = Vec::new();
     let mut anti_cheat_violations = Vec::new();
+    let mut standard_warns = Vec::new();
 
     for c in registry.cases.iter().filter(|c| c.status == CaseStatus::Locked) {
         let p = project_root.join(&c.file);
@@ -2317,7 +2336,7 @@ pub fn audit_integrity(project_root: &Path) -> Result<Value> {
             missing_files.push(json!({ "case_id": c.id, "file": c.file }));
             continue;
         }
-        if let Ok(scan) = scan_test_file(project_root, &p) {
+        if let Ok((scan, warns)) = scan_test_file_with_profile(project_root, &p, strict) {
             if scan.sha256 != c.sha256 {
                 hash_mismatches.push(json!({
                     "case_id": c.id,
@@ -2329,15 +2348,23 @@ pub fn audit_integrity(project_root: &Path) -> Result<Value> {
             for v in scan.violations {
                 anti_cheat_violations.push(v);
             }
+            for w in warns {
+                standard_warns.push(w);
+            }
         }
     }
 
     for tf in discover_test_files(project_root) {
         let rel = normalize_rel_path(project_root, &tf);
-        if let Ok(scan) = scan_test_file(project_root, &tf) {
+        if let Ok((scan, warns)) = scan_test_file_with_profile(project_root, &tf, strict) {
             for v in scan.violations {
                 if !anti_cheat_violations.iter().any(|x| x.file == rel && x.line == v.line && x.rule == v.rule) {
                     anti_cheat_violations.push(v);
+                }
+            }
+            for w in warns {
+                if !standard_warns.iter().any(|x| x.file == rel && x.line == w.line && x.rule == w.rule) {
+                    standard_warns.push(w);
                 }
             }
         }
@@ -2361,9 +2388,15 @@ pub fn audit_integrity(project_root: &Path) -> Result<Value> {
             if p.extension().and_then(|s| s.to_str()).map(|e| e.eq_ignore_ascii_case("rs")).unwrap_or(false) {
                 let rel = normalize_rel_path(project_root, p);
                 if let Ok(content) = fs::read_to_string(p) {
-                    for v in scan_inline_rust_tests_content(&rel, &content) {
+                    let (viols, warns) = scan_inline_rust_tests_content_tiered(&rel, &content, strict);
+                    for v in viols {
                         if !anti_cheat_violations.iter().any(|x| x.file == rel && x.line == v.line && x.rule == v.rule) {
                             anti_cheat_violations.push(v);
+                        }
+                    }
+                    for w in warns {
+                        if !standard_warns.iter().any(|x| x.file == rel && x.line == w.line && x.rule == w.rule) {
+                            standard_warns.push(w);
                         }
                     }
                 }
@@ -2372,9 +2405,9 @@ pub fn audit_integrity(project_root: &Path) -> Result<Value> {
     }
 
     let unlocked_test_files = find_unlocked_test_files(project_root, &registry);
-    let domain = load_manifest(project_root)
+    let domain = manifest_opt
         .map(|m| m.domain)
-        .unwrap_or_else(|_| "generic-cli".to_string());
+        .unwrap_or_else(|| "generic-cli".to_string());
     let mut st = load_state(project_root);
     let before_dirty = st.dirty_code_edits.len();
     st.dirty_code_edits
@@ -2408,6 +2441,12 @@ pub fn audit_integrity(project_root: &Path) -> Result<Value> {
             preview.join(", ")
         ));
     }
+    for w in standard_warns.iter().take(10) {
+        warnings.push(format!(
+            "STANDARD_WARN: {} ({} at line {}): {}",
+            w.file, w.rule, w.line, w.snippet
+        ));
+    }
     if let Some(w) = &mock_coverage.warning {
         warnings.push(w.clone());
     }
@@ -2415,6 +2454,7 @@ pub fn audit_integrity(project_root: &Path) -> Result<Value> {
     let ok = hash_mismatches.is_empty() && missing_files.is_empty() && anti_cheat_violations.is_empty();
     Ok(json!({
         "status": if ok { "CLEAN" } else { "VIOLATION" },
+        "anti_cheat_profile": if strict { "strict" } else { "standard" },
         "locked_cases": registry.cases.iter().filter(|c| c.status == CaseStatus::Locked).count(),
         "unlocked_count": unlocked_test_files.len(),
         "unlocked_test_files": unlocked_test_files,
@@ -2422,6 +2462,7 @@ pub fn audit_integrity(project_root: &Path) -> Result<Value> {
         "hash_mismatches": hash_mismatches,
         "missing_files": missing_files,
         "anti_cheat_violations": anti_cheat_violations,
+        "anti_cheat_warnings": standard_warns,
         "mock_coverage": mock_coverage,
         "warnings": warnings
     }))

@@ -151,6 +151,8 @@ pub struct LabManifest {
     pub profile: ProjectProfile,
     pub commands: TierCommands,
     pub ratchet: RatchetFloor,
+    #[serde(default)]
+    pub strict_anti_cheat: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
