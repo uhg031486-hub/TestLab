@@ -481,6 +481,42 @@ pub fn is_path_inside_root(project_root: &Path, target_path: &Path) -> bool {
         .all(|(r, t)| components_match(r, t))
 }
 
+/// Returns true iff `target_path` is inside `project_root` AND, for polyglot
+/// workspaces (`!manifest.workspace_modules.is_empty()`), belongs to one of the
+/// declared `workspace_modules` paths.
+pub fn is_path_in_workspace_scope(
+    project_root: &Path,
+    manifest: &LabManifest,
+    target_path: &Path,
+) -> bool {
+    if !is_path_inside_root(project_root, target_path) {
+        return false;
+    }
+    if manifest.workspace_modules.is_empty() {
+        return true;
+    }
+    let rel = normalize_rel_path(project_root, target_path).to_lowercase();
+    manifest.workspace_modules.iter().any(|wm| {
+        let mp = wm
+            .path
+            .trim()
+            .replace('\\', "/")
+            .trim_start_matches("./")
+            .trim_matches('/')
+            .to_lowercase();
+        mp == "." || (!mp.is_empty() && (rel == mp || rel.starts_with(&format!("{mp}/"))))
+    })
+}
+
+/// Compares two directory paths with canonicalization and Windows case-insensitivity.
+pub fn paths_equal(a: &Path, b: &Path) -> bool {
+    let na = resolve_canonicalish(a);
+    let nb = resolve_canonicalish(b);
+    let ac: Vec<Component<'_>> = na.components().collect();
+    let bc: Vec<Component<'_>> = nb.components().collect();
+    ac.len() == bc.len() && ac.iter().zip(bc.iter()).all(|(x, y)| components_match(x, y))
+}
+
 pub fn normalize_rel_path(project_root: &Path, path: &Path) -> String {
     if let Ok(rel) = path.strip_prefix(project_root) {
         return rel.to_string_lossy().replace('\\', "/");

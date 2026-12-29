@@ -2751,14 +2751,20 @@ pub fn audit_integrity(project_root: &Path) -> Result<Value> {
     });
 
     let domain = manifest_opt
-        .map(|m| m.domain)
+        .as_ref()
+        .map(|m| m.domain.clone())
         .unwrap_or_else(|| "generic-cli".to_string());
     let mut st = load_state(project_root);
     let before_dirty = st.dirty_code_edits.len();
-    st.dirty_code_edits
-        .retain(|entry| crate::storage::is_path_inside_root(project_root, Path::new(entry)));
+    st.dirty_code_edits.retain(|entry| match &manifest_opt {
+        Some(m) => crate::storage::is_path_in_workspace_scope(project_root, m, Path::new(entry)),
+        None => crate::storage::is_path_inside_root(project_root, Path::new(entry)),
+    });
     let pruned_stale_dirty_edits = before_dirty.saturating_sub(st.dirty_code_edits.len());
     if pruned_stale_dirty_edits > 0 {
+        if st.dirty_code_edits.is_empty() && st.last_run_passed != Some(false) {
+            st.last_edit_at = None;
+        }
         let _ = save_state(project_root, &st);
     }
     let oracle_fresh = st.last_oracle_passed == Some(true)

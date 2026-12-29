@@ -773,6 +773,7 @@ fn execute_workspace_run(
     let mut failures: Vec<RunFailure> = Vec::new();
     let mut combined = String::new();
     let mut executed = 0usize;
+    let mut executed_mod_paths: Vec<String> = Vec::new();
     let mut skipped_unconfigured = Vec::new();
 
     for wm in selected {
@@ -795,6 +796,14 @@ fn execute_workspace_run(
             continue;
         }
         executed += 1;
+        executed_mod_paths.push(
+            wm.path
+                .trim()
+                .replace('\\', "/")
+                .trim_start_matches("./")
+                .trim_matches('/')
+                .to_lowercase(),
+        );
         let cmd = resolve_python_pytest_cmd(&mod_dir, raw_cmd);
         let mut env_vars = vec![("TESTLAB_TIER", tier_key.clone())];
         if (mod_dir.join("pyproject.toml").is_file() || mod_dir.join("src").is_dir())
@@ -876,7 +885,20 @@ fn execute_workspace_run(
     state.total_runs = state.total_runs.saturating_add(1);
     state.last_run_at = Some(Utc::now());
     state.last_run_passed = Some(ok);
+    state.last_run_tier = Some(tier);
     state.last_variants_executed = total_variants;
+    if ok {
+        if module_filter.is_none() {
+            state.dirty_code_edits.clear();
+        } else {
+            state.dirty_code_edits.retain(|entry| {
+                let norm = entry.trim().replace('\\', "/").trim_start_matches("./").to_lowercase();
+                !executed_mod_paths
+                    .iter()
+                    .any(|mp| mp == "." || (!mp.is_empty() && (norm == *mp || norm.starts_with(&format!("{mp}/")))))
+            });
+        }
+    }
     let _ = save_state(project_root, &state);
     let _ = append_audit(
         project_root,

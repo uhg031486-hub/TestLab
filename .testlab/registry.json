@@ -511,30 +511,6 @@
       "glossary_terms": []
     },
     {
-      "id": "auto_integration_polyglot_workspace_1",
-      "file": "tests/integration_polyglot_workspace.rs",
-      "module_scope": "*",
-      "kind": "contract",
-      "status": "LOCKED",
-      "sha256": "d23df789e19df76fb3912e94d23bc75b0076f9afe2ca897653ae278ee8c89c35",
-      "facets": [
-        "happy",
-        "negative",
-        "domain_hazard",
-        "invariant"
-      ],
-      "variant_count": 20,
-      "assertion_count": 20,
-      "summary": "Auto-locked passing test file on lab_run",
-      "registered_at": "2026-12-29T10:53:40.274378900Z",
-      "locked_at": "2026-12-29T10:53:40.274379200Z",
-      "superseded_by": null,
-      "supersede_reason": null,
-      "requirement_ids": [],
-      "entity_family": null,
-      "glossary_terms": []
-    },
-    {
       "id": "auto_integration_peer_audit_fixes_1",
       "file": "tests/integration_peer_audit_fixes.rs",
       "module_scope": "*",
@@ -627,6 +603,32 @@
       "summary": "Validates MCP stdio listing and dispatch across all 21 tools plus tamper hooks.",
       "registered_at": "2026-12-29T11:47:26.805326800Z",
       "locked_at": "2026-12-29T11:47:26.805327Z",
+      "superseded_by": null,
+      "supersede_reason": null,
+      "requirement_ids": [],
+      "entity_family": null,
+      "glossary_terms": []
+    },
+    {
+      "id": "polyglot_ci_portable_v190",
+      "file": "tests/integration_polyglot_workspace.rs",
+      "module_scope": "",
+      "kind": "contract",
+      "status": "LOCKED",
+      "sha256": "f93f92a39d148148726ee70707dc2518ec64a63e63504e8d73dff09982690fe7",
+      "facets": [
+        "happy",
+        "boundary",
+        "negative",
+        "state_order",
+        "domain_hazard",
+        "invariant"
+      ],
+      "variant_count": 38,
+      "assertion_count": 38,
+      "summary": "Validates polyglot workspace init, scoped audit, entity family scoping, non-hijack hook routing, sibling dirty_code_edits isolation, self-healing, and CI-portable node:test module.",
+      "registered_at": "2026-12-29T12:25:00.918494600Z",
+      "locked_at": "2026-12-29T12:25:00.918494800Z",
       "superseded_by": null,
       "supersede_reason": null,
       "requirement_ids": [],

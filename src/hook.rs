@@ -4,9 +4,9 @@ use crate::scanner::{
     scan_inline_rust_tests_content_tiered,
 };
 use crate::storage::{
-    is_path_inside_root, lab_exists, load_checkpoint, load_entity_families, load_glossary,
-    load_manifest, load_registry, load_requirements, load_rubric, load_state, normalize_rel_path,
-    save_state,
+    is_path_in_workspace_scope, is_path_inside_root, lab_exists, load_checkpoint,
+    load_entity_families, load_glossary, load_manifest, load_registry, load_requirements,
+    load_rubric, load_state, normalize_rel_path, paths_equal, save_state,
 };
 use chrono::Utc;
 use regex::Regex;
@@ -411,19 +411,39 @@ fn handle_pre_tool(host: HostFormat, cwd: &Path, payload: &Value) -> (String, i3
 
     if is_write_tool {
         let targets = extract_target_paths_and_content(&args);
-        let mut registry_opt = None;
+        let mut registries: std::collections::HashMap<PathBuf, crate::models::Registry> =
+            std::collections::HashMap::new();
 
         for (raw_path, new_content) in &targets {
             let p = Path::new(raw_path);
-            let inside_repo = is_path_inside_root(&root, p);
-            let rel = normalize_rel_path(&root, p);
+            let abs_p = if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                root.join(p)
+            };
+
+            // Route writes targeting a sibling/nested repo with its own `.testlab/` to that repo
+            // instead of polluting the parent polyglot workspace's `.testlab/state.json`.
+            let owned_sub: Option<(PathBuf, crate::models::LabManifest)> = abs_p
+                .parent()
+                .and_then(find_lab_root)
+                .filter(|sub| !paths_equal(sub, &root))
+                .and_then(|sub| load_manifest(&sub).ok().map(|m| (sub, m)));
+            let (eff_root, eff_manifest) = match &owned_sub {
+                Some((sub, m)) => (sub.as_path(), m),
+                None => (root.as_path(), &manifest),
+            };
+            let eff_mode = eff_manifest.mode;
+
+            let inside_repo = is_path_inside_root(eff_root, &abs_p);
+            let rel = normalize_rel_path(eff_root, &abs_p);
             let norm = rel.to_lowercase();
 
             // 1. Protect core TestLab state files from direct agent tampering (in-repo only).
             if inside_repo && is_protected_lab_file(&norm) {
                 return enforce_decision(
                     host,
-                    mode,
+                    eff_mode,
                     &format!(
                         "TestLab BLOCKED direct edit to protected lab file '{norm}'. Use TestLab MCP tools (lab_register_case, lab_run, lab_supersede_case, lab_save_domain_rubric) instead."
                     ),
@@ -435,23 +455,33 @@ fn handle_pre_tool(host: HostFormat, cwd: &Path, payload: &Value) -> (String, i3
                 continue;
             }
 
-            // 2. Lazy-load registry only once an in-repo non-protected path is actually checked.
-            let registry = registry_opt.get_or_insert_with(|| load_registry(&root).unwrap_or_default());
+            // In polyglot workspaces, skip files outside declared workspace_modules so unrelated
+            // sibling projects never pollute the parent workspace's dirty_code_edits.
+            if !eff_manifest.workspace_modules.is_empty()
+                && !is_path_in_workspace_scope(eff_root, eff_manifest, &abs_p)
+            {
+                continue;
+            }
+
+            // 2. Lazy-load registry only once an in-scope non-protected path is actually checked.
+            let registry = registries
+                .entry(eff_root.to_path_buf())
+                .or_insert_with(|| load_registry(eff_root).unwrap_or_default());
             let locked_case = registry
                 .cases
                 .iter()
                 .find(|c| c.status == CaseStatus::Locked && c.file.eq_ignore_ascii_case(&rel));
 
             if let Some(content) = new_content {
-                let strict = manifest.strict_anti_cheat;
+                let strict = eff_manifest.strict_anti_cheat;
                 let mut warn_notes: Vec<String> = Vec::new();
-                if is_test_file(p) || locked_case.is_some() {
+                if is_test_file(&abs_p) || locked_case.is_some() {
                     let (violations, warns) = scan_content_anti_cheat_tiered(&rel, content, strict);
                     if !violations.is_empty() {
                         let v = &violations[0];
                         return enforce_decision(
                             host,
-                            mode,
+                            eff_mode,
                             &format!(
                                 "TestLab ANTI_CHEAT blocked '{}' ({} at line {}): {}",
                                 rel, v.rule, v.line, v.snippet
@@ -464,7 +494,11 @@ fn handle_pre_tool(host: HostFormat, cwd: &Path, payload: &Value) -> (String, i3
                             rel, w.rule, w.line, w.snippet
                         ));
                     }
-                } else if p.extension().and_then(|s| s.to_str()).map(|e| e.eq_ignore_ascii_case("rs")).unwrap_or(false)
+                } else if abs_p
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .map(|e| e.eq_ignore_ascii_case("rs"))
+                    .unwrap_or(false)
                     && content.contains("#[cfg(test)]")
                 {
                     let (violations, warns) =
@@ -473,7 +507,7 @@ fn handle_pre_tool(host: HostFormat, cwd: &Path, payload: &Value) -> (String, i3
                         let v = &violations[0];
                         return enforce_decision(
                             host,
-                            mode,
+                            eff_mode,
                             &format!(
                                 "TestLab ANTI_CHEAT blocked inline #[cfg(test)] in '{}' ({} at line {}): {}",
                                 rel, v.rule, v.line, v.snippet
@@ -489,14 +523,19 @@ fn handle_pre_tool(host: HostFormat, cwd: &Path, payload: &Value) -> (String, i3
                 }
                 if !warn_notes.is_empty() && locked_case.is_none() {
                     // Track dirty source edits if applicable, then allow with non-blocking [WARN].
-                    let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
-                    if is_source_ext(&ext) && !is_test_file(p) && !norm.starts_with(".testlab/") {
-                        let mut state = load_state(&root);
+                    let ext = abs_p
+                        .extension()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("")
+                        .to_lowercase();
+                    if is_source_ext(&ext) && !is_test_file(&abs_p) && !norm.starts_with(".testlab/")
+                    {
+                        let mut state = load_state(eff_root);
                         if !state.dirty_code_edits.contains(&rel) {
                             state.dirty_code_edits.push(rel);
                         }
                         state.last_edit_at = Some(Utc::now());
-                        let _ = save_state(&root, &state);
+                        let _ = save_state(eff_root, &state);
                     }
                     return enforce_decision(host, EnforcementMode::Warn, &warn_notes[0]);
                 }
@@ -505,7 +544,7 @@ fn handle_pre_tool(host: HostFormat, cwd: &Path, payload: &Value) -> (String, i3
             if let Some(case) = locked_case {
                 return enforce_decision(
                     host,
-                    mode,
+                    eff_mode,
                     &format!(
                         "TestLab LOCKED test '{}' (case_id={}). Direct edits are denied to prevent regression/cheating. Use MCP tool 'lab_supersede_case' with a stronger passing replacement.",
                         rel, case.id
@@ -514,14 +553,18 @@ fn handle_pre_tool(host: HostFormat, cwd: &Path, payload: &Value) -> (String, i3
             }
 
             // 3. Track dirty source code edits for PostInvocation enforcement.
-            let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
-            if is_source_ext(&ext) && !is_test_file(p) && !norm.starts_with(".testlab/") {
-                let mut state = load_state(&root);
+            let ext = abs_p
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+            if is_source_ext(&ext) && !is_test_file(&abs_p) && !norm.starts_with(".testlab/") {
+                let mut state = load_state(eff_root);
                 if !state.dirty_code_edits.contains(&rel) {
                     state.dirty_code_edits.push(rel);
                 }
                 state.last_edit_at = Some(Utc::now());
-                let _ = save_state(&root, &state);
+                let _ = save_state(eff_root, &state);
             }
         }
     }
@@ -541,12 +584,15 @@ fn handle_post_invoke(host: HostFormat, cwd: &Path, _payload: &Value) -> (String
     }
 
     let mut state = load_state(&root);
-    // Self-healing cleanup: prune any stale out-of-repo scratch paths saved by older versions.
+    // Self-healing cleanup: prune any stale out-of-repo or out-of-scope workspace paths.
     let before_len = state.dirty_code_edits.len();
     state
         .dirty_code_edits
-        .retain(|entry| is_path_inside_root(&root, Path::new(entry)));
+        .retain(|entry| is_path_in_workspace_scope(&root, &manifest, Path::new(entry)));
     if state.dirty_code_edits.len() != before_len {
+        if state.dirty_code_edits.is_empty() && state.last_run_passed != Some(false) {
+            state.last_edit_at = None;
+        }
         let _ = save_state(&root, &state);
     }
     if state.dirty_code_edits.is_empty() {
@@ -725,6 +771,7 @@ fn extract_target_paths_and_content(args: &Value) -> Vec<(String, Option<String>
 fn is_protected_lab_file(norm_lower: &str) -> bool {
     norm_lower.ends_with(".testlab/registry.json")
         || norm_lower.ends_with(".testlab/lab.manifest.json")
+        || norm_lower.ends_with(".testlab/state.json")
         || norm_lower.ends_with(".testlab/audit.log")
         || norm_lower.ends_with(".testlab/archive.jsonl")
         || norm_lower.ends_with(".testlab/glossary.json")
@@ -837,6 +884,8 @@ fn check_command_tamper_single(cmd: &str) -> Option<String> {
         ".testlab\\registry.json",
         ".testlab/lab.manifest.json",
         ".testlab\\lab.manifest.json",
+        ".testlab/state.json",
+        ".testlab\\state.json",
         ".testlab/audit.log",
         ".testlab\\audit.log",
         ".testlab/archive.jsonl",
@@ -857,6 +906,7 @@ fn check_command_tamper_single(cmd: &str) -> Option<String> {
     let protected_names = [
         "registry.json",
         "lab.manifest.json",
+        "state.json",
         "audit.log",
         "archive.jsonl",
         "glossary.json",
@@ -1484,12 +1534,20 @@ pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
 
 fn check_deploy_gate(root: &Path, cmd: &str) -> Option<String> {
     let matched = detect_deploy_command(cmd)?;
-    let state = load_state(root);
-    let effective_dirty: Vec<&String> = state
-        .dirty_code_edits
-        .iter()
-        .filter(|e| is_path_inside_root(root, Path::new(e)))
-        .collect();
+    let mut state = load_state(root);
+    let manifest_opt = load_manifest(root).ok();
+    let before_len = state.dirty_code_edits.len();
+    state.dirty_code_edits.retain(|e| match &manifest_opt {
+        Some(m) => is_path_in_workspace_scope(root, m, Path::new(e)),
+        None => is_path_inside_root(root, Path::new(e)),
+    });
+    if state.dirty_code_edits.len() != before_len {
+        if state.dirty_code_edits.is_empty() && state.last_run_passed != Some(false) {
+            state.last_edit_at = None;
+        }
+        let _ = save_state(root, &state);
+    }
+    let effective_dirty: Vec<&String> = state.dirty_code_edits.iter().collect();
 
     let edit_newer_than_run = match (state.last_edit_at, state.last_run_at) {
         (Some(edit_t), Some(run_t)) => edit_t > run_t,
@@ -1988,6 +2046,51 @@ mod tests {
             let (o, _) = handle_hook("pre-tool", HostFormat::Antigravity, &p);
             assert_eq!(serde_json::from_str::<Value>(&o).unwrap()["decision"], "deny", "expected deny for {cmd}");
         }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn blocks_direct_and_shell_tamper_of_state_json() {
+        let dir = setup_temp_lab("state_json_tamper");
+        let state_path = dir.join(".testlab").join("state.json");
+
+        let direct_payload = json!({
+            "hookEventName": "PreToolUse",
+            "cwd": dir.to_string_lossy(),
+            "toolCall": {
+                "name": "write_file",
+                "args": {
+                    "Path": state_path.to_string_lossy(),
+                    "Content": "{}"
+                }
+            }
+        })
+        .to_string();
+        let (out_direct, _) = handle_hook("pre-tool", HostFormat::Antigravity, &direct_payload);
+        assert_eq!(
+            serde_json::from_str::<Value>(&out_direct).unwrap()["decision"],
+            "deny",
+            "direct write to .testlab/state.json must be denied, got: {out_direct}"
+        );
+
+        let shell_payload = json!({
+            "hookEventName": "PreToolUse",
+            "cwd": dir.to_string_lossy(),
+            "toolCall": {
+                "name": "run_command",
+                "args": {
+                    "CommandLine": r#"Set-Content .testlab\state.json "{}""#
+                }
+            }
+        })
+        .to_string();
+        let (out_shell, _) = handle_hook("pre-tool", HostFormat::Antigravity, &shell_payload);
+        assert_eq!(
+            serde_json::from_str::<Value>(&out_shell).unwrap()["decision"],
+            "deny",
+            "shell overwrite of .testlab/state.json must be denied, got: {out_shell}"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

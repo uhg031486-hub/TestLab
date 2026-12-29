@@ -5,7 +5,7 @@
   "mode": "enforce",
   "brownfield": true,
   "created_at": "2026-12-26T19:56:36.369576300Z",
-  "updated_at": "2026-12-29T11:48:56.318136600Z",
+  "updated_at": "2026-12-29T12:26:43.119505500Z",
   "profile": {
     "languages": [
       "python",
@@ -16,7 +16,7 @@
       "cargo-test"
     ],
     "source_files": 26,
-    "source_loc": 23738,
+    "source_loc": 23896,
     "test_files": 26
   },
   "commands": {
@@ -31,9 +31,9 @@
     "min_facets": 5,
     "min_variants_per_case": 12,
     "min_locked_cases": 26,
-    "min_assertions_total": 659,
+    "min_assertions_total": 677,
     "min_variants_executed": 1000000,
-    "peak_passed": 141
+    "peak_passed": 143
   },
   "strict_anti_cheat": false
 }
