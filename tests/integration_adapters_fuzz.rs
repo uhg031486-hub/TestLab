@@ -52,7 +52,7 @@ impl Drop for TempLab {
 fn all_26_adapters_load_and_seed_cleanly() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let names = list_adapters(Some(manifest_dir));
-    assert_eq!(names.len(), 26, "expected 26 adapters, found: {names:?}");
+    assert_eq!(names.len(), 27, "expected 27 adapters, found: {names:?}");
 
     for domain in &names {
         let adapter = load_adapter(Some(manifest_dir), domain)

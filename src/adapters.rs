@@ -83,6 +83,7 @@ pub fn list_adapters(project_root: Option<&Path>) -> Vec<String> {
         "robotics-control",
         "tax-audit",
         "web-app",
+        "web-static",
     ] {
         names.insert(d.to_string());
     }
@@ -278,10 +279,13 @@ fn stack_commands_for_profile(
         }
     }
 
-    if !prefer_mobile_js && has_framework(profile, "cargo-test") {
+    let cargo_manifest_ok = project_root
+        .map(|root| root.join("Cargo.toml").is_file())
+        .unwrap_or(true);
+    if !prefer_mobile_js && cargo_manifest_ok && has_framework(profile, "cargo-test") {
         let cargo_has_lib = match project_root {
-            Some(root) if root.join("Cargo.toml").is_file() => has_cargo_lib(root),
-            _ => true,
+            Some(root) => has_cargo_lib(root),
+            None => true,
         };
         let fast = if cargo_has_lib {
             "cargo test --lib"
@@ -345,18 +349,33 @@ fn stack_commands_for_profile(
         });
     }
     if has_framework(profile, "vitest") {
-        let regression = if has_framework(profile, "playwright") {
+        let pkg_low = project_root
+            .and_then(|r| fs::read_to_string(r.join("package.json")).ok())
+            .map(|s| s.to_lowercase())
+            .unwrap_or_default();
+        let has_pw = has_framework(profile, "playwright")
+            && (project_root.is_none() || pkg_low.contains("playwright"));
+        let has_cy = has_framework(profile, "cypress")
+            && (project_root.is_none() || pkg_low.contains("cypress"));
+        let regression = if has_pw {
             "npx playwright test"
-        } else if has_framework(profile, "cypress") {
+        } else if has_cy {
             "npx cypress run"
         } else {
             "npx vitest run"
         };
+        let has_ts = project_root
+            .map(|r| r.join("tsconfig.json").is_file() || pkg_low.contains("\"typescript\""))
+            .unwrap_or(true);
         return Some(TierCommands {
             fast: "npx vitest run --bail 1".into(),
             regression: regression.into(),
             stress: Some("builtin".into()),
-            lint: Some("npx tsc --noEmit".into()),
+            lint: if has_ts {
+                Some("npx tsc --noEmit".into())
+            } else {
+                None
+            },
             formal: None,
         });
     }
@@ -516,6 +535,7 @@ fn stack_commands_for_profile(
 }
 
 fn is_compatible_command(
+    project_root: Option<&Path>,
     adapter_cmd: &str,
     stack_fast: &str,
     stack_eco: &str,
@@ -536,18 +556,52 @@ fn is_compatible_command(
         if low.contains("jest") && !has_framework(profile, "jest") {
             return false;
         }
-        if low.contains("playwright")
-            && !has_framework(profile, "playwright")
-            && (has_framework(profile, "cypress") || has_framework(profile, "node-test"))
-        {
-            return false;
+        if low.contains("playwright") {
+            if let Some(r) = project_root {
+                let pkg_has_pw = fs::read_to_string(r.join("package.json"))
+                    .map(|s| s.to_lowercase().contains("playwright"))
+                    .unwrap_or(false);
+                if !has_framework(profile, "playwright") || !pkg_has_pw {
+                    return false;
+                }
+            } else if !has_framework(profile, "playwright")
+                && (has_framework(profile, "cypress") || has_framework(profile, "node-test"))
+            {
+                return false;
+            }
         }
     }
     true
 }
 
-fn is_compatible_lint(adapter_lint: &str, stack_eco: &str, profile: &ProjectProfile) -> bool {
+fn is_compatible_lint(
+    project_root: Option<&Path>,
+    adapter_lint: &str,
+    stack_eco: &str,
+    profile: &ProjectProfile,
+) -> bool {
     let lint_eco = command_ecosystem(adapter_lint);
+    if lint_eco == "js" {
+        if let Some(root) = project_root {
+            let pkg_low = fs::read_to_string(root.join("package.json"))
+                .map(|s| s.to_lowercase())
+                .unwrap_or_default();
+            let low = adapter_lint.to_lowercase();
+            if low.contains("tsc")
+                && !root.join("tsconfig.json").is_file()
+                && !pkg_low.contains("\"typescript\"")
+            {
+                return false;
+            }
+            if low.contains("eslint") && !pkg_low.contains("\"eslint\"") {
+                return false;
+            }
+            if low.contains("oxlint") && !pkg_low.contains("\"oxlint\"") {
+                return false;
+            }
+        }
+        return stack_eco == "js";
+    }
     if lint_eco == stack_eco || lint_eco == "other" {
         return true;
     }
@@ -558,6 +612,47 @@ fn is_compatible_lint(adapter_lint: &str, stack_eco: &str, profile: &ProjectProf
         return true;
     }
     false
+}
+
+fn fallback_js_or_static_commands(root: &Path, stress: Option<String>) -> Option<TierCommands> {
+    let pkg_path = root.join("package.json");
+    if pkg_path.is_file() {
+        if let Ok(txt) = fs::read_to_string(&pkg_path) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
+                let scripts = v.get("scripts").and_then(|s| s.as_object());
+                let has_build = scripts.map(|s| s.contains_key("build")).unwrap_or(false);
+                let has_lint = scripts.map(|s| s.contains_key("lint")).unwrap_or(false);
+                if has_build || has_lint {
+                    let main_cmd = if has_build {
+                        "npm run build"
+                    } else {
+                        "npm run lint"
+                    };
+                    return Some(TierCommands {
+                        fast: main_cmd.into(),
+                        regression: main_cmd.into(),
+                        stress: stress.or_else(|| Some("builtin".into())),
+                        lint: if has_lint {
+                            Some("npm run lint".into())
+                        } else {
+                            None
+                        },
+                        formal: None,
+                    });
+                }
+            }
+        }
+    }
+    if root.join("index.html").is_file() && root.join("js/app.js").is_file() {
+        return Some(TierCommands {
+            fast: "node --check js/app.js".into(),
+            regression: "node --check js/app.js".into(),
+            stress: stress.or_else(|| Some("builtin".into())),
+            lint: Some("node --check js/app.js".into()),
+            formal: None,
+        });
+    }
+    None
 }
 
 fn resolve_commands_with_path(
@@ -582,14 +677,19 @@ fn resolve_commands_with_path(
                     || (low.contains("cypress") && !has_framework(profile, "cypress"));
                 let missing_pkg_json =
                     command_ecosystem(&a.default_commands.fast) == "js" && !root.join("package.json").is_file();
-                if missing_js_runner || missing_pkg_json {
-                    TierCommands {
-                        fast: "echo configure .testlab/lab.manifest.json fast command".into(),
-                        regression: "echo configure .testlab/lab.manifest.json regression command".into(),
-                        stress: a.default_commands.stress.clone().or_else(|| Some("builtin".into())),
-                        lint: None,
-                        formal: None,
-                    }
+                let missing_cargo_toml =
+                    command_ecosystem(&a.default_commands.fast) == "cargo" && !root.join("Cargo.toml").is_file();
+                let missing_app_js = low.contains("node --check js/app.js")
+                    && !root.join("js/app.js").is_file();
+                if missing_js_runner || missing_pkg_json || missing_cargo_toml || missing_app_js {
+                    fallback_js_or_static_commands(root, a.default_commands.stress.clone())
+                        .unwrap_or_else(|| TierCommands {
+                            fast: "echo configure .testlab/lab.manifest.json fast command".into(),
+                            regression: "echo configure .testlab/lab.manifest.json regression command".into(),
+                            stress: a.default_commands.stress.clone().or_else(|| Some("builtin".into())),
+                            lint: None,
+                            formal: None,
+                        })
                 } else {
                     a.default_commands.clone()
                 }
@@ -607,13 +707,14 @@ fn resolve_commands_with_path(
         },
         (Some(s), Some(a)) => {
             let stack_eco = command_ecosystem(&s.fast);
-            let fast = if is_compatible_command(&a.default_commands.fast, &s.fast, stack_eco, profile)
+            let fast = if is_compatible_command(project_root, &a.default_commands.fast, &s.fast, stack_eco, profile)
             {
                 a.default_commands.fast.clone()
             } else {
                 s.fast
             };
             let regression = if is_compatible_command(
+                project_root,
                 &a.default_commands.regression,
                 &s.regression,
                 stack_eco,
@@ -625,7 +726,9 @@ fn resolve_commands_with_path(
             };
             let stress = a.default_commands.stress.clone().or(s.stress);
             let lint = match &a.default_commands.lint {
-                Some(al) if is_compatible_lint(al, stack_eco, profile) => Some(al.clone()),
+                Some(al) if is_compatible_lint(project_root, al, stack_eco, profile) => {
+                    Some(al.clone())
+                }
                 _ => s.lint,
             };
             TierCommands {
@@ -950,8 +1053,8 @@ mod tests {
             }
             count += 1;
         }
-        assert_eq!(count, 26, "expected exactly 26 shipped domain adapters");
-        assert_eq!(listed.len(), 26, "expected list_adapters(None) to list 26 adapters");
+        assert_eq!(count, 27, "expected exactly 27 shipped domain adapters");
+        assert_eq!(listed.len(), 27, "expected list_adapters(None) to list 27 adapters");
     }
 
     #[test]

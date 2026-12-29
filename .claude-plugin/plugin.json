@@ -1,6 +1,6 @@
 {
   "name": "testlab",
-  "description": "Lab-first Rust testing laboratory (14 MCP tools, ~9ms anti-cheat hooks, 26 domain adapters, Entity A->B guards & token-saving outputs) built before your product exists.",
+  "description": "Lab-first Rust testing laboratory (19 MCP tools, ~9ms anti-cheat hooks, 27 domain adapters, Entity A->B guards & token-saving outputs) built before your product exists.",
   "version": "1.8.2",
   "author": {
     "name": "Quang Huy",

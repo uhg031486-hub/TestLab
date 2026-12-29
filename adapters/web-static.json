@@ -1,0 +1,207 @@
+{
+  "id": "web-static",
+  "display_name": "Static HTML / Vanilla JS / Smart TV Web App",
+  "description": "Lightweight verification adapter for framework-free HTML/CSS/JS web apps, PWAs, browser extensions, and Smart TV (Tizen/webOS) frontends.",
+  "detection_hints": [
+    "index.html",
+    "js/app.js",
+    "manifest.json",
+    "sw.js",
+    "config.xml",
+    "appinfo.json"
+  ],
+  "default_commands": {
+    "fast": "node --check js/app.js",
+    "regression": "node --check js/app.js",
+    "stress": "builtin",
+    "lint": "node --check js/app.js"
+  },
+  "required_invariants": [
+    "All JavaScript modules pass syntax validation with zero uncaught runtime errors or console errors on initial load",
+    "Zero XSS execution across dynamic DOM updates, search inputs, and external URLs (rejects javascript:/data: hrefs and unsanitized innerHTML)",
+    "Graceful handling of failed or timed-out external API, media stream, and asset requests without freezing the UI",
+    "All local asset, manifest, and service-worker paths resolve cleanly without 404s or broken offline fallbacks",
+    "Interactive navigation (mouse, touch, keyboard/remote D-pad focus) keeps visible focus and avoids clipped or overflowing layouts"
+  ],
+  "domain_hazards": [
+    "Uncaught ReferenceError/TypeError or broken global script load order across plain <script> tags without a bundler",
+    "Reflected or stored XSS via innerHTML template strings or unvalidated external URLs",
+    "Service worker caching stale JSON/API responses or breaking app updates when version.json advances",
+    "Media/stream dead links, missing Referer/CORS handling, or silent infinite buffering spinners",
+    "Broken D-pad/keyboard focus traps or viewport overflow on mobile and TV resolutions (720p/1080p/4K)"
+  ],
+  "optimization_signals": [
+    "Avoid blocking script tags in <head>; use defer and lazy-load large media players",
+    "Throttle scroll/input handlers and abort superseded fetch requests when switching views or channels",
+    "Deduplicate shared data files and keep static bundles and JSON payloads compact"
+  ],
+  "universal_checks": [
+    "metamorphic",
+    "conservation_round_trip",
+    "differential_oracle",
+    "chaos_fuzz",
+    "golden_master"
+  ],
+  "default_min_variants": 10000,
+  "terminology": [
+    {
+      "term": "vanilla_dom_xss_sanitization",
+      "canonical_class": "frontend_xss_guard",
+      "aliases": ["chống XSS thuần", "safe textContent", "innerHTML escape", "URI allowlist"],
+      "definition": "Escaping untrusted text or using textContent and restricting dynamic href/src URLs strictly to http:/https:/relative paths.",
+      "validation_rules": [
+        "prefer_textContent_over_raw_innerHTML",
+        "reject_javascript_and_data_uri_schemes"
+      ],
+      "negative_examples": ["server SQL query escape", "regex unit test fixture"]
+    },
+    {
+      "term": "script_syntax_and_load_order",
+      "canonical_class": "static_asset_integrity",
+      "aliases": ["lỗi cú pháp JS", "thứ tự script", "node --check", "global init order"],
+      "definition": "Ensuring every plain JS file parses cleanly and initializes only after required DOM elements and vendor scripts are ready.",
+      "validation_rules": [
+        "all_js_modules_pass_syntax_check",
+        "no_undefined_global_dependency_at_boot"
+      ],
+      "negative_examples": ["webpack chunk split", "TypeScript compiler plugin"]
+    },
+    {
+      "term": "service_worker_cache_bust",
+      "canonical_class": "offline_cache_hygiene",
+      "aliases": ["làm mới cache SW", "version.json", "stale service worker", "cache busting"],
+      "definition": "Invalidating obsolete static caches when app version changes while never serving stale live API errors forever.",
+      "validation_rules": [
+        "version_bump_updates_cache_key",
+        "api_errors_bypass_permanent_cache"
+      ],
+      "negative_examples": ["CPU L1 cache", "Redis server cache"]
+    },
+    {
+      "term": "media_fallback_and_timeout",
+      "canonical_class": "external_stream_resilience",
+      "aliases": ["chuyển nguồn dự phòng", "stream timeout", "dead source 502", "error banner"],
+      "definition": "Bounding upstream fetch/stream latency with timeouts and switching cleanly to fallback sources or showing clear error UI.",
+      "validation_rules": [
+        "bound_fetch_with_abort_timeout",
+        "never_leave_permanent_loading_spinner"
+      ],
+      "negative_examples": ["video encoding bitrate", "audio DSP reverb"]
+    },
+    {
+      "term": "remote_dpad_focus_visibility",
+      "canonical_class": "navigation_accessibility",
+      "aliases": ["focus bàn phím remote", "TV D-pad", "visible focus ring", "no focus trap"],
+      "definition": "Keeping deterministic keyboard/remote navigation order with visible focus rings on desktop, mobile, and Smart TV screens.",
+      "validation_rules": [
+        "arrow_keys_and_enter_reach_all_controls",
+        "back_button_closes_modal_before_exit"
+      ],
+      "negative_examples": ["autofocus analytics event", "camera lens autofocus"]
+    }
+  ],
+  "horizontal_variants": [
+    {
+      "axis": "terminology",
+      "pattern_name": "all_dynamic_renderers_escaped",
+      "base_input": "renderCard(item)",
+      "variants": [
+        "renderSearchResult(item)",
+        "renderToast(message)",
+        "renderChannelRow(channel)"
+      ],
+      "expected_behavior": "Every dynamic DOM renderer escapes untrusted strings and blocks javascript:/data: URI schemes."
+    },
+    {
+      "axis": "boundary",
+      "pattern_name": "multi_viewport_and_empty_data",
+      "base_input": "{\"viewport\": \"1280x720\", \"items\": 12}",
+      "variants": [
+        "{\"viewport\": \"375x667\", \"items\": 0}",
+        "{\"viewport\": \"1920x1080_tv\", \"items\": 500}",
+        "{\"viewport\": \"3840x2160_tv\", \"items\": 1}"
+      ],
+      "expected_behavior": "Empty lists show a friendly empty state; large lists avoid UI freeze or horizontal clipping across mobile and TV resolutions."
+    },
+    {
+      "axis": "state_order",
+      "pattern_name": "rapid_source_switch_and_offline_reload",
+      "base_input": "openItem(A) -> openItem(B)",
+      "variants": [
+        "openItem(A)_slow_500ms -> openItem(B)_fast_20ms",
+        "loadApp(v1) -> updateVersion(v2) -> reload",
+        "fetch(timeout) -> fallbackSource(ok)"
+      ],
+      "expected_behavior": "Stale async response for A never overwrites B; version update clears stale SW cache; upstream timeout switches cleanly to fallback."
+    },
+    {
+      "axis": "linguistic",
+      "pattern_name": "xss_and_unicode_title_rendering",
+      "base_input": "Movie Title",
+      "variants": [
+        "<img src=x onerror=alert(1)>",
+        "java\tscript:alert(1)",
+        "Phim Hay Tiếng Việt 第1集"
+      ],
+      "expected_behavior": "Untrusted titles render strictly as text without executing HTML/scripts and preserve full UTF-8 diacritics and CJK characters."
+    }
+  ],
+  "extreme_scenarios": [
+    {
+      "id": "web_static_ext_01",
+      "title": "Broken Script Syntax Stopping Entire App Boot",
+      "trigger": "A single syntax error in js/app.js prevents all event handlers and views from loading",
+      "absurd_input": {
+        "file": "js/app.js",
+        "error": "SyntaxError: Unexpected token"
+      },
+      "expected_invariant": "node --check catches syntax errors before shipping or updating service worker caches."
+    },
+    {
+      "id": "web_static_ext_02",
+      "title": "Upstream Source Returns HTTP 502 or Stalls Forever",
+      "trigger": "Primary API or stream host hangs past timeout during channel or catalog load",
+      "absurd_input": {
+        "status": 502,
+        "latency_ms": 15000
+      },
+      "expected_invariant": "Abort timeout cancels the stalled fetch, triggers fallback source or surfaces a clear retry state."
+    },
+    {
+      "id": "web_static_ext_03",
+      "title": "Malicious Channel or Title Containing HTML/Script Payload",
+      "trigger": "External JSON feed injects <img src=x onerror=alert(1)> into display title",
+      "absurd_input": {
+        "title": "<img src=x onerror=alert(1)>",
+        "url": "javascript:alert(1)"
+      },
+      "expected_invariant": "DOM renderer displays literal text safely and rejects non-http(s) URLs."
+    },
+    {
+      "id": "web_static_ext_04",
+      "title": "Stale Service Worker Serving Broken Old App Bundle",
+      "trigger": "User reloads after deployment while an old service worker cache pins outdated JS and JSON",
+      "absurd_input": {
+        "cached_version": "1.0.0",
+        "live_version": "1.1.0"
+      },
+      "expected_invariant": "New cache key activates cleanly, purges superseded static caches, and never pins HTTP 5xx API responses."
+    }
+  ],
+  "entity_families": [
+    {
+      "id": "web_static_dom_renderers",
+      "family_name": "Static DOM Renderers (Cards / Lists / Modals / Toasts)",
+      "example_entities": ["renderCard", "renderList", "renderToast"],
+      "shared_invariant": "All renderers sanitize untrusted values and reject dangerous URI schemes.",
+      "anti_pattern_regex": "innerHTML\\s*=\\s*`[^`]*\\$\\{"
+    },
+    {
+      "id": "web_static_upstream_sources",
+      "family_name": "Upstream Data & Media Sources (Primary / Fallback / Mirrors)",
+      "example_entities": ["primarySource", "fallbackSource", "mirrorEndpoint"],
+      "shared_invariant": "Every source uses an explicit timeout and degrades cleanly on HTTP 4xx/5xx without breaking sibling sources.",
+      "anti_pattern_regex": "catch\\s*\\([^)]*\\)\\s*\\{\\s*\\}"
+    }
+  ]
+}

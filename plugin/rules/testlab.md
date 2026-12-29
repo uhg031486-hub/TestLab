@@ -1,15 +1,10 @@
 ---
 trigger: always_on
 ---
-# TestLab Guardrails (Always On — v1.8.2)
-
-When working in a repository containing `.testlab/` (or when building a new product/feature):
-0. **Lab-First on new projects**: When creating a new project, app, service, library, or product (not a tiny one-off throwaway script), proactively call MCP `lab_init` to create `.testlab/` BEFORE writing the first product source file.
-1. **Recall & Clarify first**: Call MCP `lab_memory_query` for the target `module_scope` before editing source files so old invariants, locked tests, glossary terms, and uncovered requirements are never forgotten. When the user explains domain terms or follow-up requirements, record them via `lab_glossary` and `lab_requirement`.
-2. **Never tamper or cheat**: Never edit `.testlab/registry.json`, `.testlab/lab.manifest.json`, `.testlab/audit.log`, `.testlab/archive.jsonl`, `.testlab/glossary.json`, `.testlab/requirements.json`, `.testlab/entity_families.json`, `.testlab/contracts.json`, `.testlab/state_machines.json`, or `.testlab/corpus/` directly (nor bypass via scripting runtimes), and never add `.skip`, `.only`, `#[ignore]`, `@pytest.mark.skip`, `pytest.param(..., marks=skipif)`, `XCTSkip`, `DISABLED_`, `waitForTimeout`, empty tests, or commented assertions.
-3. **Prevent Entity A -> Entity B Regressions**: When fixing a bug on Entity A, call `lab_entity_family(action: "record_bug")` (and `verify` against sibling entities + `lab_corpus` for horizontal/extreme variants) so identical bugs cannot survive on Entity B.
-4. **Evolve safely**: To replace an obsolete locked test after an intentional refactor/spec change, use MCP `lab_supersede_case` (requires reason >= 20 chars, stronger multi-facet replacement, and real execution; retired cases archive automatically).
-5. **Verify before finishing & deploying**: After editing source files, call MCP `lab_run` (`fast` during iteration, `regression` before finishing, `formal` for `requires`/`ensures` contracts, `oracle` for live `domain_rubric.json` `oracle_command` checks before deploy/release/push, `auto_lock_new: true` to lock newly created passing test files, `lab_mutate` for critical logic to kill fake-green tests, `lab_stress` / `lab_corpus` for core/algorithmic changes) and `lab_requirement(action: "verify")`. Address `MOCK_ONLY_COVERAGE` (add >=1 unmocked contract/integration test or passing `oracle` run) and `AUTO_LOCK_DRIFT` warnings. Note: `builtin` stress alone never clears dirty code edits; report real pass/fail metrics — never guess.
-6. **Advanced Verification (`lab_contract`, `lab_stateful`, `lab_redteam`, `lab_openapi`)**: Use `lab_contract` for `requires`/`ensures` contracts (`verify` / `prove`), `lab_stateful` for ordered action-sequence state machines with delta-shrinking, `lab_redteam` for AI/RAG prompt-injection/schema/hallucination/glossary/pronoun audits, and `lab_openapi` for live OpenAPI JSON/YAML endpoint fuzzing. Never claim `smt_proven` when a solver reports `TOOL_NOT_INSTALLED`.
-7. **Compact-proof handoff**: Before `/compact` or switching sessions on a long task, call MCP `lab_checkpoint(action: "save", task, next_step, active_modules)`. `PreInvocation` auto-rehydrates it after compaction.
-8. **Legacy projects (opt-in)**: Untouched repositories without `.testlab/` are NOT auto-blocked or polluted with `.testlab/` on tiny quick edits. For substantial feature work or refactoring on a legacy repo, proactively suggest (or run once when requested) `lab_init(brownfield: true)` to snapshot baseline tests; from then on, TestLab stays permanently enforced on that repo.
+# TestLab Guardrails (v1.8.2)
+Active in repos with `.testlab/` (new products: `lab_init` first; untouched legacy repos: `lab_init(brownfield: true)` only for substantial work).
+- **MCP fallback**: If `lab_*` is unmounted, run `testlab cli <init|status|audit|run|glossary|req|family|corpus|contract|mutate|stateful|redteam|openapi> --path .` (never edit `.testlab/`).
+- **Context**: `lab_memory_query(brief: true)` before edits; `lab_checkpoint(action: "save")` before `/compact`.
+- **Tiers**: light tweaks -> `fast`; core/pre-finish -> `regression` (`auto_lock_new: true`); deploy -> `oracle`. Save `mutate`/`stress`/`stateful`/`contract`/`openapi`/`redteam` for critical logic.
+- **Anti-cheat**: Never add `.skip`/`.only`/`#[ignore]`/`@Disabled`/empty tests; use `lab_supersede_case` and `lab_entity_family`.
+- **Docs**: Read `SKILL.md` on demand.

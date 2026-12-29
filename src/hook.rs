@@ -116,20 +116,20 @@ fn handle_session_start(host: HostFormat, cwd: &Path) -> (String, i32) {
     let fam_count = load_entity_families(&root).families.len();
     let contracts_count = crate::storage::load_contracts(&root).contracts.len();
 
-    // Hard cap <= ~400 tokens summary
+    // Compact digest (<= ~120 tokens)
     let mut inv_lines = Vec::new();
-    for inv in registry.invariants.iter().take(6) {
-        let short: String = inv.rule.chars().take(80).collect();
+    for inv in registry.invariants.iter().take(3) {
+        let short: String = inv.rule.chars().take(60).collect();
         inv_lines.push(format!("- [{}] {}", inv.module_scope, short));
     }
     let inv_block = if inv_lines.is_empty() {
-        "- (use lab_memory_query before editing modules)".to_string()
+        "- (query lab_memory_query before edits)".to_string()
     } else {
         inv_lines.join("\n")
     };
 
     let msg = format!(
-        "[TestLab Active] domain={} | mode={:?} | level={} | locked={} | peak_passed={} | min_variants={} | terms={} reqs={}/{} families={} contracts={}\nTop Invariants:\n{}\nRule: Call lab_memory_query before edits, never tamper .testlab/ or skip locked tests, run lab_run before claiming done.",
+        "[TestLab Active] domain={} | mode={:?} | level={} | locked={} | peak_passed={} | min_variants={} | terms={} reqs={}/{} families={} contracts={}\n{}",
         manifest.domain,
         manifest.mode,
         manifest.ratchet.level,
@@ -192,10 +192,13 @@ fn handle_pre_invoke(host: HostFormat, cwd: &Path, payload: &Value) -> (String, 
     let fresh_checkpoint = cp.is_some() && state.last_rehydrated_at_steps.is_none();
     let already_rehydrated = state.last_rehydrated_at_steps == Some(initial_steps);
 
+    let steps_changed = state.last_seen_steps != initial_steps;
     state.last_seen_steps = initial_steps;
 
     if (!compacted && !fresh_checkpoint) || already_rehydrated {
-        let _ = save_state(&root, &state);
+        if steps_changed {
+            let _ = save_state(&root, &state);
+        }
         return (json!({}).to_string(), 0);
     }
 
@@ -303,7 +306,7 @@ fn handle_pre_tool(host: HostFormat, cwd: &Path, payload: &Value) -> (String, i3
 
     if is_write_tool {
         let targets = extract_target_paths_and_content(&args);
-        let registry = load_registry(&root).unwrap_or_default();
+        let mut registry_opt = None;
 
         for (raw_path, new_content) in &targets {
             let p = Path::new(raw_path);
@@ -327,7 +330,8 @@ fn handle_pre_tool(host: HostFormat, cwd: &Path, payload: &Value) -> (String, i3
                 continue;
             }
 
-            // 2. Anti-cheat scan on test file edits & protection of LOCKED test files.
+            // 2. Lazy-load registry only once an in-repo non-protected path is actually checked.
+            let registry = registry_opt.get_or_insert_with(|| load_registry(&root).unwrap_or_default());
             let locked_case = registry
                 .cases
                 .iter()

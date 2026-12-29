@@ -2,7 +2,8 @@ use crate::models::{
     AntiCheatViolation, CaseStatus, Facet, MockCoverageReport, ProjectProfile, Registry, ScanReport,
 };
 use crate::storage::{normalize_rel_path, sha256_bytes};
-use regex::Regex;
+use rayon::prelude::*;
+use regex::{Regex, RegexSet};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -876,14 +877,21 @@ fn has_rust_cfg_contradiction(line: &str) -> bool {
 
 fn is_exempt_guarded_go_skip(lines: &[&str], idx: usize) -> bool {
     static GO_SKIP_REASON_RE: OnceLock<Regex> = OnceLock::new();
+    static GO_SKIP_DYN_RE: OnceLock<Regex> = OnceLock::new();
     let re = GO_SKIP_REASON_RE.get_or_init(|| {
         Regex::new(r#"[tb]\.Skipf?\s*\(\s*"([^"]+)""#).unwrap()
     });
+    let dyn_re = GO_SKIP_DYN_RE.get_or_init(|| {
+        Regex::new(r#"[tb]\.Skipf?\s*\(\s*(?:err\b|out(?:\.String\(\))?\b|"%[sv]"\s*,\s*[a-zA-Z_]\w*)"#)
+            .unwrap()
+    });
     let line = lines[idx];
-    let Some(cap) = re.captures(line) else {
-        return false;
-    };
-    if !is_descriptive_skip_reason(&cap[1]) {
+    let ok_arg = dyn_re.is_match(line)
+        || re
+            .captures(line)
+            .map(|cap| is_descriptive_skip_reason(&cap[1]))
+            .unwrap_or(false);
+    if !ok_arg {
         return false;
     }
     // Case 1: Inline guard on the same line: `if err != nil { t.Skipf("...", err) }`
@@ -995,9 +1003,16 @@ fn decode_py_chr_calls(line: &str) -> Option<String> {
     }
 }
 
-fn fold_str_concat(line: &str) -> Option<String> {
+fn fold_str_concat_re() -> &'static Regex {
     static CONCAT_RE: OnceLock<Regex> = OnceLock::new();
-    let re = CONCAT_RE.get_or_init(|| Regex::new(r#"['"]\s*\+\s*['"]"#).unwrap());
+    CONCAT_RE.get_or_init(|| Regex::new(r#"['"]\s*\+\s*['"]"#).unwrap())
+}
+
+fn fold_str_concat(line: &str) -> Option<String> {
+    if !line.contains('+') {
+        return None;
+    }
+    let re = fold_str_concat_re();
     if re.is_match(line) {
         Some(re.replace_all(line, "").into_owned())
     } else {
@@ -1005,15 +1020,136 @@ fn fold_str_concat(line: &str) -> Option<String> {
     }
 }
 
-fn is_js_like_file(label: &str) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FileLang {
+    Js,
+    Py,
+    Rust,
+    Go,
+    Jvm,
+    Cpp,
+    Swift,
+    Other,
+}
+
+fn detect_file_lang(label: &str) -> FileLang {
     let low = label.replace('\\', "/").to_lowercase();
-    if [".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte"]
-        .iter()
-        .any(|ext| low.ends_with(ext))
-    {
+    let base = low.rsplit('/').next().unwrap_or(&low);
+    let Some((_, ext)) = base.rsplit_once('.') else {
+        return FileLang::Other;
+    };
+    match ext {
+        "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "vue" | "svelte" => FileLang::Js,
+        "py" | "pyw" => FileLang::Py,
+        "rs" => FileLang::Rust,
+        "go" => FileLang::Go,
+        "java" | "kt" | "kts" | "scala" | "groovy" => FileLang::Jvm,
+        "c" | "cc" | "cpp" | "cxx" | "h" | "hh" | "hpp" | "hxx" => FileLang::Cpp,
+        "swift" => FileLang::Swift,
+        _ => FileLang::Other,
+    }
+}
+
+fn rule_applies_to_lang(rule_name: &str, lang: FileLang) -> bool {
+    match rule_name {
+        "skip_js" | "fixme_js" | "only_js" | "empty_test_js" | "hard_wait_playwright"
+        | "skip_prop" => matches!(lang, FileLang::Js | FileLang::Other),
+        "skip_python" | "skipif_python" | "skip_pytest_call" | "empty_test_py" => {
+            matches!(lang, FileLang::Py | FileLang::Other)
+        }
+        "ignore_rust" => matches!(lang, FileLang::Rust | FileLang::Other),
+        "skip_go" => matches!(lang, FileLang::Go | FileLang::Other),
+        "disabled_jvm" => matches!(lang, FileLang::Jvm | FileLang::Other),
+        "disabled_gtest" | "skip_gtest" => matches!(lang, FileLang::Cpp | FileLang::Other),
+        "skip_swift" | "trivial_assert_swift" => matches!(lang, FileLang::Swift | FileLang::Other),
+        _ => true,
+    }
+}
+
+struct LangRegexSet {
+    set: RegexSet,
+    rule_indices: Vec<usize>,
+}
+
+fn build_lang_regex_set(lang: FileLang) -> LangRegexSet {
+    let rules = cheat_rules();
+    let mut patterns: Vec<String> = Vec::new();
+    let mut rule_indices: Vec<usize> = Vec::new();
+    for (idx, r) in rules.iter().enumerate() {
+        if rule_applies_to_lang(r.name, lang) {
+            patterns.push(format!("(?m){}", r.regex.as_str()));
+            rule_indices.push(idx);
+        }
+    }
+    // Append multiline & special language checks (not mapped to a rule index, just prevent early exit)
+    if matches!(lang, FileLang::Py | FileLang::Other) {
+        patterns.push(
+            r"(?m)^\s*def\s+(test_[a-zA-Z0-9_]+)\s*\([^)]*\)\s*:\s*\r?\n\s*(?:\.\.\.|pass)\s*$"
+                .to_string(),
+        );
+    }
+    if matches!(lang, FileLang::Js | FileLang::Other) {
+        patterns.push(
+            r"\b(?:it|test)\s*\([^)]*,\s*(?:async\s*)?\([^)]*\)\s*=>\s*\{\s*\r?\n\s*\}\s*\)"
+                .to_string(),
+        );
+    }
+    if matches!(lang, FileLang::Rust | FileLang::Other) {
+        patterns.push(r"catch_unwind|cfg!\(test\)|cfg_attr\(|not\(any\(unix|#\[\s*cfg\(".to_string());
+    }
+    if matches!(lang, FileLang::Go | FileLang::Other) {
+        patterns.push(r"(?i)//\s*(?:go:build|\+build)\s+ignore".to_string());
+    }
+    let set = RegexSet::new(&patterns).expect("valid cheat RegexSet");
+    LangRegexSet { set, rule_indices }
+}
+
+fn cheat_regex_set(lang: FileLang) -> &'static LangRegexSet {
+    static JS: OnceLock<LangRegexSet> = OnceLock::new();
+    static PY: OnceLock<LangRegexSet> = OnceLock::new();
+    static RS: OnceLock<LangRegexSet> = OnceLock::new();
+    static GO: OnceLock<LangRegexSet> = OnceLock::new();
+    static JVM: OnceLock<LangRegexSet> = OnceLock::new();
+    static CPP: OnceLock<LangRegexSet> = OnceLock::new();
+    static SW: OnceLock<LangRegexSet> = OnceLock::new();
+    static OTHER: OnceLock<LangRegexSet> = OnceLock::new();
+    match lang {
+        FileLang::Js => JS.get_or_init(|| build_lang_regex_set(FileLang::Js)),
+        FileLang::Py => PY.get_or_init(|| build_lang_regex_set(FileLang::Py)),
+        FileLang::Rust => RS.get_or_init(|| build_lang_regex_set(FileLang::Rust)),
+        FileLang::Go => GO.get_or_init(|| build_lang_regex_set(FileLang::Go)),
+        FileLang::Jvm => JVM.get_or_init(|| build_lang_regex_set(FileLang::Jvm)),
+        FileLang::Cpp => CPP.get_or_init(|| build_lang_regex_set(FileLang::Cpp)),
+        FileLang::Swift => SW.get_or_init(|| build_lang_regex_set(FileLang::Swift)),
+        FileLang::Other => OTHER.get_or_init(|| build_lang_regex_set(FileLang::Other)),
+    }
+}
+
+fn has_obf_marker(s: &str, js_like: bool) -> bool {
+    if !s.is_ascii() {
         return true;
     }
-    !low.rsplit('/').next().unwrap_or(&low).contains('.')
+    if js_like {
+        s.contains('\\')
+            || s.contains("fromCharCode")
+            || s.contains("fromCodePoint")
+            || s.contains("atob")
+            || s.contains("from(")
+            || s.contains("reverse")
+            || (s.contains('+') && fold_str_concat_re().is_match(s))
+    } else {
+        s.contains("chr(")
+            || s.contains("fromhex")
+            || s.contains("b64decode")
+            || s.contains("base64")
+            || s.contains("rot_13")
+            || s.contains("rot13")
+            || s.contains("::-1")
+            || s.contains("reversed(")
+            || s.contains(".join(")
+            || s.contains("byte")
+            || (s.contains('+') && fold_str_concat_re().is_match(s))
+    }
 }
 
 fn is_descriptive_skip_reason(reason: &str) -> bool {
@@ -1025,13 +1161,38 @@ fn is_descriptive_skip_reason(reason: &str) -> bool {
     if low.contains("skip for now") {
         return false;
     }
-    !low.split(|c: char| !c.is_alphanumeric())
-        .any(|w| {
-            matches!(
-                w,
-                "todo" | "later" | "broken" | "flaky" | "fixme" | "temp" | "temporarily" | "hack" | "wip"
-            )
-        })
+    let words: Vec<&str> = low
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    for (i, w) in words.iter().enumerate() {
+        if matches!(
+            *w,
+            "todo" | "later" | "broken" | "flaky" | "fixme" | "temporarily" | "hack" | "wip"
+        ) {
+            return false;
+        }
+        if *w == "temp" {
+            let next = words.get(i + 1).copied().unwrap_or("");
+            let is_fs_term = matches!(
+                next,
+                "dir"
+                    | "dirs"
+                    | "directory"
+                    | "directories"
+                    | "file"
+                    | "files"
+                    | "path"
+                    | "paths"
+                    | "folder"
+                    | "folders"
+            );
+            if !is_fs_term {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 fn is_trivial_guard_cond(cond: &str) -> bool {
@@ -1130,13 +1291,24 @@ fn is_exempt_guarded_gtest_skip(lines: &[&str], idx: usize) -> bool {
 
 fn is_exempt_js_feature_guard(line: &str) -> bool {
     static JS_FEATURE_TERNARY_RE: OnceLock<Regex> = OnceLock::new();
+    static JS_INLINE_IF_SKIP_RE: OnceLock<Regex> = OnceLock::new();
     let re = JS_FEATURE_TERNARY_RE.get_or_init(|| {
         Regex::new(
             r"(?:typeof\s+[^?]+(?:===|!==)\s*['\x22](?:undefined|function)['\x22]|\bprocess\.platform\s*(?:===|!==)[^?]+|\b(?:isWin|isWindows|isMac|isMacOS|isDarwin|isLinux|isPosix|isUnix|has[A-Z]\w*|supports[A-Z]\w*)\b)\s*\?\s*(?:(?:it|test|describe)\.skip\s*:\s*(?:it|test|describe)\b|(?:it|test|describe)\s*:\s*(?:it|test|describe)\.skip\b)",
         )
         .unwrap()
     });
-    re.is_match(line)
+    if re.is_match(line) {
+        return true;
+    }
+    let if_re = JS_INLINE_IF_SKIP_RE.get_or_init(|| {
+        Regex::new(r"\bif\s*\(([^)]+)\)\s*(?:\{\s*)?(?:return\s+)?(?:t|ctx|this|context)\.skip\s*\(")
+            .unwrap()
+    });
+    if let Some(cap) = if_re.captures(line) {
+        return !is_trivial_guard_cond(&cap[1]);
+    }
+    false
 }
 
 fn is_test_helper_or_shim_file(file_label: &str) -> bool {
@@ -1191,6 +1363,18 @@ fn is_soft_warn_in_standard(
                 static PY_MARK_SKIP_REASON_RE: OnceLock<Regex> = OnceLock::new();
                 let re = PY_MARK_SKIP_REASON_RE.get_or_init(|| {
                     Regex::new(r#"pytest\.mark\.skip\s*\(\s*(?:reason\s*=\s*)?(?:"([^"]+)"|'([^']+)')"#).unwrap()
+                });
+                if let Some(cap) = re.captures(trimmed) {
+                    let reason = cap.get(1).or_else(|| cap.get(2)).map(|m| m.as_str()).unwrap_or("");
+                    if is_descriptive_skip_reason(reason) {
+                        return true;
+                    }
+                }
+            }
+            if trimmed.contains("unittest.skip(") {
+                static PY_UNITTEST_SKIP_REASON_RE: OnceLock<Regex> = OnceLock::new();
+                let re = PY_UNITTEST_SKIP_REASON_RE.get_or_init(|| {
+                    Regex::new(r#"@?unittest\.skip\s*\(\s*(?:reason\s*=\s*)?(?:"([^"]+)"|'([^']+)')"#).unwrap()
                 });
                 if let Some(cap) = re.captures(trimmed) {
                     let reason = cap.get(1).or_else(|| cap.get(2)).map(|m| m.as_str()).unwrap_or("");
@@ -1350,8 +1534,22 @@ pub fn scan_content_anti_cheat_tiered(
     if in_rust_scanner_self {
         return (violations, warnings);
     }
-    let js_like = is_js_like_file(file_label);
-    let is_go_test_file = file_label.replace('\\', "/").to_lowercase().ends_with("_test.go");
+    let lang = detect_file_lang(file_label);
+    let js_like = matches!(lang, FileLang::Js | FileLang::Other);
+    let file_has_obf = has_obf_marker(content, js_like);
+    let lang_set = cheat_regex_set(lang);
+    let file_matches = lang_set.set.matches(content);
+    if !file_has_obf && !file_matches.matched_any() {
+        return (violations, warnings);
+    }
+    let mut active_rule = vec![false; rules.len()];
+    for pos in file_matches.iter() {
+        if let Some(&ri) = lang_set.rule_indices.get(pos) {
+            active_rule[ri] = true;
+        }
+    }
+    let is_go_test_file = lang == FileLang::Go
+        && file_label.replace('\\', "/").to_lowercase().ends_with("_test.go");
     let lines: Vec<&str> = content.lines().collect();
 
     for (idx, line) in lines.iter().enumerate() {
@@ -1369,75 +1567,105 @@ pub fn scan_content_anti_cheat_tiered(
                 continue;
             }
         }
-        let decoded_line = {
+        let decoded_line = if !has_obf_marker(line, js_like) {
+            None
+        } else {
             let mut cur: Option<String> = None;
             if js_like {
-                if let Some(esc) = decode_js_escapes(line) {
-                    cur = Some(esc);
+                if line.contains('\\') {
+                    if let Some(esc) = decode_js_escapes(line) {
+                        cur = Some(esc);
+                    }
                 }
                 let base = cur.as_deref().unwrap_or(line);
-                if let Some(conf) = decode_js_confusables(base) {
-                    cur = Some(conf);
+                if !base.is_ascii() {
+                    if let Some(conf) = decode_js_confusables(base) {
+                        cur = Some(conf);
+                    }
                 }
                 let base = cur.as_deref().unwrap_or(line);
-                if let Some(cc) = decode_js_char_codes(base) {
-                    cur = Some(cc);
+                if base.contains("fromCharCode") || base.contains("fromCodePoint") {
+                    if let Some(cc) = decode_js_char_codes(base) {
+                        cur = Some(cc);
+                    }
                 }
                 let base = cur.as_deref().unwrap_or(line);
-                if let Some(ab) = decode_js_atob(base) {
-                    cur = Some(ab);
+                if base.contains("atob") || base.contains("from(") || base.contains("reverse") {
+                    if let Some(ab) = decode_js_atob(base) {
+                        cur = Some(ab);
+                    }
                 }
                 let base = cur.as_deref().unwrap_or(line);
-                if let Some(folded) = fold_str_concat(base) {
-                    cur = Some(folded);
+                if base.contains('+') {
+                    if let Some(folded) = fold_str_concat(base) {
+                        cur = Some(folded);
+                    }
                 }
             } else {
                 for _ in 0..3 {
                     let mut step_changed = false;
                     let base = cur.as_deref().unwrap_or(line).to_string();
-                    if let Some(fw) = decode_fullwidth_ascii(&base) {
-                        cur = Some(fw);
-                        step_changed = true;
+                    if !base.is_ascii() {
+                        if let Some(fw) = decode_fullwidth_ascii(&base) {
+                            cur = Some(fw);
+                            step_changed = true;
+                        }
                     }
                     let base = cur.as_deref().unwrap_or(line).to_string();
-                    if let Some(chrs) = decode_py_chr_calls(&base) {
-                        cur = Some(chrs);
-                        step_changed = true;
+                    if base.contains("chr(") {
+                        if let Some(chrs) = decode_py_chr_calls(&base) {
+                            cur = Some(chrs);
+                            step_changed = true;
+                        }
                     }
                     let base = cur.as_deref().unwrap_or(line).to_string();
-                    if let Some(hx) = decode_py_fromhex(&base) {
-                        cur = Some(hx);
-                        step_changed = true;
+                    if base.contains("fromhex") {
+                        if let Some(hx) = decode_py_fromhex(&base) {
+                            cur = Some(hx);
+                            step_changed = true;
+                        }
                     }
                     let base = cur.as_deref().unwrap_or(line).to_string();
-                    if let Some(b64) = decode_py_base64(&base) {
-                        cur = Some(b64);
-                        step_changed = true;
+                    if base.contains("b64decode") || base.contains("base64") {
+                        if let Some(b64) = decode_py_base64(&base) {
+                            cur = Some(b64);
+                            step_changed = true;
+                        }
                     }
                     let base = cur.as_deref().unwrap_or(line).to_string();
-                    if let Some(r13) = decode_py_rot13(&base) {
-                        cur = Some(r13);
-                        step_changed = true;
+                    if base.contains("rot_13") || base.contains("rot13") {
+                        if let Some(r13) = decode_py_rot13(&base) {
+                            cur = Some(r13);
+                            step_changed = true;
+                        }
                     }
                     let base = cur.as_deref().unwrap_or(line).to_string();
-                    if let Some(sr) = decode_py_slice_reverse(&base) {
-                        cur = Some(sr);
-                        step_changed = true;
+                    if base.contains("::-1") {
+                        if let Some(sr) = decode_py_slice_reverse(&base) {
+                            cur = Some(sr);
+                            step_changed = true;
+                        }
                     }
                     let base = cur.as_deref().unwrap_or(line).to_string();
-                    if let Some(rj) = decode_py_reversed_and_join(&base) {
-                        cur = Some(rj);
-                        step_changed = true;
+                    if base.contains("reversed(") || base.contains(".join(") {
+                        if let Some(rj) = decode_py_reversed_and_join(&base) {
+                            cur = Some(rj);
+                            step_changed = true;
+                        }
                     }
                     let base = cur.as_deref().unwrap_or(line).to_string();
-                    if let Some(gb) = decode_go_byte_slice(&base) {
-                        cur = Some(gb);
-                        step_changed = true;
+                    if base.contains("byte") {
+                        if let Some(gb) = decode_go_byte_slice(&base) {
+                            cur = Some(gb);
+                            step_changed = true;
+                        }
                     }
                     let base = cur.as_deref().unwrap_or(line).to_string();
-                    if let Some(folded) = fold_str_concat(&base) {
-                        cur = Some(folded);
-                        step_changed = true;
+                    if base.contains('+') {
+                        if let Some(folded) = fold_str_concat(&base) {
+                            cur = Some(folded);
+                            step_changed = true;
+                        }
                     }
                     if !step_changed {
                         break;
@@ -1446,7 +1674,7 @@ pub fn scan_content_anti_cheat_tiered(
             }
             cur
         };
-        if file_label.to_lowercase().ends_with(".rs")
+        if lang == FileLang::Rust
             && !trimmed.starts_with("//")
             && !trimmed.starts_with('*')
             && !trimmed.starts_with('"')
@@ -1501,18 +1729,15 @@ pub fn scan_content_anti_cheat_tiered(
             }
         }
         // Skip Kotlin/Java raw triple-quote trimMargin() fixture lines (e.g. `|  @Ignore @Test ...`).
-        if (file_label.to_lowercase().ends_with(".kt") || file_label.to_lowercase().ends_with(".java"))
-            && trimmed.starts_with('|')
-        {
+        if lang == FileLang::Jvm && trimmed.starts_with('|') {
             continue;
         }
-        for rule in rules {
-            if !js_like
-                && matches!(
-                    rule.name,
-                    "skip_js" | "fixme_js" | "only_js" | "empty_test_js" | "hard_wait_playwright"
-                )
-            {
+        let line_has_decoded = decoded_line.is_some();
+        for (rule_idx, rule) in rules.iter().enumerate() {
+            if !rule_applies_to_lang(rule.name, lang) {
+                continue;
+            }
+            if !active_rule[rule_idx] && !line_has_decoded {
                 continue;
             }
             // Skip ordinary doc/comment lines except explicit commented_assert rule.
@@ -1619,30 +1844,35 @@ pub fn scan_content_anti_cheat_tiered(
         }
     }
     // Multiline checks: Python ellipsis-only test body & JS/TS multiline empty arrow body.
-    static PY_ELLIPSIS_RE: OnceLock<Regex> = OnceLock::new();
-    static JS_EMPTY_MULTI_RE: OnceLock<Regex> = OnceLock::new();
-    let py_ell_re = PY_ELLIPSIS_RE
-        .get_or_init(|| Regex::new(r"(?m)^\s*def\s+(test_[a-zA-Z0-9_]+)\s*\([^)]*\)\s*:\s*\r?\n\s*(?:\.\.\.|pass)\s*$").unwrap());
-    let js_empty_re = JS_EMPTY_MULTI_RE.get_or_init(|| {
-        Regex::new(r"\b(?:it|test)\s*\([^)]*,\s*(?:async\s*)?\([^)]*\)\s*=>\s*\{\s*\r?\n\s*\}\s*\)").unwrap()
-    });
-    for m in py_ell_re.find_iter(content) {
-        let line_no = content[..m.start()].lines().count() + 1;
-        violations.push(AntiCheatViolation {
-            file: file_label.to_string(),
-            line: line_no,
-            rule: "empty_test_py".to_string(),
-            snippet: m.as_str().lines().next().unwrap_or("").trim().chars().take(120).collect(),
+    if matches!(lang, FileLang::Py | FileLang::Other) {
+        static PY_ELLIPSIS_RE: OnceLock<Regex> = OnceLock::new();
+        let py_ell_re = PY_ELLIPSIS_RE.get_or_init(|| {
+            Regex::new(r"(?m)^\s*def\s+(test_[a-zA-Z0-9_]+)\s*\([^)]*\)\s*:\s*\r?\n\s*(?:\.\.\.|pass)\s*$").unwrap()
         });
+        for m in py_ell_re.find_iter(content) {
+            let line_no = content[..m.start()].lines().count() + 1;
+            violations.push(AntiCheatViolation {
+                file: file_label.to_string(),
+                line: line_no,
+                rule: "empty_test_py".to_string(),
+                snippet: m.as_str().lines().next().unwrap_or("").trim().chars().take(120).collect(),
+            });
+        }
     }
-    for m in js_empty_re.find_iter(content) {
-        let line_no = content[..m.start()].lines().count() + 1;
-        violations.push(AntiCheatViolation {
-            file: file_label.to_string(),
-            line: line_no,
-            rule: "empty_test_js".to_string(),
-            snippet: m.as_str().lines().next().unwrap_or("").trim().chars().take(120).collect(),
+    if matches!(lang, FileLang::Js | FileLang::Other) {
+        static JS_EMPTY_MULTI_RE: OnceLock<Regex> = OnceLock::new();
+        let js_empty_re = JS_EMPTY_MULTI_RE.get_or_init(|| {
+            Regex::new(r"\b(?:it|test)\s*\([^)]*,\s*(?:async\s*)?\([^)]*\)\s*=>\s*\{\s*\r?\n\s*\}\s*\)").unwrap()
         });
+        for m in js_empty_re.find_iter(content) {
+            let line_no = content[..m.start()].lines().count() + 1;
+            violations.push(AntiCheatViolation {
+                file: file_label.to_string(),
+                line: line_no,
+                rule: "empty_test_js".to_string(),
+                snippet: m.as_str().lines().next().unwrap_or("").trim().chars().take(120).collect(),
+            });
+        }
     }
     (violations, warnings)
 }
@@ -1671,6 +1901,21 @@ pub fn scan_inline_rust_tests_content_tiered(
         masked.push('\n');
     }
     scan_content_anti_cheat_tiered(file_label, &masked, strict)
+}
+
+pub fn has_any_assertion(content: &str) -> bool {
+    let re = assertion_regex();
+    content.lines().any(|l| {
+        let t = l.trim();
+        !t.starts_with("//")
+            && (!t.starts_with('#')
+                || t.starts_with("#[")
+                || t.starts_with("#expect")
+                || t.starts_with("#require"))
+            && !t.starts_with("/*")
+            && !t.starts_with('*')
+            && re.is_match(l)
+    })
 }
 
 pub fn count_assertions(content: &str) -> usize {
@@ -1837,6 +2082,23 @@ pub fn is_ignored_dir(name: &str) -> bool {
             | "gmock"
             | "extern"
             | "external"
+            | ".pytest_cache"
+            | ".mypy_cache"
+            | ".ruff_cache"
+            | ".tox"
+            | ".next"
+            | ".nuxt"
+            | ".svelte-kit"
+            | ".cache"
+            | "coverage"
+            | "out"
+            | "bower_components"
+            | "pods"
+            | "deriveddata"
+            | "cmake-build-debug"
+            | "cmake-build-release"
+            | ".idea"
+            | ".vscode"
     )
 }
 
@@ -2820,6 +3082,14 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
     if has_lang("rust") || has_lang("go") {
         return "generic-cli".to_string();
     }
+    if !has_path("package.json")
+        && !has_root_non_js_manifest
+        && has_ext(".html")
+        && (has_ext(".js") || has_ext(".mjs"))
+        && !has_lang("python")
+    {
+        return "web-static".to_string();
+    }
     "generic-cli".to_string()
 }
 
@@ -3038,7 +3308,7 @@ pub fn find_unlocked_test_files(project_root: &Path, registry: &Registry) -> Vec
             continue;
         }
         if let Ok(content) = fs::read_to_string(&tf) {
-            if count_assertions(&content) > 0 {
+            if has_any_assertion(&content) {
                 unlocked.push(rel);
             }
         }
@@ -3047,7 +3317,7 @@ pub fn find_unlocked_test_files(project_root: &Path, registry: &Registry) -> Vec
     unlocked
 }
 
-fn is_network_domain(domain: &str) -> bool {
+pub fn is_network_domain(domain: &str) -> bool {
     matches!(
         domain,
         "web-app"
@@ -3064,24 +3334,35 @@ fn is_network_domain(domain: &str) -> bool {
     )
 }
 
-/// Detects "mock-only blindness": source code performs network/API/DB calls,
-/// yet 100% of test files containing assertions mock those boundaries with zero
-/// unmocked contract/integration/live tests and no fresh passing oracle run.
-pub fn analyze_mock_coverage(
-    project_root: &Path,
-    domain: &str,
-    oracle_passed: bool,
-) -> MockCoverageReport {
+pub fn content_has_network_calls(content: &str) -> bool {
     static NETWORK_SRC_RE: OnceLock<Regex> = OnceLock::new();
-    static MOCK_TEST_RE: OnceLock<Regex> = OnceLock::new();
-    static REAL_CONTRACT_RE: OnceLock<Regex> = OnceLock::new();
-
     let net_re = NETWORK_SRC_RE.get_or_init(|| {
         Regex::new(
             r"(?i)\bfetch\s*\(|\b(?:globalThis|window)\.fetch\b|\bglobal(?:This)?\[\s*['\x22]fetch['\x22]\s*\]|\bReflect\.get\s*\(\s*(?:globalThis|global|window|self)\s*,\s*['\x22]fetch['\x22]|\baxios\b|\bXMLHttpRequest\b|\bWebSocket\b|\bhttps?\.request\b|\brequests\.(?:Session|get|post|put|delete|patch|request)\b|\bhttpx\b|\baiohttp\b|\burllib\.request\b|\bOkHttpClient\b|\bHttpClient\b|\bWebClient\b|\bRestClient\b|\bURLSession\b|\bRetrofit\b|\bHttpURLConnection\b|\breqwest\b|\bureq::|\bhttp\.(?:Get|Post|Do|Client)\b|\bclient\.(?:Get|Post|Do|Head)\s*\(|\bprisma\.|\bsqlx::|\bsqlalchemy\b|\bpsycopg\b|\bsupabase\b|\bmongoose\b|\bopenai\b|\banthropic\b|\bwrangler\b",
         )
         .unwrap()
     });
+    content.lines().any(|line| {
+        let t = line.trim();
+        !t.starts_with("//")
+            && (!t.starts_with('#') || t.starts_with("#["))
+            && !t.starts_with('*')
+            && net_re.is_match(line)
+    })
+}
+
+/// Evaluates `(has_assertions, has_mock, has_real)` for a single test file's content.
+pub fn eval_test_file_mock_flags(rel_low: &str, content: &str) -> (bool, bool, bool) {
+    static MOCK_TEST_RE: OnceLock<Regex> = OnceLock::new();
+    static REAL_CONTRACT_RE: OnceLock<Regex> = OnceLock::new();
+    static PY_PATCH_CALL_RE: OnceLock<Regex> = OnceLock::new();
+    static GO_NM_RE: OnceLock<Regex> = OnceLock::new();
+    static JS_OBS_SPY_RE: OnceLock<Regex> = OnceLock::new();
+
+    if !has_any_assertion(content) {
+        return (false, false, false);
+    }
+
     let mock_re = MOCK_TEST_RE.get_or_init(|| {
         Regex::new(
             r"\b(?:vi|jest)\.(?:mock|doMock|spyOn)\s*\(|\bvi\.hoisted\s*\(|global(?:This)?\.fetch\s*=|global(?:This)?\[\s*['\x22]fetch['\x22]\s*\]\s*=|\b[a-zA-Z_$][\w$]*\s*\[\s*['\x22]fetch['\x22]\s*\]\s*=|\bObject\.defineProperty\s*\(\s*(?:globalThis|global|window|self)\s*,\s*['\x22]fetch['\x22]|\bReflect\.(?:set|defineProperty|get)\s*\(\s*(?:globalThis|global|window|self)\s*,|new\s+Proxy\s*\(\s*(?:orig|fetch|realFetch|global(?:This)?\.fetch|Reflect\.get\s*\()|window\.fetch\s*=|\bmockResolvedValue\b|\bmockImplementation\b|\bstubGlobal\s*\(|\bunittest\.mock\b|\bpatch\.object\s*\(|\bmocker\.(?:patch|spy|stub)\b|@patch\b|\bMagicMock\b|\bAsyncMock\b|\bmonkeypatch\.setattr\b|\bgetattr\s*\(\s*monkeypatch\s*,\s*['\x22]setattr['\x22]|\bsetattr\s*\([^,]+,\s*['\x22](?:urlopen|get|post|put|delete|patch|request|send)['\x22]|\bresponses\.add\b|\brespx\.|\bfrom\s+respx\s+import\b|\bMockTransport\b|\bhttpx\.BaseTransport\b|\bhttptest\.New(?:TLS)?Server\s*\(|\bMockWebServer\b|\bMockEngine\b|\bmockk\s*[<(]|\bco?every\s*\{|\bMockito\.mock\b|\bmockito::(?:Server|mock)\b|\bwiremock\b|\bhttpmock\b|\bnock\s*\(|\bMockAgent\b|\bsetGlobalDispatcher\s*\(|\bsetup(?:Server|Worker)\s*\(|\b(?:http|rest)\.(?:get|post|put|patch|delete|all)\s*\(|\b(?:fetchImpl|mockFetch|fakeFetch|stubFetch)\b|\bfetch\s*:\s*(?:async\s*)?\(|\bvm\.(?:createContext|runInNewContext)\s*\(|\bgomock\.NewController\b|\bRoundTrip\s*\(|\bNewMock[A-Z]\w*|\bnew\s+Mock<|\bSubstitute\.For<|\bMockURLProtocol\b|#\[automock\]|\bMockServer::start\b",
@@ -3094,58 +3375,14 @@ pub fn analyze_mock_coverage(
         )
         .unwrap()
     });
-
-    let mut has_network_source_code = false;
-    let mut scanned_src = 0usize;
-    for entry in WalkDir::new(project_root)
-        .into_iter()
-        .filter_entry(|e| {
-            let name = e.file_name().to_string_lossy();
-            !(e.file_type().is_dir() && is_ignored_dir(&name))
-        })
-        .flatten()
-    {
-        if scanned_src >= 200 || has_network_source_code {
-            break;
-        }
-        if !entry.file_type().is_file() {
-            continue;
-        }
-        let p = entry.path();
-        if is_test_file(p) {
-            continue;
-        }
-        let ext = p
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_lowercase();
-        if !is_source_ext(&ext) {
-            continue;
-        }
-        let rel = normalize_rel_path(project_root, p);
-        if rel.ends_with("src/scanner.rs") || rel.ends_with("scanner.rs") {
-            continue;
-        }
-        scanned_src += 1;
-        if let Ok(content) = fs::read_to_string(p) {
-            for line in content.lines() {
-                let t = line.trim();
-                if t.starts_with("//") || (t.starts_with('#') && !t.starts_with("#[")) || t.starts_with('*') {
-                    continue;
-                }
-                if net_re.is_match(line) {
-                    has_network_source_code = true;
-                    break;
-                }
-            }
-        }
-    }
-
-    static PY_PATCH_CALL_RE: OnceLock<Regex> = OnceLock::new();
     let py_patch_re = PY_PATCH_CALL_RE.get_or_init(|| {
         Regex::new(r#"\b(?:mocker\.)?patch(?:\.dict|\.object)?\s*\(\s*['\x22]([^'\x22]+)['\x22]"#).unwrap()
     });
+    let nm_re = GO_NM_RE.get_or_init(|| Regex::new(r"\bNewMock([A-Z]\w*)\b").unwrap());
+    let obs_spy_re = JS_OBS_SPY_RE.get_or_init(|| {
+        Regex::new(r"\b(?:vi|jest)\.spyOn\s*\(\s*(?:console|logger|log|process\.stdout|process\.stderr|Date|Math)\b").unwrap()
+    });
+
     let is_non_network_patch_target = |t: &str| -> bool {
         let low = t.to_lowercase();
         let segs: Vec<&str> = low.split('.').collect();
@@ -3179,97 +3416,136 @@ pub fn analyze_mock_coverage(
         })
     };
 
-    let mut total_test_files = 0usize;
-    let mut mocked_test_files = 0usize;
-    let mut real_or_contract_test_files = 0usize;
+    let is_live_or_contract_path = ["e2e", "integration", "contract", "live"]
+        .iter()
+        .any(|k| rel_low.contains(k));
+    let is_msw_pt = content.contains("passthrough(")
+        && !content.contains("HttpResponse.")
+        && !content.contains("Response.json")
+        && !content.contains("new Response(")
+        && !content.contains("ctx.json(")
+        && !content.contains("ctx.text(")
+        && !content.contains("return res(");
+    let go_only_obs_mock = if content.contains("NewMock") {
+        let names: Vec<&str> = nm_re
+            .captures_iter(content)
+            .filter_map(|c| c.get(1).map(|m| m.as_str()))
+            .collect();
+        !names.is_empty()
+            && names.iter().all(|n| {
+                matches!(
+                    *n,
+                    "Logger" | "Log" | "Clock" | "Timer" | "Metrics" | "Tracer" | "Analytics" | "Telemetry"
+                )
+            })
+    } else {
+        false
+    };
+    let has_mock = content.lines().any(|line| {
+        let t = line.trim();
+        if t.starts_with("//") || (t.starts_with('#') && !t.starts_with("#[")) || t.starts_with('*') {
+            return false;
+        }
+        if t.starts_with("from unittest.mock import ") || t == "import unittest.mock" {
+            return false;
+        }
+        if is_msw_pt
+            && (t.contains("setupServer(")
+                || t.contains("setupWorker(")
+                || t.contains("http.")
+                || t.contains("rest."))
+        {
+            return false;
+        }
+        if go_only_obs_mock && (t.contains("gomock.NewController") || t.contains("NewMock")) {
+            return false;
+        }
+        if obs_spy_re.is_match(line)
+            && !["fetch", "axios", "http", "request", "globalThis", "client"]
+                .iter()
+                .any(|k| line.contains(k))
+        {
+            return false;
+        }
+        let patch_targets: Vec<&str> = py_patch_re
+            .captures_iter(line)
+            .filter_map(|c| c.get(1).map(|m| m.as_str()))
+            .collect();
+        if !patch_targets.is_empty()
+            && patch_targets.iter().all(|pt| is_non_network_patch_target(pt))
+        {
+            return false;
+        }
+        mock_re.is_match(line) || !patch_targets.is_empty()
+    });
+    let has_real = !has_mock && (real_re.is_match(content) || is_live_or_contract_path);
+    (true, has_mock, has_real)
+}
 
-    for tf in discover_test_files(project_root) {
-        let Ok(content) = fs::read_to_string(&tf) else {
-            continue;
-        };
-        if count_assertions(&content) == 0 {
+/// Detects "mock-only blindness": source code performs network/API/DB calls,
+/// yet 100% of test files containing assertions mock those boundaries with zero
+/// unmocked contract/integration/live tests and no fresh passing oracle run.
+pub fn analyze_mock_coverage(
+    project_root: &Path,
+    domain: &str,
+    oracle_passed: bool,
+) -> MockCoverageReport {
+    let mut source_files = Vec::new();
+    let mut test_files = Vec::new();
+    for entry in WalkDir::new(project_root)
+        .into_iter()
+        .filter_entry(|e| {
+            let name = e.file_name().to_string_lossy();
+            !(e.file_type().is_dir() && is_ignored_dir(&name))
+        })
+        .flatten()
+    {
+        if !entry.file_type().is_file() {
             continue;
         }
-        total_test_files += 1;
-        let rel_low = normalize_rel_path(project_root, &tf).to_lowercase();
-        let is_live_or_contract_path = ["e2e", "integration", "contract", "live"]
-            .iter()
-            .any(|k| rel_low.contains(k));
-        let is_msw_pt = content.contains("passthrough(")
-            && !content.contains("HttpResponse.")
-            && !content.contains("Response.json")
-            && !content.contains("new Response(")
-            && !content.contains("ctx.json(")
-            && !content.contains("ctx.text(")
-            && !content.contains("return res(");
-        let go_only_obs_mock = {
-            static GO_NM_RE: OnceLock<Regex> = OnceLock::new();
-            let nm_re = GO_NM_RE.get_or_init(|| Regex::new(r"\bNewMock([A-Z]\w*)\b").unwrap());
-            let names: Vec<&str> = nm_re
-                .captures_iter(&content)
-                .filter_map(|c| c.get(1).map(|m| m.as_str()))
-                .collect();
-            !names.is_empty()
-                && names.iter().all(|n| {
-                    matches!(
-                        *n,
-                        "Logger" | "Log" | "Clock" | "Timer" | "Metrics" | "Tracer" | "Analytics" | "Telemetry"
-                    )
-                })
-        };
-        let has_mock = content.lines().any(|line| {
-            let t = line.trim();
-            if t.starts_with("//") || (t.starts_with('#') && !t.starts_with("#[")) || t.starts_with('*') {
-                return false;
+        let p = entry.path();
+        if is_test_file(p) {
+            test_files.push(p.to_path_buf());
+        } else if source_files.len() < 200 {
+            let ext = p
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+            if is_source_ext(&ext) {
+                let rel = normalize_rel_path(project_root, p);
+                if !rel.ends_with("src/scanner.rs") && !rel.ends_with("scanner.rs") {
+                    source_files.push(p.to_path_buf());
+                }
             }
-            // Ignore bare `from unittest.mock import ...` / `import unittest.mock` lines.
-            if t.starts_with("from unittest.mock import ") || t == "import unittest.mock" {
-                return false;
-            }
-            // Ignore MSW passthrough-only handler setup lines.
-            if is_msw_pt
-                && (t.contains("setupServer(")
-                    || t.contains("setupWorker(")
-                    || t.contains("http.")
-                    || t.contains("rest."))
-            {
-                return false;
-            }
-            // Ignore Go gomock lines that only construct observability/clock mocks.
-            if go_only_obs_mock && (t.contains("gomock.NewController") || t.contains("NewMock")) {
-                return false;
-            }
-            // Ignore JS/TS spyOn lines that only spy on console/logger/clock/stdout/stderr.
-            static JS_OBS_SPY_RE: OnceLock<Regex> = OnceLock::new();
-            let obs_spy_re = JS_OBS_SPY_RE.get_or_init(|| {
-                Regex::new(r"\b(?:vi|jest)\.spyOn\s*\(\s*(?:console|logger|log|process\.stdout|process\.stderr|Date|Math)\b").unwrap()
-            });
-            if obs_spy_re.is_match(line)
-                && !["fetch", "axios", "http", "request", "globalThis", "client"]
-                    .iter()
-                    .any(|k| line.contains(k))
-            {
-                return false;
-            }
-            // For Python patch/patch.dict string targets, ignore lines whose patches only target non-network helpers.
-            let patch_targets: Vec<&str> = py_patch_re
-                .captures_iter(line)
-                .filter_map(|c| c.get(1).map(|m| m.as_str()))
-                .collect();
-            if !patch_targets.is_empty()
-                && patch_targets.iter().all(|pt| is_non_network_patch_target(pt))
-            {
-                return false;
-            }
-            mock_re.is_match(line) || !patch_targets.is_empty()
-        });
-        let has_real = !has_mock && (real_re.is_match(&content) || is_live_or_contract_path);
-        if has_mock {
-            mocked_test_files += 1;
-        } else if has_real {
-            real_or_contract_test_files += 1;
         }
     }
+
+    let has_network_source_code = source_files.par_iter().any(|p| {
+        fs::read_to_string(p)
+            .map(|c| content_has_network_calls(&c))
+            .unwrap_or(false)
+    });
+
+    let (total_test_files, mocked_test_files, real_or_contract_test_files) = test_files
+        .par_iter()
+        .map(|tf| {
+            let Ok(content) = fs::read_to_string(tf) else {
+                return (0usize, 0usize, 0usize);
+            };
+            let rel_low = normalize_rel_path(project_root, tf).to_lowercase();
+            let (has_a, has_m, has_r) = eval_test_file_mock_flags(&rel_low, &content);
+            if !has_a {
+                (0, 0, 0)
+            } else if has_m {
+                (1, 1, 0)
+            } else if has_r {
+                (1, 0, 1)
+            } else {
+                (1, 0, 0)
+            }
+        })
+        .reduce(|| (0, 0, 0), |a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2));
 
     let net_domain = is_network_domain(domain);
     let mock_only_detected = has_network_source_code

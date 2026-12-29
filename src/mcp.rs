@@ -6,9 +6,9 @@ use crate::glossary::{
     classify_text, compute_requirement_coverage, normalize_for_match, seed_glossary_from_adapter,
 };
 use crate::models::{
-    CaseStatus, DomainRubric, EnforcementMode, EntityPayloadCase, Facet, GlossaryTerm,
-    InvariantEntry, LabCheckpoint, LabManifest, PayloadAssertion, RequirementRecord,
-    RequirementStatus, ResearchSource, RunTier, TestCaseRecord, TestKind,
+    AntiCheatViolation, CaseStatus, DomainRubric, EnforcementMode, EntityPayloadCase, Facet,
+    GlossaryTerm, InvariantEntry, LabCheckpoint, LabManifest, MockCoverageReport, PayloadAssertion,
+    RequirementRecord, RequirementStatus, ResearchSource, RunTier, TestCaseRecord, TestKind,
 };
 use crate::ratchet::{escalate_ratchet, floor_for_level, level_for_loc, validate_new_case, validate_supersede};
 use crate::research::search_web_hybrid;
@@ -17,15 +17,17 @@ use crate::runner::{
     resolve_python_pytest_cmd,
 };
 use crate::scanner::{
-    analyze_mock_coverage, detect_domain, detect_project_profile, discover_test_files,
-    find_unlocked_test_files, infer_scope, is_ignored_dir, scan_inline_rust_tests_content_tiered,
+    analyze_mock_coverage, content_has_network_calls, detect_domain, detect_project_profile,
+    discover_test_files, eval_test_file_mock_flags, find_unlocked_test_files, infer_scope,
+    is_ignored_dir, is_network_domain, is_source_ext, is_test_file,
+    scan_content_anti_cheat_tiered, scan_inline_rust_tests_content_tiered,
     scan_test_file_with_profile,
 };
 use crate::storage::{
     append_archive_case, append_audit, clear_checkpoint, lab_exists, load_checkpoint,
     load_entity_families, load_glossary, load_manifest, load_registry, load_requirements,
     load_state, normalize_rel_path, save_checkpoint, save_entity_families, save_glossary,
-    save_manifest, save_registry, save_requirements, save_state, write_invariants_md,
+    save_manifest, save_registry, save_requirements, save_state, sha256_bytes, write_invariants_md,
 };
 use crate::stress::{run_builtin_stress, run_external_stress, run_shell};
 use crate::variants::{
@@ -33,7 +35,9 @@ use crate::variants::{
 };
 use anyhow::{bail, Result};
 use chrono::Utc;
+use rayon::prelude::*;
 use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -133,41 +137,41 @@ pub fn tool_definitions() -> Value {
     json!([
         {
             "name": "lab_init",
-            "description": "Initialize TestLab (.testlab/) in a project (greenfield or brownfield baseline). Auto-detects language, framework, LOC, domain adapter, and locks existing tests as baseline SHA-256 ratchet.",
+            "description": "Init .testlab/ (stack, ratchet).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string", "description": "Project root path (default: cwd)" },
-                    "domain": { "type": "string", "description": "Domain id (web-app, python-core, quant-trading, mobile-android, mobile-ios, embedded-gateway, generic-cli, ai-agent-llm, data-ml, backend-api, desktop-windows, game-dev, 3d-cad-blender, fintech-accounting, healthcare-clinical, devops-infra, cybersecurity, robotics-control, legal-contracts, ecommerce-logistics, edtech-lms, tax-audit, insurance-claims, agri-manufacturing, biotech-pharma, media-content, or custom)" },
-                    "brownfield": { "type": "boolean", "description": "If true, snapshots existing tests as baseline without rejecting legacy shallow tests" },
+                    "path": { "type": "string" },
+                    "domain": { "type": "string" },
+                    "brownfield": { "type": "boolean" },
                     "mode": { "type": "string", "enum": ["enforce", "ask", "warn", "shadow"] },
-                    "strict_anti_cheat": { "type": "boolean", "description": "If true, enables Strict paranoid anti-cheat mode (blocks gray-zone/obfuscation patterns). Default false (Standard low-FP daily driver)." }
+                    "strict_anti_cheat": { "type": "boolean" }
                 }
             }
         },
         {
             "name": "lab_memory_query",
-            "description": "Query scoped invariants, locked tests, and ratchet level for specific files/modules to prevent forgetting old requirements (ultra-low-token brief mode by default).",
+            "description": "Query scoped invariants, locks, glossary.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "path": { "type": "string" },
-                    "module_scope": { "type": "string", "description": "Optional prefix filter like src/auth" },
-                    "target_files": { "type": "array", "items": { "type": "string" }, "description": "Optional list of files about to be edited" },
-                    "brief": { "type": "boolean", "description": "Compact token-saving output (default: true)" }
+                    "module_scope": { "type": "string" },
+                    "target_files": { "type": "array", "items": { "type": "string" } },
+                    "brief": { "type": "boolean" }
                 }
             }
         },
         {
             "name": "lab_register_case",
-            "description": "Register a new test case before or after writing code. Runs Anti-Cheat Scanner and Multi-Faceted Variant Matrix check; rejects shallow or skipping tests.",
+            "description": "Register test case (anti-cheat checked).",
             "inputSchema": {
                 "type": "object",
                 "required": ["id", "file", "module_scope", "summary"],
                 "properties": {
                     "path": { "type": "string" },
                     "id": { "type": "string" },
-                    "file": { "type": "string", "description": "Relative or absolute path to test file" },
+                    "file": { "type": "string" },
                     "module_scope": { "type": "string" },
                     "kind": { "type": "string", "enum": ["contract", "internal"] },
                     "facets": {
@@ -178,17 +182,17 @@ pub fn tool_definitions() -> Value {
                         }
                     },
                     "summary": { "type": "string" },
-                    "lock": { "type": "boolean", "description": "If true, locks SHA-256 hash immediately" },
-                    "requirement_ids": { "type": "array", "items": { "type": "string" }, "description": "Optional requirement IDs covered by this case (must already exist unless auto_create_requirement=true)" },
-                    "auto_create_requirement": { "type": "boolean", "description": "If true, creates stub Active requirements for unknown requirement_ids" },
-                    "entity_family": { "type": "string", "description": "Optional entity family ID linked to this case" },
-                    "glossary_terms": { "type": "array", "items": { "type": "string" }, "description": "Optional glossary terms exercised by this case" }
+                    "lock": { "type": "boolean" },
+                    "requirement_ids": { "type": "array", "items": { "type": "string" } },
+                    "auto_create_requirement": { "type": "boolean" },
+                    "entity_family": { "type": "string" },
+                    "glossary_terms": { "type": "array", "items": { "type": "string" } }
                 }
             }
         },
         {
             "name": "lab_run",
-            "description": "Run tests by tier (fast, regression, stress, failed_only, formal, oracle) with BLAKE3 cache skipping, auto-lock drift / mock-only checks, and Delta-Only compact JSON output (~35 tokens on PASS).",
+            "description": "Run tests by tier (Delta-Only JSON).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -196,27 +200,27 @@ pub fn tool_definitions() -> Value {
                     "tier": { "type": "string", "enum": ["fast", "regression", "stress", "failed_only", "formal", "oracle"] },
                     "module_filter": { "type": "string" },
                     "variants": { "type": "integer" },
-                    "auto_lock_new": { "type": "boolean", "description": "When true and run PASSes, automatically scans and locks newly created valid test files into registry.json" }
+                    "auto_lock_new": { "type": "boolean" }
                 }
             }
         },
         {
             "name": "lab_stress",
-            "description": "Run TestLab's high-speed parallel variant/property/fuzz engine (100,000 to 10,000,000+ variants) with deterministic seed, corpus replay, and auto-freezing of failures.",
+            "description": "Run parallel deterministic stress fuzz.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "path": { "type": "string" },
-                    "target": { "type": "string", "description": "core_invariants, ratchet_monotonic, prng_determinism, or external command" },
-                    "variants": { "type": "integer", "description": "Number of variants to execute (default: 100000)" },
+                    "target": { "type": "string" },
+                    "variants": { "type": "integer" },
                     "seed": { "type": "integer" },
-                    "command": { "type": "string", "description": "Optional external stress command emitting TESTLAB_METRICS:{...}" }
+                    "command": { "type": "string" }
                 }
             }
         },
         {
             "name": "lab_audit_integrity",
-            "description": "Verify SHA-256 hashes of all LOCKED tests and scan all test files for anti-cheat violations (.skip, .only, commented asserts, empty tests).",
+            "description": "Verify locks, anti-cheat, mock coverage.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -226,7 +230,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_supersede_case",
-            "description": "Autonomous Ratchet Gate to replace an obsolete LOCKED test. Auto-approves ONLY when reason>=20 chars, replacement passes Anti-Cheat + Multi-Facet checks, replacement passes execution, and assertion/variant counts do not regress.",
+            "description": "Replace locked test with stronger one.",
             "inputSchema": {
                 "type": "object",
                 "required": ["old_case_id", "new_case_id", "new_file", "reason"],
@@ -250,7 +254,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_save_domain_rubric",
-            "description": "Save a custom domain verification rubric (Evidence-Gated: >=3 invariants, >=3 domain hazards, oracle_command, min_variants>=1000, and >=2 research_sources unless proprietary_offline=true).",
+            "description": "Save custom domain rubric.",
             "inputSchema": {
                 "type": "object",
                 "required": ["domain", "display_name", "invariants", "domain_hazards", "oracle_command", "min_variants"],
@@ -263,23 +267,13 @@ pub fn tool_definitions() -> Value {
                     "oracle_command": { "type": "string" },
                     "min_variants": { "type": "integer" },
                     "proprietary_offline": { "type": "boolean" },
-                    "research_sources": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "title": { "type": "string" },
-                                "url": { "type": "string" },
-                                "finding": { "type": "string" }
-                            }
-                        }
-                    }
+                    "research_sources": { "type": "array", "items": { "type": "object" } }
                 }
             }
         },
         {
             "name": "lab_research",
-            "description": "Built-in hybrid web/GitHub search engine for discovering standards, edge cases, and test tools in unfamiliar domains (SearXNG/Tavily/Brave -> zero-key DuckDuckGo Lite + GitHub API fallback + local cache).",
+            "description": "Cached web/GitHub domain search.",
             "inputSchema": {
                 "type": "object",
                 "required": ["query"],
@@ -293,7 +287,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_checkpoint",
-            "description": "Save, load, or clear a compact working-state handoff (~150-200 tokens) in .testlab/checkpoint.json so context stays sharp across /compact and long sessions.",
+            "description": "Save/load/clear handoff checkpoint.",
             "inputSchema": {
                 "type": "object",
                 "required": ["action"],
@@ -310,7 +304,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_glossary",
-            "description": "Manage domain terminology glossary (.testlab/glossary.json): register canonical terms/aliases/negative traps, query, classify text (with Vietnamese/NFD/homoglyph normalization), seed from domain adapter, or delete terms.",
+            "description": "Glossary terms, aliases & classify.",
             "inputSchema": {
                 "type": "object",
                 "required": ["action"],
@@ -332,7 +326,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_requirement",
-            "description": "Manage requirement traceability (.testlab/requirements.json): register requirements, link cases/families/terms, inspect coverage status, and verify that all Active 'must' requirements have locked tests or passing entity families.",
+            "description": "Register, link & verify requirements.",
             "inputSchema": {
                 "type": "object",
                 "required": ["action"],
@@ -353,7 +347,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_entity_family",
-            "description": "Prevent cross-entity regression (.testlab/entity_families.json): record bug pattern on Entity A, add sibling Entity B, verify payload assertions & source anti-patterns across explicit and glossary-inherited siblings, seed from adapter, or list rules.",
+            "description": "Entity A->B invariant family guards.",
             "inputSchema": {
                 "type": "object",
                 "required": ["action"],
@@ -382,7 +376,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_corpus",
-            "description": "Generate, stream-fuzz, or inspect bounded-resource 6-axis horizontal variant corpora (.testlab/corpus/*.jsonl) with built-in 3-layer oracle or external command protocol.",
+            "description": "Generate/fuzz/inspect 6-axis corpora.",
             "inputSchema": {
                 "type": "object",
                 "required": ["action"],
@@ -404,7 +398,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_contract",
-            "description": "Design-by-Contract (requires/ensures) & Formal Verification tier: register, list, bounded-exhaustive verify (auto-shrink + corpus freeze + vacuous check), prove via Kani/CrossHair+Z3, or scaffold Rust/Python/TypeScript harnesses.",
+            "description": "DbC requires/ensures contracts.",
             "inputSchema": {
                 "type": "object",
                 "required": ["action"],
@@ -431,25 +425,25 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_mutate",
-            "description": "Safe pure-Rust Mutation Testing ('who tests the tests?'): injects targeted logic faults (rel_op, bool_op, arith_op, bool_lit) into source code, runs tests with per-mutant timeout, reports mutation score & surviving weak spots, and restores original bytes via RAII Drop guard.",
+            "description": "Mutation testing with RAII restore.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "path": { "type": "string" },
                     "target_files": { "type": "array", "items": { "type": "string" } },
                     "module_scope": { "type": "string" },
-                    "command": { "type": "string", "description": "Optional test command override (defaults to manifest.commands.fast)" },
-                    "max_mutants": { "type": "integer", "description": "Maximum mutants to execute (1..200, default 20)" },
-                    "timeout_ms": { "type": "integer", "description": "Per-mutant timeout in ms (default 15000)" },
-                    "min_score": { "type": "number", "description": "Optional minimum mutation score % threshold (0..100)" },
+                    "command": { "type": "string" },
+                    "max_mutants": { "type": "integer" },
+                    "timeout_ms": { "type": "integer" },
+                    "min_score": { "type": "number" },
                     "seed": { "type": "integer" },
-                    "dry_run": { "type": "boolean", "description": "Preview candidate mutants without editing any file" }
+                    "dry_run": { "type": "boolean" }
                 }
             }
         },
         {
             "name": "lab_stateful",
-            "description": "Stateful Model-Based Fuzzing (Hypothesis RuleBasedStateMachine-style): register, list, load built-in presets (trading_order, ecommerce_cart, wallet_ledger), and verify randomized ordered action sequences in parallel with deterministic delta-shrinking & DEAD_ACTION detection.",
+            "description": "Stateful model fuzzing + shrinking.",
             "inputSchema": {
                 "type": "object",
                 "required": ["action"],
@@ -471,7 +465,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_redteam",
-            "description": "AI/RAG Red-Team & Regression Matrix (promptfoo/deepeval-style): generate multi-category probes (prompt_injection, schema_drift, hallucination_guard, terminology_consistency, pronoun_consistency), evaluate inline/JSONL/command responses against .testlab/glossary.json & Naughty Strings, or audit_text single responses.",
+            "description": "AI/RAG red-team matrix & audit.",
             "inputSchema": {
                 "type": "object",
                 "required": ["action"],
@@ -498,7 +492,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_openapi",
-            "description": "OpenAPI JSON/YAML Auto-Fuzzer (schemathesis-style): inspect endpoints, generate boundary/negative/missing-required/Naughty-String HTTP corpora, and fuzz live HTTP endpoints via ureq to catch 5xx crashes, invalid JSON bodies, timeouts, and 429s.",
+            "description": "OpenAPI JSON/YAML endpoint fuzzer.",
             "inputSchema": {
                 "type": "object",
                 "required": ["action", "spec"],
@@ -2325,86 +2319,183 @@ pub fn audit_integrity(project_root: &Path) -> Result<Value> {
     let manifest_opt = load_manifest(project_root).ok();
     let strict = manifest_opt.as_ref().map(|m| m.strict_anti_cheat).unwrap_or(false);
     let registry = load_registry(project_root)?;
-    let mut hash_mismatches = Vec::new();
+
+    // Build lookup maps for locked & registered test cases.
+    let mut locked_by_rel: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    let mut registered_rels: HashSet<String> = HashSet::new();
     let mut missing_files = Vec::new();
-    let mut anti_cheat_violations = Vec::new();
-    let mut standard_warns = Vec::new();
+    let mut locked_total = 0usize;
+    let mut test_paths_map: HashMap<String, PathBuf> = HashMap::new();
 
-    for c in registry.cases.iter().filter(|c| c.status == CaseStatus::Locked) {
-        let p = project_root.join(&c.file);
-        if !p.is_file() {
-            missing_files.push(json!({ "case_id": c.id, "file": c.file }));
-            continue;
+    for c in &registry.cases {
+        if matches!(c.status, CaseStatus::Locked | CaseStatus::Red) {
+            registered_rels.insert(c.file.to_lowercase());
         }
-        if let Ok((scan, warns)) = scan_test_file_with_profile(project_root, &p, strict) {
-            if scan.sha256 != c.sha256 {
-                hash_mismatches.push(json!({
-                    "case_id": c.id,
-                    "file": c.file,
-                    "expected_sha256": c.sha256,
-                    "actual_sha256": scan.sha256
-                }));
-            }
-            for v in scan.violations {
-                anti_cheat_violations.push(v);
-            }
-            for w in warns {
-                standard_warns.push(w);
-            }
-        }
-    }
-
-    for tf in discover_test_files(project_root) {
-        let rel = normalize_rel_path(project_root, &tf);
-        if let Ok((scan, warns)) = scan_test_file_with_profile(project_root, &tf, strict) {
-            for v in scan.violations {
-                if !anti_cheat_violations.iter().any(|x| x.file == rel && x.line == v.line && x.rule == v.rule) {
-                    anti_cheat_violations.push(v);
-                }
-            }
-            for w in warns {
-                if !standard_warns.iter().any(|x| x.file == rel && x.line == w.line && x.rule == w.rule) {
-                    standard_warns.push(w);
-                }
-            }
-        }
-    }
-
-    // Also scan inline #[cfg(test)] blocks inside src/*.rs
-    let src_dir = project_root.join("src");
-    if src_dir.is_dir() {
-        for entry in WalkDir::new(&src_dir)
-            .into_iter()
-            .filter_entry(|e| {
-                let name = e.file_name().to_string_lossy();
-                !(e.file_type().is_dir() && is_ignored_dir(&name))
-            })
-            .flatten()
-        {
-            if !entry.file_type().is_file() {
+        if c.status == CaseStatus::Locked {
+            locked_total += 1;
+            let p = project_root.join(&c.file);
+            if !p.is_file() {
+                missing_files.push(json!({ "case_id": c.id, "file": c.file }));
                 continue;
             }
-            let p = entry.path();
-            if p.extension().and_then(|s| s.to_str()).map(|e| e.eq_ignore_ascii_case("rs")).unwrap_or(false) {
+            let rel_low = c.file.to_lowercase();
+            locked_by_rel
+                .entry(rel_low.clone())
+                .or_default()
+                .push((c.id.clone(), c.sha256.clone()));
+            test_paths_map.entry(rel_low).or_insert(p);
+        }
+    }
+
+    // Single WalkDir pass collecting discovered test files, inline Rust src/*.rs files, and <=200 source files.
+    let mut rust_src_files: Vec<PathBuf> = Vec::new();
+    let mut source_files: Vec<PathBuf> = Vec::new();
+    let mut discovered_test_rels: HashSet<String> = HashSet::new();
+    let src_dir = project_root.join("src");
+    for entry in WalkDir::new(project_root)
+        .into_iter()
+        .filter_entry(|e| {
+            let name = e.file_name().to_string_lossy();
+            !(e.file_type().is_dir() && is_ignored_dir(&name))
+        })
+        .flatten()
+    {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let p = entry.path();
+        if is_test_file(p) {
+            let rel = normalize_rel_path(project_root, p);
+            let rel_low = rel.to_lowercase();
+            discovered_test_rels.insert(rel_low.clone());
+            test_paths_map.entry(rel_low).or_insert_with(|| p.to_path_buf());
+        } else {
+            let ext = p
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+            if ext == "rs" && p.starts_with(&src_dir) {
+                rust_src_files.push(p.to_path_buf());
+            }
+            if source_files.len() < 200 && is_source_ext(&ext) {
                 let rel = normalize_rel_path(project_root, p);
-                if let Ok(content) = fs::read_to_string(p) {
-                    let (viols, warns) = scan_inline_rust_tests_content_tiered(&rel, &content, strict);
-                    for v in viols {
-                        if !anti_cheat_violations.iter().any(|x| x.file == rel && x.line == v.line && x.rule == v.rule) {
-                            anti_cheat_violations.push(v);
-                        }
-                    }
-                    for w in warns {
-                        if !standard_warns.iter().any(|x| x.file == rel && x.line == w.line && x.rule == w.rule) {
-                            standard_warns.push(w);
-                        }
-                    }
+                if !rel.ends_with("src/scanner.rs") && !rel.ends_with("scanner.rs") {
+                    source_files.push(p.to_path_buf());
                 }
             }
         }
     }
 
-    let unlocked_test_files = find_unlocked_test_files(project_root, &registry);
+    // Single parallel pass over deduplicated test files: read ONCE, hash, anti-cheat, mock flags, unlocked check.
+    let test_items: Vec<(String, PathBuf)> = test_paths_map.into_iter().collect();
+    struct PerFileAudit {
+        hash_mismatches: Vec<Value>,
+        violations: Vec<AntiCheatViolation>,
+        warnings: Vec<AntiCheatViolation>,
+        unlocked: Option<String>,
+        mock_stats: (usize, usize, usize), // (total, mocked, real)
+    }
+    let per_file_results: Vec<PerFileAudit> = test_items
+        .par_iter()
+        .map(|(rel_low, path)| {
+            let mut res = PerFileAudit {
+                hash_mismatches: Vec::new(),
+                violations: Vec::new(),
+                warnings: Vec::new(),
+                unlocked: None,
+                mock_stats: (0, 0, 0),
+            };
+            let Ok(bytes) = fs::read(path) else {
+                return res;
+            };
+            let rel = normalize_rel_path(project_root, path);
+            if let Some(expected_list) = locked_by_rel.get(rel_low) {
+                let actual_sha = sha256_bytes(&bytes);
+                for (cid, exp_sha) in expected_list {
+                    if actual_sha != *exp_sha {
+                        res.hash_mismatches.push(json!({
+                            "case_id": cid,
+                            "file": rel,
+                            "expected_sha256": exp_sha,
+                            "actual_sha256": actual_sha
+                        }));
+                    }
+                }
+            }
+            let content = String::from_utf8_lossy(&bytes);
+            let (viols, warns) = scan_content_anti_cheat_tiered(&rel, &content, strict);
+            res.violations = viols;
+            res.warnings = warns;
+            if discovered_test_rels.contains(rel_low) {
+                let (has_a, has_m, has_r) = eval_test_file_mock_flags(rel_low, &content);
+                if has_a {
+                    res.mock_stats = if has_m {
+                        (1, 1, 0)
+                    } else if has_r {
+                        (1, 0, 1)
+                    } else {
+                        (1, 0, 0)
+                    };
+                    if !registered_rels.contains(rel_low) {
+                        res.unlocked = Some(rel);
+                    }
+                }
+            }
+            res
+        })
+        .collect();
+
+    let mut hash_mismatches = Vec::new();
+    let mut anti_cheat_violations = Vec::new();
+    let mut standard_warns = Vec::new();
+    let mut unlocked_test_files = Vec::new();
+    let mut total_test_files = 0usize;
+    let mut mocked_test_files = 0usize;
+    let mut real_or_contract_test_files = 0usize;
+
+    for r in per_file_results {
+        hash_mismatches.extend(r.hash_mismatches);
+        anti_cheat_violations.extend(r.violations);
+        standard_warns.extend(r.warnings);
+        if let Some(u) = r.unlocked {
+            unlocked_test_files.push(u);
+        }
+        total_test_files += r.mock_stats.0;
+        mocked_test_files += r.mock_stats.1;
+        real_or_contract_test_files += r.mock_stats.2;
+    }
+
+    // Parallel scan of inline #[cfg(test)] blocks inside src/*.rs (skip files without #[cfg(test)]).
+    let inline_results: Vec<(Vec<AntiCheatViolation>, Vec<AntiCheatViolation>)> = rust_src_files
+        .par_iter()
+        .filter_map(|p| {
+            let content = fs::read_to_string(p).ok()?;
+            if !content.contains("#[cfg(test)]") {
+                return None;
+            }
+            let rel = normalize_rel_path(project_root, p);
+            Some(scan_inline_rust_tests_content_tiered(&rel, &content, strict))
+        })
+        .collect();
+    for (viols, warns) in inline_results {
+        anti_cheat_violations.extend(viols);
+        standard_warns.extend(warns);
+    }
+
+    // Deterministic ordering & dedupe.
+    anti_cheat_violations.sort_by(|a, b| a.file.cmp(&b.file).then(a.line.cmp(&b.line)).then(a.rule.cmp(&b.rule)));
+    anti_cheat_violations.dedup_by(|a, b| a.file == b.file && a.line == b.line && a.rule == b.rule);
+    standard_warns.sort_by(|a, b| a.file.cmp(&b.file).then(a.line.cmp(&b.line)).then(a.rule.cmp(&b.rule)));
+    standard_warns.dedup_by(|a, b| a.file == b.file && a.line == b.line && a.rule == b.rule);
+    unlocked_test_files.sort();
+    hash_mismatches.sort_by(|a, b| {
+        a["case_id"].as_str().cmp(&b["case_id"].as_str())
+    });
+    missing_files.sort_by(|a, b| {
+        a["case_id"].as_str().cmp(&b["case_id"].as_str())
+    });
+
     let domain = manifest_opt
         .map(|m| m.domain)
         .unwrap_or_else(|| "generic-cli".to_string());
@@ -2422,7 +2513,34 @@ pub fn audit_integrity(project_root: &Path) -> Result<Value> {
             (None, Some(_)) => true,
             _ => false,
         };
-    let mock_coverage = analyze_mock_coverage(project_root, &domain, oracle_fresh);
+    let has_network_source_code = source_files.par_iter().any(|p| {
+        fs::read_to_string(p)
+            .map(|c| content_has_network_calls(&c))
+            .unwrap_or(false)
+    });
+    let net_domain = is_network_domain(&domain);
+    let mock_only_detected = has_network_source_code
+        && total_test_files > 0
+        && mocked_test_files == total_test_files
+        && real_or_contract_test_files == 0
+        && !oracle_fresh;
+    let mock_warning = if mock_only_detected {
+        Some(format!(
+            "MOCK_ONLY_COVERAGE: {mocked_test_files}/{total_test_files} test file(s) mock network/API calls (0 unmocked contract/integration/live tests) while source code calls network/API/DB. Add >=1 unmocked contract/integration test or run live oracle (`lab_run` tier=\"oracle\") to verify real latency & API responses."
+        ))
+    } else {
+        None
+    };
+    let mock_coverage = MockCoverageReport {
+        has_network_source_code,
+        is_network_domain: net_domain,
+        total_test_files,
+        mocked_test_files,
+        real_or_contract_test_files,
+        mock_only_detected,
+        warning: mock_warning,
+    };
+
     let mut warnings = Vec::new();
     if pruned_stale_dirty_edits > 0 {
         warnings.push(format!(
@@ -2455,7 +2573,7 @@ pub fn audit_integrity(project_root: &Path) -> Result<Value> {
     Ok(json!({
         "status": if ok { "CLEAN" } else { "VIOLATION" },
         "anti_cheat_profile": if strict { "strict" } else { "standard" },
-        "locked_cases": registry.cases.iter().filter(|c| c.status == CaseStatus::Locked).count(),
+        "locked_cases": locked_total,
         "unlocked_count": unlocked_test_files.len(),
         "unlocked_test_files": unlocked_test_files,
         "pruned_stale_dirty_edits": pruned_stale_dirty_edits,

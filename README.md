@@ -9,7 +9,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/built%20with-Rust-orange.svg)](Cargo.toml)
 [![MCP Tools](https://img.shields.io/badge/MCP-19%20tools-purple.svg)](#19-mcp-tools)
-[![Domain Adapters](https://img.shields.io/badge/adapters-26%20domains-teal.svg)](#26-shipped-domain-adapters)
+[![Domain Adapters](https://img.shields.io/badge/adapters-27%20domains-teal.svg)](#27-shipped-domain-adapters)
 
 ![TestLab Demo](assets/demo.gif)
 
@@ -114,11 +114,11 @@ Vendored/third-party folders (`vendor`, `third_party`, `googletest`, `gmock`, `e
 
 ---
 
-## 26 Shipped Domain Adapters
+## 27 Shipped Domain Adapters
 
 Plain JSON specs under `adapters/*.json` providing invariants, hazards, optimization signals, terminology, and variant axes:
 
-- **Engineering & Platforms (15):** `web-app`, `backend-api`, `python-core`, `generic-cli`, `mobile-android`, `mobile-ios`, `desktop-windows`, `devops-infra`, `embedded-gateway`, `robotics-control`, `game-dev`, `3d-cad-blender`, `cybersecurity`, `data-ml`, `ai-agent-llm`
+- **Engineering & Platforms (16):** `web-app`, `web-static`, `backend-api`, `python-core`, `generic-cli`, `mobile-android`, `mobile-ios`, `desktop-windows`, `devops-infra`, `embedded-gateway`, `robotics-control`, `game-dev`, `3d-cad-blender`, `cybersecurity`, `data-ml`, `ai-agent-llm`
 - **Regulated & Industry Verticals (11):** `quant-trading`, `fintech-accounting`, `healthcare-clinical`, `legal-contracts`, `ecommerce-logistics`, `edtech-lms`, `tax-audit`, `insurance-claims`, `agri-manufacturing`, `biotech-pharma`, `media-content`
 
 Drop a new `adapters/<domain>.json` and run `cargo test --release` — schema and rigor are validated automatically. See [CONTRIBUTING.md](CONTRIBUTING.md).
