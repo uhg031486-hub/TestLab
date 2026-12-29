@@ -2,6 +2,14 @@
 
 All notable changes to **TestLab** are documented in this file.
 
+## v1.9.0 (2026-12-29)
+- Added **Monotonic Optimization Ratchet** (`lab_optimize` / `testlab cli optimize`): records Pareto `p50_ms`/`p95_ms`/`artifact_bytes` baselines with warmup + median noise guard, emits leverage-ordered `challenge` playbooks enriched with Hub lessons, promotes faster/smaller champions (auto-publishing winning techniques), blocks regressions, and requires `>= 2` distinct measured hypotheses for `PARITY_VERIFIED`.
+- Added **Global Cross-Session Hub** (`lab_hub` / `testlab cli hub`): shares findings (`report`/`inbox`/`resolve`) and proven optimization/bug-prevention lessons across agent sessions and servers via `~/.testlab/hub/` (or `TESTLAB_HUB_DIR`) with automatic secret/home-path redaction, idempotent directory/HTTP `sync`, and debounced one-shot alerts in `SessionStart`/`PreInvocation` hooks.
+- Added **Polyglot / Workspace-Root `.testlab/`** support (`lab_init.modules` / `--module`, scoped `audit_integrity`, `execute_workspace_run`, workspace-scoped `entity_families`, and non-hijack `find_lab_root`).
+- Added 27th domain adapter **`web-static`** for framework-free HTML/CSS/JS and Smart TV web apps, plus real tool/manifest detection guards in `adapters.rs`.
+- Performance & token overhaul: **5x–41x faster audits** (single-pass `WalkDir` + parallel `rayon` read + per-language `(?m)` `RegexSet` + extended `is_ignored_dir`), **-77%** `rules/testlab.md` bytes, and compact MCP schemas.
+- Fixed peer-audit & live OSS findings: evict stale unedited adapter families on re-init even after manual manifest edits, accept `--name` alongside `--file` in `corpus fuzz`/`inspect`, sync `SKILL.md` (`27` adapters + `web-static`), return `SYNTAX_OR_BUILD_ONLY_NO_ESCALATE` instead of `LOCKED_UP` on syntax/build-only regression runs, add Go Ginkgo/Gomega assertions (`Expect`/`Eventually`/`Consistently`), treat WPT `testharness.js` as a shim in `Standard` mode, and support multiline `@unittest.skip(...)` descriptive reasons plus `temp dir` / guarded Go `t.Skip(err)` / inline JS `if (cond) return t.skip(...)`.
+
 ## v1.8.2 (2026-12-29)
 - Added `pom.xml`, `build.gradle`, and `build.gradle.kts` dependency scanning so Spring Boot, Quarkus, and Micronaut projects classify as `backend-api` instead of `generic-cli`.
 - Excluded `package.json` under `docs/`, `website/`, `site/`, `examples/`, and `example/` from frontend web-app detection so Go/Rust/C++ repos with doc sites keep their true domain.

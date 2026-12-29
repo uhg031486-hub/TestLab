@@ -149,7 +149,7 @@ fn mcp_stdio_lists_and_dispatches_all_19_tools_with_error_handling() {
     assert_eq!(replies[0]["result"]["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
 
     let tools = replies[1]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 19, "expected 19 MCP tools in v1.6.0");
+    assert_eq!(tools.len(), 21, "expected 21 MCP tools in v1.9.0");
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     for tool_name in expected_tools {
         assert!(names.contains(&tool_name), "missing MCP tool {tool_name}");

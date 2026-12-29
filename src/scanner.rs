@@ -223,7 +223,7 @@ fn assertion_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?:\b(?:assert_eq!|assert_ne!|assert!|assertEquals|assertTrue|assertFalse|assertRaises|assertThat\s*\(|shouldBe|assertIsDisplayed|coVerify|assert_almost_eq|assert_true|assert_false|assert_that|assert_eq|assert_ne|assert_allclose|assert_equal|assert_nil|assert_raises|assert_\w+|self\.assert\w+|assert\.\w+\(|Assert\.\w+\(|assert\b|must_equal\b|expect\s*\(|require\.\w+\(|pytest\.raises|t\.(?:Fatal|Fatalf|Error|Errorf)\(|EXPECT_\w+|ASSERT_\w+|REQUIRE\s*\(|CHECK\s*\(|TEST_ASSERT_\w+|BOOST_(?:TEST|CHECK|REQUIRE|WARN|ERROR|FAIL)\w*|XCTAssert\w+)|\$this->assert\w+\s*\(|#expect\s*\(|#require\s*\(|\.Should\(\)|\.to\s+eq\b|\.should(?:\s+(?:eq|eql|be|include|match|raise_error)\b|\s*[=<>!]+|\s+not_to\b|_not\b))",
+            r"(?:\b(?:assert_eq!|assert_ne!|assert!|assertEquals|assertTrue|assertFalse|assertRaises|assertThat\s*\(|shouldBe|assertIsDisplayed|coVerify|assert_almost_eq|assert_true|assert_false|assert_that|assert_eq|assert_ne|assert_allclose|assert_equal|assert_nil|assert_raises|assert_\w+|self\.assert\w+|assert\.\w+\(|Assert\.\w+\(|assert\b|must_equal\b|expect\s*\(|Expect\s*\(|Eventually\s*\(|Consistently\s*\(|require\.\w+\(|pytest\.raises|t\.(?:Fatal|Fatalf|Error|Errorf)\(|EXPECT_\w+|ASSERT_\w+|REQUIRE\s*\(|CHECK\s*\(|TEST_ASSERT_\w+|BOOST_(?:TEST|CHECK|REQUIRE|WARN|ERROR|FAIL)\w*|XCTAssert\w+)|\$this->assert\w+\s*\(|#expect\s*\(|#require\s*\(|\.Should\(\)|\.to\s+eq\b|\.should(?:\s+(?:eq|eql|be|include|match|raise_error)\b|\s*[=<>!]+|\s+not_to\b|_not\b))",
         )
         .unwrap()
     })
@@ -1317,6 +1317,9 @@ fn is_test_helper_or_shim_file(file_label: &str) -> bool {
     base == "conftest.py"
         || base == "_common.py"
         || base == "cppunittest.h"
+        || base == "testharness.js"
+        || base == "test-harness.js"
+        || base == "test_helper.js"
         || low.contains("/gtest_compat/")
 }
 
@@ -1472,6 +1475,7 @@ fn is_soft_warn_in_standard(
                 }
             };
             descriptive_ctx_skip
+                || in_helper
                 || ternary_branch
                 || trimmed.contains("Proxy")
                 || trimmed.contains("Reflect.")
@@ -1835,7 +1839,24 @@ pub fn scan_content_anti_cheat_tiered(
                     rule: rule.name.to_string(),
                     snippet: trimmed.chars().take(120).collect(),
                 };
-                if !strict && is_soft_warn_in_standard(file_label, rule.name, raw_hit, dec_hit, line, trimmed) {
+                let eff_trimmed = if rule.name == "skip_python"
+                    && trimmed.contains("unittest.skip(")
+                    && !trimmed.contains(')')
+                {
+                    collect_multiline_skipif(&lines, idx)
+                } else {
+                    trimmed.to_string()
+                };
+                if !strict
+                    && is_soft_warn_in_standard(
+                        file_label,
+                        rule.name,
+                        raw_hit,
+                        dec_hit,
+                        line,
+                        &eff_trimmed,
+                    )
+                {
                     warnings.push(v);
                 } else {
                     violations.push(v);

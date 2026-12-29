@@ -8,7 +8,7 @@
 [![Release](https://img.shields.io/github/v/release/uhg031486-hub/TestLab?label=release&color=blue)](https://github.com/uhg031486-hub/TestLab/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/built%20with-Rust-orange.svg)](Cargo.toml)
-[![MCP Tools](https://img.shields.io/badge/MCP-19%20tools-purple.svg)](#19-mcp-tools)
+[![MCP Tools](https://img.shields.io/badge/MCP-21%20tools-purple.svg)](#21-mcp-tools)
 [![Domain Adapters](https://img.shields.io/badge/adapters-27%20domains-teal.svg)](#27-shipped-domain-adapters)
 
 ![TestLab Demo](assets/demo.gif)
@@ -88,7 +88,7 @@ Vendored/third-party folders (`vendor`, `third_party`, `googletest`, `gmock`, `e
 
 ---
 
-## 19 MCP Tools
+## 21 MCP Tools
 
 | Category | Tool | Purpose |
 | :--- | :--- | :--- |
@@ -111,6 +111,8 @@ Vendored/third-party folders (`vendor`, `third_party`, `googletest`, `gmock`, `e
 | | `lab_openapi` | OpenAPI JSON/YAML auto-fuzzer against live HTTP endpoints (`5xx`, invalid JSON, timeout, `429`) |
 | **Domain Discovery** | `lab_research` | Built-in hybrid web/GitHub search (SearXNG/Tavily/Brave, falling back to DDG Lite + GitHub API) |
 | | `lab_save_domain_rubric` | Evidence-gated custom rubric saver for new or proprietary domains |
+| **Optimization & Hub** | `lab_optimize` | Monotonic Pareto champion ratchet (`p50_ms`/`p95_ms`/`artifact_bytes`), noise guard, & evidence-backed parity |
+| | `lab_hub` | Global cross-session findings inbox & lessons hub (`~/.testlab/hub/`, auto-redacted, directory/HTTP `sync`) |
 
 ---
 
@@ -125,7 +127,7 @@ Drop a new `adapters/<domain>.json` and run `cargo test --release` — schema an
 
 ---
 
-## Verified Benchmarks (`v1.8.2`)
+## Verified Benchmarks (`v1.9.0`)
 
 Measured locally on Windows x86_64 (`cargo test --release`):
 
@@ -190,9 +192,11 @@ testlab cli mutate --path . --file src/app.py --cmd "pytest"
 testlab cli stateful preset --path . --name trading_order
 testlab cli redteam generate --path . --name smoke --count 40
 testlab cli openapi fuzz --path . --spec openapi.yaml --base-url http://127.0.0.1:8000
+testlab cli optimize baseline --path . --target core --cmd "python bench.py"
+testlab cli hub inbox --target MyProject
 ```
 
-See [CHANGELOG.md](CHANGELOG.md) for full release history (`v1.2.0` → `v1.8.2`).
+See [CHANGELOG.md](CHANGELOG.md) for full release history (`v1.2.0` → `v1.9.0`).
 
 ---
 

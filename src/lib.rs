@@ -1,12 +1,16 @@
+#![recursion_limit = "256"]
+
 pub mod adapters;
 pub mod contracts;
 pub mod families;
 pub mod glossary;
 pub mod hook;
+pub mod hub;
 pub mod mcp;
 pub mod models;
 pub mod mutate;
 pub mod openapi;
+pub mod optimize;
 pub mod ratchet;
 pub mod redteam;
 pub mod research;

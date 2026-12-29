@@ -153,6 +153,134 @@ enum CliSub {
         #[command(subcommand)]
         sub: OpenapiCmd,
     },
+    /// Monotonic Performance/Size Champion Ratchet
+    Optimize {
+        #[command(subcommand)]
+        sub: OptimizeCmd,
+    },
+    /// Global Cross-Session Findings & Lessons Hub
+    Hub {
+        #[command(subcommand)]
+        sub: HubCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum OptimizeCmd {
+    Baseline {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        target: String,
+        #[arg(long = "cmd")]
+        command: String,
+        #[arg(long)]
+        artifact: Option<String>,
+        #[arg(long, default_value_t = 5)]
+        runs: usize,
+        #[arg(long, default_value_t = 5.0)]
+        min_gain_pct: f64,
+        #[arg(long, default_value_t = 8.0)]
+        noise_pct: f64,
+    },
+    Challenge {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        target: String,
+    },
+    Submit {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        target: String,
+        #[arg(long = "cmd")]
+        command: Option<String>,
+        #[arg(long)]
+        artifact: Option<String>,
+        #[arg(long)]
+        runs: Option<usize>,
+        #[arg(long, default_value = "")]
+        technique: String,
+        #[arg(long = "attempts-json")]
+        attempts_json: Option<String>,
+    },
+    List {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum HubCmd {
+    Report {
+        #[arg(long = "from", default_value = "cli")]
+        from_project: String,
+        #[arg(long = "target")]
+        target_project: String,
+        #[arg(long, default_value = "med")]
+        severity: String,
+        #[arg(long)]
+        title: String,
+        #[arg(long, default_value = "")]
+        evidence: String,
+        #[arg(long = "hub-dir")]
+        hub_dir: Option<String>,
+    },
+    Inbox {
+        #[arg(long = "target")]
+        target_project: Option<String>,
+        #[arg(long, default_value_t = false)]
+        all: bool,
+        #[arg(long = "hub-dir")]
+        hub_dir: Option<String>,
+    },
+    Resolve {
+        #[arg(long)]
+        id: String,
+        #[arg(long, default_value = "resolved")]
+        resolution: String,
+        #[arg(long = "hub-dir")]
+        hub_dir: Option<String>,
+    },
+    Lesson {
+        #[arg(long, default_value = "*")]
+        domain: String,
+        #[arg(long, default_value = "*")]
+        stack: String,
+        #[arg(long, default_value = "optimization")]
+        kind: String,
+        #[arg(long)]
+        title: String,
+        #[arg(long)]
+        technique: String,
+        #[arg(long = "gain", default_value = "")]
+        measured_gain: String,
+        #[arg(long = "source", default_value = "")]
+        source_project: String,
+        #[arg(long = "hub-dir")]
+        hub_dir: Option<String>,
+    },
+    Lessons {
+        #[arg(long)]
+        domain: Option<String>,
+        #[arg(long)]
+        stack: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        #[arg(long = "hub-dir")]
+        hub_dir: Option<String>,
+    },
+    Sync {
+        #[arg(long = "remote-dir")]
+        remote_dir: Option<String>,
+        #[arg(long = "url")]
+        sync_url: Option<String>,
+        #[arg(long)]
+        token: Option<String>,
+        #[arg(long = "hub-dir")]
+        hub_dir: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1092,6 +1220,116 @@ fn main() -> Result<()> {
                 if check_pass && v.get("status").and_then(|s| s.as_str()) != Some("PASS") {
                     std::process::exit(1);
                 }
+                Ok(())
+            }
+            CliSub::Optimize { sub } => {
+                let (check_fail, args) = match sub {
+                    OptimizeCmd::Baseline { path, target, command, artifact, runs, min_gain_pct, noise_pct } => (
+                        false,
+                        json!({
+                            "path": path.to_string_lossy(),
+                            "action": "record_baseline",
+                            "target": target,
+                            "command": command,
+                            "artifact_path": artifact,
+                            "runs": runs,
+                            "min_gain_pct": min_gain_pct,
+                            "noise_pct": noise_pct
+                        }),
+                    ),
+                    OptimizeCmd::Challenge { path, target } => (
+                        false,
+                        json!({ "path": path.to_string_lossy(), "action": "challenge", "target": target }),
+                    ),
+                    OptimizeCmd::Submit { path, target, command, artifact, runs, technique, attempts_json } => {
+                        let attempts: Value = attempts_json
+                            .as_deref()
+                            .and_then(|s| serde_json::from_str(s).ok())
+                            .unwrap_or_else(|| json!([]));
+                        (
+                            true,
+                            json!({
+                                "path": path.to_string_lossy(),
+                                "action": "submit",
+                                "target": target,
+                                "command": command,
+                                "artifact_path": artifact,
+                                "runs": runs,
+                                "technique": technique,
+                                "attempts": attempts
+                            }),
+                        )
+                    }
+                    OptimizeCmd::List { path } => (
+                        false,
+                        json!({ "path": path.to_string_lossy(), "action": "list" }),
+                    ),
+                };
+                let raw = dispatch_tool("lab_optimize", &args)?;
+                let v: Value = serde_json::from_str(&raw)?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
+                if check_fail
+                    && matches!(
+                        v.get("status").and_then(|s| s.as_str()),
+                        Some("REGRESSION_BLOCKED") | Some("PARITY_UNPROVEN")
+                    )
+                {
+                    std::process::exit(1);
+                }
+                Ok(())
+            }
+            CliSub::Hub { sub } => {
+                let args = match sub {
+                    HubCmd::Report { from_project, target_project, severity, title, evidence, hub_dir } => json!({
+                        "action": "report",
+                        "hub_dir": hub_dir,
+                        "from_project": from_project,
+                        "target_project": target_project,
+                        "severity": severity,
+                        "title": title,
+                        "evidence": evidence
+                    }),
+                    HubCmd::Inbox { target_project, all, hub_dir } => json!({
+                        "action": "inbox",
+                        "hub_dir": hub_dir,
+                        "target_project": target_project,
+                        "include_resolved": all
+                    }),
+                    HubCmd::Resolve { id, resolution, hub_dir } => json!({
+                        "action": "resolve",
+                        "hub_dir": hub_dir,
+                        "id": id,
+                        "resolution": resolution
+                    }),
+                    HubCmd::Lesson { domain, stack, kind, title, technique, measured_gain, source_project, hub_dir } => json!({
+                        "action": "publish_lesson",
+                        "hub_dir": hub_dir,
+                        "domain": domain,
+                        "stack": stack,
+                        "kind": kind,
+                        "title": title,
+                        "technique": technique,
+                        "measured_gain": measured_gain,
+                        "source_project": source_project
+                    }),
+                    HubCmd::Lessons { domain, stack, limit, hub_dir } => json!({
+                        "action": "lessons",
+                        "hub_dir": hub_dir,
+                        "domain": domain,
+                        "stack": stack,
+                        "limit": limit
+                    }),
+                    HubCmd::Sync { remote_dir, sync_url, token, hub_dir } => json!({
+                        "action": "sync",
+                        "hub_dir": hub_dir,
+                        "remote_dir": remote_dir,
+                        "sync_url": sync_url,
+                        "token": token
+                    }),
+                };
+                let raw = dispatch_tool("lab_hub", &args)?;
+                let v: Value = serde_json::from_str(&raw)?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
                 Ok(())
             }
         },

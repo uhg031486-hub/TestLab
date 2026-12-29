@@ -508,6 +508,57 @@ pub fn tool_definitions() -> Value {
                     "seed": { "type": "integer" }
                 }
             }
+        },
+        {
+            "name": "lab_optimize",
+            "description": "Monotonic perf/size champion ratchet.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["action"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "hub_dir": { "type": "string" },
+                    "action": { "type": "string", "enum": ["record_baseline", "challenge", "submit", "list"] },
+                    "target": { "type": "string" },
+                    "command": { "type": "string" },
+                    "artifact_path": { "type": "string" },
+                    "runs": { "type": "integer" },
+                    "min_gain_pct": { "type": "number" },
+                    "noise_pct": { "type": "number" },
+                    "technique": { "type": "string" },
+                    "attempts": { "type": "array", "items": { "type": "object" } }
+                }
+            }
+        },
+        {
+            "name": "lab_hub",
+            "description": "Cross-session hub: findings & lessons.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["action"],
+                "properties": {
+                    "hub_dir": { "type": "string" },
+                    "action": { "type": "string", "enum": ["report", "inbox", "resolve", "publish_lesson", "lessons", "sync"] },
+                    "from_project": { "type": "string" },
+                    "target_project": { "type": "string" },
+                    "severity": { "type": "string" },
+                    "title": { "type": "string" },
+                    "evidence": { "type": "string" },
+                    "id": { "type": "string" },
+                    "resolution": { "type": "string" },
+                    "include_resolved": { "type": "boolean" },
+                    "domain": { "type": "string" },
+                    "stack": { "type": "string" },
+                    "kind": { "type": "string" },
+                    "technique": { "type": "string" },
+                    "measured_gain": { "type": "string" },
+                    "source_project": { "type": "string" },
+                    "limit": { "type": "integer" },
+                    "remote_dir": { "type": "string" },
+                    "sync_url": { "type": "string" },
+                    "token": { "type": "string" }
+                }
+            }
         }
     ])
 }
@@ -1149,6 +1200,8 @@ pub fn dispatch_tool(name: &str, args: &Value) -> Result<String> {
         "lab_stateful" => handle_stateful_tool(&root, args),
         "lab_redteam" => handle_redteam_tool(&root, args),
         "lab_openapi" => handle_openapi_tool(&root, args),
+        "lab_optimize" => handle_optimize_tool(&root, args),
+        "lab_hub" => handle_hub_tool(args),
         _ => bail!("Unknown tool: {name}"),
     }
 }
@@ -1282,6 +1335,103 @@ fn handle_openapi_tool(root: &Path, args: &Value) -> Result<String> {
             Ok(serde_json::to_string(&res)?)
         }
         _ => bail!("invalid lab_openapi action '{action}'"),
+    }
+}
+
+fn handle_optimize_tool(root: &Path, args: &Value) -> Result<String> {
+    require_lab(root)?;
+    let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
+    let hub_override = args.get("hub_dir").and_then(|v| v.as_str());
+    match action {
+        "record_baseline" => {
+            let target = args.get("target").and_then(|v| v.as_str()).unwrap_or("");
+            let cmd = args.get("command").and_then(|v| v.as_str()).unwrap_or("");
+            let art = args.get("artifact_path").and_then(|v| v.as_str());
+            let runs = args.get("runs").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
+            let min_gain = args.get("min_gain_pct").and_then(|v| v.as_f64()).unwrap_or(5.0);
+            let noise = args.get("noise_pct").and_then(|v| v.as_f64()).unwrap_or(8.0);
+            let res = crate::optimize::record_baseline(root, target, cmd, art, runs, min_gain, noise)?;
+            Ok(serde_json::to_string(&res)?)
+        }
+        "challenge" => {
+            let target = args.get("target").and_then(|v| v.as_str()).unwrap_or("");
+            let res = crate::optimize::build_challenge(root, target, hub_override)?;
+            Ok(serde_json::to_string(&res)?)
+        }
+        "submit" => {
+            let target = args.get("target").and_then(|v| v.as_str()).unwrap_or("");
+            let cmd = args.get("command").and_then(|v| v.as_str());
+            let art = args.get("artifact_path").and_then(|v| v.as_str());
+            let runs = args.get("runs").and_then(|v| v.as_u64()).map(|n| n as usize);
+            let tech = args.get("technique").and_then(|v| v.as_str()).unwrap_or("");
+            let attempts: Vec<crate::optimize::OptimizationAttempt> = args
+                .get("attempts")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let res = crate::optimize::submit_candidate(
+                root, target, cmd, art, runs, tech, &attempts, hub_override,
+            )?;
+            Ok(serde_json::to_string(&res)?)
+        }
+        "list" => {
+            let store = crate::optimize::load_champions(root);
+            Ok(serde_json::to_string(&store)?)
+        }
+        _ => bail!("invalid lab_optimize action '{action}'"),
+    }
+}
+
+fn handle_hub_tool(args: &Value) -> Result<String> {
+    let hub_dir = crate::hub::resolve_hub_dir(args.get("hub_dir").and_then(|v| v.as_str()));
+    let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
+    match action {
+        "report" => {
+            let from = args.get("from_project").and_then(|v| v.as_str()).unwrap_or("unknown");
+            let target = args.get("target_project").and_then(|v| v.as_str()).unwrap_or("");
+            let sev = args.get("severity").and_then(|v| v.as_str()).unwrap_or("med");
+            let title = args.get("title").and_then(|v| v.as_str()).unwrap_or("");
+            let ev = args.get("evidence").and_then(|v| v.as_str()).unwrap_or("");
+            let f = crate::hub::report_finding(&hub_dir, from, target, sev, title, ev)?;
+            Ok(serde_json::to_string(&f)?)
+        }
+        "inbox" => {
+            let target = args.get("target_project").and_then(|v| v.as_str());
+            let inc = args.get("include_resolved").and_then(|v| v.as_bool()).unwrap_or(false);
+            let findings = crate::hub::query_inbox(&hub_dir, target, inc);
+            Ok(json!({ "hub_dir": hub_dir.to_string_lossy(), "findings": findings }).to_string())
+        }
+        "resolve" => {
+            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let res_txt = args.get("resolution").and_then(|v| v.as_str()).unwrap_or("");
+            let f = crate::hub::resolve_finding(&hub_dir, id, res_txt)?;
+            Ok(serde_json::to_string(&f)?)
+        }
+        "publish_lesson" => {
+            let dom = args.get("domain").and_then(|v| v.as_str()).unwrap_or("*");
+            let stack = args.get("stack").and_then(|v| v.as_str()).unwrap_or("*");
+            let kind = args.get("kind").and_then(|v| v.as_str()).unwrap_or("optimization");
+            let title = args.get("title").and_then(|v| v.as_str()).unwrap_or("");
+            let tech = args.get("technique").and_then(|v| v.as_str()).unwrap_or("");
+            let gain = args.get("measured_gain").and_then(|v| v.as_str()).unwrap_or("");
+            let src = args.get("source_project").and_then(|v| v.as_str()).unwrap_or("");
+            let l = crate::hub::publish_lesson(&hub_dir, dom, stack, kind, title, tech, gain, src)?;
+            Ok(serde_json::to_string(&l)?)
+        }
+        "lessons" => {
+            let dom = args.get("domain").and_then(|v| v.as_str());
+            let stack = args.get("stack").and_then(|v| v.as_str());
+            let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize;
+            let lessons = crate::hub::query_lessons(&hub_dir, dom, stack, limit);
+            Ok(json!({ "hub_dir": hub_dir.to_string_lossy(), "lessons": lessons }).to_string())
+        }
+        "sync" => {
+            let rdir = args.get("remote_dir").and_then(|v| v.as_str()).map(PathBuf::from);
+            let url = args.get("sync_url").and_then(|v| v.as_str());
+            let tok = args.get("token").and_then(|v| v.as_str());
+            let res = crate::hub::sync_hub(&hub_dir, rdir.as_deref(), url, tok)?;
+            Ok(serde_json::to_string(&res)?)
+        }
+        _ => bail!("invalid lab_hub action '{action}'"),
     }
 }
 
@@ -2744,7 +2894,7 @@ mod tests {
     fn mcp_defines_19_tools_and_enforces_requirement_lifecycle_and_scope() {
         let defs = tool_definitions();
         let arr = defs.as_array().unwrap();
-        assert_eq!(arr.len(), 19);
+        assert_eq!(arr.len(), 21);
         let names: Vec<&str> = arr.iter().map(|t| t["name"].as_str().unwrap()).collect();
         for req_tool in [
             "lab_glossary",
@@ -2756,6 +2906,8 @@ mod tests {
             "lab_stateful",
             "lab_redteam",
             "lab_openapi",
+            "lab_optimize",
+            "lab_hub",
         ] {
             assert!(names.contains(&req_tool), "missing {req_tool}");
         }

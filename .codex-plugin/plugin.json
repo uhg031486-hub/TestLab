@@ -1,7 +1,7 @@
 {
   "name": "testlab",
-  "version": "1.8.2",
-  "description": "Lab-first Rust testing laboratory built before your product exists: 19 MCP tools, 27 domain adapters, SHA-256 test locking, Entity A->B guards, and bounded 6-axis corpus fuzzing.",
+  "version": "1.9.0",
+  "description": "Lab-first Rust testing laboratory built before your product exists: 21 MCP tools, 27 domain adapters, SHA-256 test locking, Entity A->B guards, and bounded 6-axis corpus fuzzing.",
   "author": {
     "name": "Quang Huy",
     "url": "https://github.com/uhg031486-hub"
@@ -25,7 +25,7 @@
   "interface": {
     "displayName": "TestLab",
     "shortDescription": "Lab-first Rust testing & anti-cheat guardrails",
-    "longDescription": "Build a persistent .testlab/ laboratory before writing product code. Includes 19 MCP tools, 27 domain adapters, Vietnamese/Unicode/homoglyph glossary normalization, cross-entity invariant families (Entity A -> B), bounded 6-axis streaming corpus fuzzing, compact-proof checkpoints, and Delta-Only token-saving outputs.",
+    "longDescription": "Build a persistent .testlab/ laboratory before writing product code. Includes 21 MCP tools, 27 domain adapters, Vietnamese/Unicode/homoglyph glossary normalization, cross-entity invariant families (Entity A -> B), bounded 6-axis streaming corpus fuzzing, compact-proof checkpoints, and Delta-Only token-saving outputs.",
     "developerName": "Quang Huy",
     "category": "Developer Tools",
     "capabilities": [

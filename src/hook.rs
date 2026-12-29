@@ -84,6 +84,15 @@ fn find_lab_root(start: &Path) -> Option<PathBuf> {
 }
 
 pub fn handle_hook(event: &str, host_req: HostFormat, raw_stdin: &str) -> (String, i32) {
+    handle_hook_with_hub(event, host_req, raw_stdin, None)
+}
+
+pub fn handle_hook_with_hub(
+    event: &str,
+    host_req: HostFormat,
+    raw_stdin: &str,
+    hub_override: Option<&Path>,
+) -> (String, i32) {
     // Strip UTF-8 BOM emitted by Windows PowerShell 5.1 pipes so hooks never silently fail open.
     let clean_stdin = raw_stdin.trim_start_matches('\u{feff}');
     let payload: Value = serde_json::from_str(clean_stdin).unwrap_or_else(|_| json!({}));
@@ -91,8 +100,8 @@ pub fn handle_hook(event: &str, host_req: HostFormat, raw_stdin: &str) -> (Strin
     let cwd = extract_cwd(&payload);
 
     match event {
-        "session-start" | "SessionStart" => handle_session_start(host, &cwd),
-        "pre-invoke" | "PreInvocation" => handle_pre_invoke(host, &cwd, &payload),
+        "session-start" | "SessionStart" => handle_session_start(host, &cwd, hub_override),
+        "pre-invoke" | "PreInvocation" => handle_pre_invoke(host, &cwd, &payload, hub_override),
         "pre-tool" | "PreToolUse" => handle_pre_tool(host, &cwd, &payload),
         "post-invoke" | "PostInvocation" => handle_post_invoke(host, &cwd, &payload),
         _ => (empty_allow(host), 0),
@@ -106,7 +115,7 @@ fn empty_allow(host: HostFormat) -> String {
     }
 }
 
-fn handle_session_start(host: HostFormat, cwd: &Path) -> (String, i32) {
+fn handle_session_start(host: HostFormat, cwd: &Path, hub_override: Option<&Path>) -> (String, i32) {
     let Some(root) = find_lab_root(cwd) else {
         return (json!({}).to_string(), 0);
     };
@@ -143,8 +152,29 @@ fn handle_session_start(host: HostFormat, cwd: &Path) -> (String, i32) {
         inv_lines.join("\n")
     };
 
+    let hub_dir = hub_override
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::hub::resolve_hub_dir(None));
+    let mut hub_lines = Vec::new();
+    if hub_dir.is_dir() {
+        let open = crate::hub::open_findings_for_project(&hub_dir, &manifest.project_name);
+        for f in open.iter().take(2) {
+            let t: String = f.title.chars().take(65).collect();
+            hub_lines.push(format!("[TestLab Hub] ({} -> {}): {t}", f.from_project, f.severity));
+        }
+        if let Some(l) = crate::hub::top_lessons_for_domain(&hub_dir, &manifest.domain, 1).first() {
+            let lt: String = l.title.chars().take(60).collect();
+            hub_lines.push(format!("[Hub Lesson] {lt} ({})", l.measured_gain));
+        }
+    }
+    let hub_suffix = if hub_lines.is_empty() {
+        String::new()
+    } else {
+        format!("\n{}", hub_lines.join("\n"))
+    };
+
     let msg = format!(
-        "[TestLab Active] domain={} | mode={:?} | level={} | locked={} | peak_passed={} | min_variants={} | terms={} reqs={}/{} families={} contracts={}\n{}",
+        "[TestLab Active] domain={} | mode={:?} | level={} | locked={} | peak_passed={} | min_variants={} | terms={} reqs={}/{} families={} contracts={}\n{}{}",
         manifest.domain,
         manifest.mode,
         manifest.ratchet.level,
@@ -156,7 +186,8 @@ fn handle_session_start(host: HostFormat, cwd: &Path) -> (String, i32) {
         req_total,
         fam_count,
         contracts_count,
-        inv_block
+        inv_block,
+        hub_suffix
     );
 
     let out = match host {
@@ -178,7 +209,12 @@ fn handle_session_start(host: HostFormat, cwd: &Path) -> (String, i32) {
     (out, 0)
 }
 
-fn handle_pre_invoke(host: HostFormat, cwd: &Path, payload: &Value) -> (String, i32) {
+fn handle_pre_invoke(
+    host: HostFormat,
+    cwd: &Path,
+    payload: &Value,
+    hub_override: Option<&Path>,
+) -> (String, i32) {
     // Only evaluate at start of each user turn (per Antigravity debouncing spec).
     let inv_num = payload
         .get("invocationNum")
@@ -210,11 +246,52 @@ fn handle_pre_invoke(host: HostFormat, cwd: &Path, payload: &Value) -> (String, 
     let steps_changed = state.last_seen_steps != initial_steps;
     state.last_seen_steps = initial_steps;
 
-    if (!compacted && !fresh_checkpoint) || already_rehydrated {
+    let hub_dir = hub_override
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::hub::resolve_hub_dir(None));
+    let new_hub_findings: Vec<crate::hub::HubFinding> = if hub_dir.join(crate::hub::INBOX_FILE).is_file() {
+        crate::hub::open_findings_for_project(&hub_dir, &manifest.project_name)
+            .into_iter()
+            .filter(|f| !state.seen_hub_finding_ids.contains(&f.id))
+            .take(3)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let has_new_hub = !new_hub_findings.is_empty();
+    let needs_rehydrate = (compacted || fresh_checkpoint) && !already_rehydrated;
+
+    if !needs_rehydrate && !has_new_hub {
         if steps_changed {
             let _ = save_state(&root, &state);
         }
         return (json!({}).to_string(), 0);
+    }
+
+    if has_new_hub && !needs_rehydrate {
+        let mut alert_lines = Vec::new();
+        for f in &new_hub_findings {
+            let t: String = f.title.chars().take(72).collect();
+            alert_lines.push(format!(
+                "[TestLab Hub Alert] ({} | {}): {t} [id={}]",
+                f.from_project, f.severity, f.id
+            ));
+            state.seen_hub_finding_ids.push(f.id.clone());
+        }
+        if state.seen_hub_finding_ids.len() > 100 {
+            let drop_n = state.seen_hub_finding_ids.len() - 100;
+            state.seen_hub_finding_ids.drain(0..drop_n);
+        }
+        let _ = save_state(&root, &state);
+        let msg = alert_lines.join("\n");
+        let out = match host {
+            HostFormat::Antigravity => json!({
+                "injectSteps": [{ "systemMessage": { "systemMessage": msg } }]
+            })
+            .to_string(),
+            _ => json!({ "additionalContext": msg }).to_string(),
+        };
+        return (out, 0);
     }
 
     let registry = load_registry(&root).unwrap_or_default();
@@ -264,6 +341,19 @@ fn handle_pre_invoke(host: HostFormat, cwd: &Path, payload: &Value) -> (String, 
     for inv in registry.invariants.iter().take(4) {
         let short: String = inv.rule.chars().take(72).collect();
         lines.push(format!("- [{}] {}", inv.module_scope, short));
+    }
+
+    for f in &new_hub_findings {
+        let t: String = f.title.chars().take(72).collect();
+        lines.push(format!(
+            "[TestLab Hub Alert] ({} | {}): {t} [id={}]",
+            f.from_project, f.severity, f.id
+        ));
+        state.seen_hub_finding_ids.push(f.id.clone());
+    }
+    if state.seen_hub_finding_ids.len() > 100 {
+        let drop_n = state.seen_hub_finding_ids.len() - 100;
+        state.seen_hub_finding_ids.drain(0..drop_n);
     }
 
     state.last_rehydrated_at_steps = Some(initial_steps);

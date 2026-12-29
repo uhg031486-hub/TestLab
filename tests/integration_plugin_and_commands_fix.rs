@@ -225,11 +225,11 @@ fn cross_lang_gating_and_obfuscation_fast_path_preserved() {
 fn token_budgets_and_extended_ignored_dirs() {
     let defs = tool_definitions();
     let arr = defs.as_array().unwrap();
-    assert_eq!(arr.len(), 19);
+    assert_eq!(arr.len(), 21);
     let json_bytes = serde_json::to_string(&defs).unwrap().len();
     assert!(
-        json_bytes < 10000,
-        "tool_definitions() must be < 10000 bytes for token savings, got {json_bytes}"
+        json_bytes < 11500,
+        "tool_definitions() must be < 11500 bytes for token savings, got {json_bytes}"
     );
 
     let rule_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin/rules/testlab.md");
