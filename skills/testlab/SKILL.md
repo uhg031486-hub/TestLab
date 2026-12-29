@@ -1,9 +1,9 @@
 ---
 name: testlab
-description: Build and enforce a persistent, domain-aware testing laboratory (.testlab/) before coding, with 27 domain adapters, 21 MCP tools, mutation testing, stateful fuzzing, AI/RAG red-team matrix, OpenAPI auto-fuzzing, terminology glossary & requirement traceability, cross-entity invariant families, bounded horizontal-variant corpus fuzzing, SHA-256 test locking, and adaptive strictness ratchets. Use when starting a new project, onboarding a legacy repo into TestLab, preventing Entity A -> Entity B regressions, or validating complex domains.
+description: Build and enforce a persistent, domain-aware testing laboratory (.testlab/) before coding, with 27 domain adapters, 22 MCP tools, output security gate (SARIF, canary leaks, permission ratchet), mutation testing, stateful fuzzing, AI/RAG red-team matrix, OpenAPI auto-fuzzing, terminology glossary & requirement traceability, cross-entity invariant families, bounded horizontal-variant corpus fuzzing, SHA-256 test locking, and adaptive strictness ratchets. Use when starting a new project, onboarding a legacy repo into TestLab, preventing Entity A -> Entity B regressions, or validating complex domains.
 ---
 
-# TestLab v1.9.0 — Lab-First Engineering Workflow
+# TestLab v1.10.0 — Lab-First Engineering Workflow
 
 TestLab is an agent-agnostic Rust testing laboratory (`testlab.exe`) that prevents context rot, terminology drift, shallow fake-green tests, Entity A -> Entity B sibling regressions, and silent failures across **27 real-world domains**.
 
@@ -67,8 +67,14 @@ For critical functions (payments, trading SL/TP, dosing, protocol checksums):
 
 ## 11. Compact-Proof Handoff (`lab_checkpoint`)
 Before long pauses or `/compact`, call **`lab_checkpoint(action: "save", ...)`** (~150 tokens). `PreInvocation` automatically rehydrates lab status, invariants, glossary/requirement counts, and checkpoint once after compaction.
-- **All 21 MCP Tools**: `lab_init`, `lab_memory_query`, `lab_register_case`, `lab_run`, `lab_stress`, `lab_audit_integrity`, `lab_supersede_case`, `lab_save_domain_rubric`, `lab_research`, `lab_checkpoint`, `lab_glossary`, `lab_requirement`, `lab_entity_family`, `lab_corpus`, `lab_contract`, `lab_mutate`, `lab_stateful`, `lab_redteam`, `lab_openapi`, `lab_optimize`, `lab_hub`.
+- **All 22 MCP Tools**: `lab_init`, `lab_memory_query`, `lab_register_case`, `lab_run`, `lab_stress`, `lab_audit_integrity`, `lab_supersede_case`, `lab_save_domain_rubric`, `lab_research`, `lab_checkpoint`, `lab_glossary`, `lab_requirement`, `lab_entity_family`, `lab_corpus`, `lab_contract`, `lab_mutate`, `lab_stateful`, `lab_redteam`, `lab_openapi`, `lab_optimize`, `lab_hub`, `lab_security`.
 
 ## 12. Monotonic Optimization Champion & Global Cross-Session Hub (`lab_optimize`, `lab_hub`)
 - **`lab_optimize`**: Record Pareto baselines (`p50_ms`, `p95_ms`, `artifact_bytes`) with warmup + median noise guard, generate leverage-ordered `challenge` playbooks, promote faster/smaller champions (auto-publishing winning techniques to the Hub), block regressions, and allow `PARITY_VERIFIED` only with `>= 2` distinct measured hypotheses.
 - **`lab_hub`**: Share cross-session findings (`report`/`inbox`/`resolve`) and proven lessons (`publish_lesson`/`lessons`) via `~/.testlab/hub/` (or `TESTLAB_HUB_DIR`) with automatic secret/home-path redaction and idempotent directory/HTTP `sync`. `SessionStart` and `PreInvocation` surface unread findings once with zero spam.
+
+## 13. Output Security Gate & Permission Ratchet (`lab_security`)
+- **`scan_output`**: Pure-Rust parallel scan over output directories (`dist/`, `build/`, `out/`, `release/`) and archives (`.zip`, `.apk`, `.ipk`, `.jar`, `.crx`) for redacted secrets + Shannon entropy, `.env`/`.pem`/`.key`, dev home path leaks, zip-slip (`../`), sourcemaps, and SAST-lite sinks, with baseline-first suppression and optional **SARIF v2.1.0** export (`--sarif`).
+- **`canary_check`**: Verifies injected canary markers (plain, URL-encoded, Base64) never leak into stdout, stderr, files, logs, or archives.
+- **`audit_deps`**: Runs installed external scanners (`osv-scanner`, `trivy`, `cargo-audit`, `npm audit`, `pip-audit`) cleanly without bloating the binary or failing when absent.
+- **`baseline`**: Locks accepted legacy fingerprints and WebExtension manifest permissions/CSP into `.testlab/security_baseline.json` (protected against tamper, refuses to swallow CRITICAL secrets) and activates opt-in Pre-Deploy Gate checks.

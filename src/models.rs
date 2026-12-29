@@ -21,6 +21,7 @@ pub const FAMILIES_FILE: &str = "entity_families.json";
 pub const CONTRACTS_FILE: &str = "contracts.json";
 pub const STATE_MACHINES_FILE: &str = "state_machines.json";
 pub const CHAMPIONS_FILE: &str = "champions.json";
+pub const SECURITY_BASELINE_FILE: &str = "security_baseline.json";
 
 fn default_wildcard() -> String {
     "*".to_string()
@@ -279,6 +280,10 @@ pub struct SessionState {
     pub last_oracle_passed: Option<bool>,
     #[serde(default)]
     pub seen_hub_finding_ids: Vec<String>,
+    #[serde(default)]
+    pub last_security_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub last_security_passed: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

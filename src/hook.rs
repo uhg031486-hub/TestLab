@@ -779,6 +779,7 @@ fn is_protected_lab_file(norm_lower: &str) -> bool {
         || norm_lower.ends_with(".testlab/entity_families.json")
         || norm_lower.ends_with(".testlab/contracts.json")
         || norm_lower.ends_with(".testlab/state_machines.json")
+        || norm_lower.ends_with(".testlab/security_baseline.json")
         || norm_lower.contains("/.testlab/corpus/")
         || norm_lower.starts_with(".testlab/corpus/")
 }
@@ -900,6 +901,8 @@ fn check_command_tamper_single(cmd: &str) -> Option<String> {
         ".testlab\\contracts.json",
         ".testlab/state_machines.json",
         ".testlab\\state_machines.json",
+        ".testlab/security_baseline.json",
+        ".testlab\\security_baseline.json",
         ".testlab/corpus/",
         ".testlab\\corpus\\",
     ];
@@ -914,6 +917,7 @@ fn check_command_tamper_single(cmd: &str) -> Option<String> {
         "entity_families.json",
         "contracts.json",
         "state_machines.json",
+        "security_baseline.json",
     ];
     let dir_destroy_verbs = [
         "shutil.rmtree",
@@ -1585,6 +1589,20 @@ fn check_deploy_gate(root: &Path, cmd: &str) -> Option<String> {
                     "TestLab PRE-DEPLOY GATE blocked '{matched}': domain oracle_command ('{oracle_cmd}') has not passed since the last code edit. Run TestLab MCP lab_run(tier: \"oracle\") before deploying."
                 ));
             }
+        }
+    }
+
+    if crate::security::security_baseline_exists(root) {
+        let sec_fresh = state.last_security_passed == Some(true)
+            && match (state.last_edit_at, state.last_security_at) {
+                (Some(e), Some(s)) => s >= e,
+                (None, Some(_)) => true,
+                _ => false,
+            };
+        if !sec_fresh {
+            return Some(format!(
+                "TestLab PRE-DEPLOY GATE blocked '{matched}': security baseline is active and lab_security(action: \"scan_output\") has not passed since the last edit."
+            ));
         }
     }
     None

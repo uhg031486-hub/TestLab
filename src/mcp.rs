@@ -137,7 +137,7 @@ pub fn tool_definitions() -> Value {
     json!([
         {
             "name": "lab_init",
-            "description": "Init .testlab/ (stack, ratchet).",
+            "description": "Init .testlab/.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -152,7 +152,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_memory_query",
-            "description": "Query scoped invariants, locks, glossary.",
+            "description": "Query locks/invariants/glossary.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -165,7 +165,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_register_case",
-            "description": "Register test case (anti-cheat checked).",
+            "description": "Register test case.",
             "inputSchema": {
                 "type": "object",
                 "required": ["id", "file", "module_scope", "summary"],
@@ -193,7 +193,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_run",
-            "description": "Run tests by tier (Delta-Only JSON).",
+            "description": "Run tests (delta JSON).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -207,7 +207,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_stress",
-            "description": "Run parallel deterministic stress fuzz.",
+            "description": "Parallel stress fuzzer.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -221,7 +221,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_audit_integrity",
-            "description": "Verify locks, anti-cheat, mock coverage.",
+            "description": "Audit locks/anti-cheat/mocks.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -231,7 +231,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_supersede_case",
-            "description": "Replace locked test with stronger one.",
+            "description": "Supersede locked test.",
             "inputSchema": {
                 "type": "object",
                 "required": ["old_case_id", "new_case_id", "new_file", "reason"],
@@ -255,7 +255,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_save_domain_rubric",
-            "description": "Save custom domain rubric.",
+            "description": "Save domain rubric.",
             "inputSchema": {
                 "type": "object",
                 "required": ["domain", "display_name", "invariants", "domain_hazards", "oracle_command", "min_variants"],
@@ -274,7 +274,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_research",
-            "description": "Cached web/GitHub domain search.",
+            "description": "Cached domain search.",
             "inputSchema": {
                 "type": "object",
                 "required": ["query"],
@@ -288,7 +288,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_checkpoint",
-            "description": "Save/load/clear handoff checkpoint.",
+            "description": "Handoff checkpoint.",
             "inputSchema": {
                 "type": "object",
                 "required": ["action"],
@@ -305,7 +305,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_glossary",
-            "description": "Glossary terms, aliases & classify.",
+            "description": "Domain glossary.",
             "inputSchema": {
                 "type": "object",
                 "required": ["action"],
@@ -327,7 +327,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_requirement",
-            "description": "Register, link & verify requirements.",
+            "description": "Requirements trace.",
             "inputSchema": {
                 "type": "object",
                 "required": ["action"],
@@ -348,7 +348,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_entity_family",
-            "description": "Entity A->B invariant family guards.",
+            "description": "Entity A->B guards.",
             "inputSchema": {
                 "type": "object",
                 "required": ["action"],
@@ -377,7 +377,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_corpus",
-            "description": "Generate/fuzz/inspect 6-axis corpora.",
+            "description": "6-axis corpus fuzz.",
             "inputSchema": {
                 "type": "object",
                 "required": ["action"],
@@ -399,7 +399,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_contract",
-            "description": "DbC requires/ensures contracts.",
+            "description": "DbC contracts.",
             "inputSchema": {
                 "type": "object",
                 "required": ["action"],
@@ -426,7 +426,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_mutate",
-            "description": "Mutation testing with RAII restore.",
+            "description": "Mutation testing.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -444,7 +444,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_stateful",
-            "description": "Stateful model fuzzing + shrinking.",
+            "description": "Stateful fuzz.",
             "inputSchema": {
                 "type": "object",
                 "required": ["action"],
@@ -466,7 +466,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_redteam",
-            "description": "AI/RAG red-team matrix & audit.",
+            "description": "AI red-team.",
             "inputSchema": {
                 "type": "object",
                 "required": ["action"],
@@ -493,7 +493,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_openapi",
-            "description": "OpenAPI JSON/YAML endpoint fuzzer.",
+            "description": "OpenAPI fuzzer.",
             "inputSchema": {
                 "type": "object",
                 "required": ["action", "spec"],
@@ -511,7 +511,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_optimize",
-            "description": "Monotonic perf/size champion ratchet.",
+            "description": "Perf/size ratchet.",
             "inputSchema": {
                 "type": "object",
                 "required": ["action"],
@@ -532,7 +532,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_hub",
-            "description": "Cross-session hub: findings & lessons.",
+            "description": "Cross-session hub.",
             "inputSchema": {
                 "type": "object",
                 "required": ["action"],
@@ -557,6 +557,25 @@ pub fn tool_definitions() -> Value {
                     "remote_dir": { "type": "string" },
                     "sync_url": { "type": "string" },
                     "token": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "lab_security",
+            "description": "Output secrets/SARIF/canary/deps.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["action"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "action": { "type": "string", "enum": ["scan_output", "canary_check", "audit_deps", "baseline", "status"] },
+                    "targets": { "type": "array", "items": { "type": "string" } },
+                    "include_source": { "type": "boolean" },
+                    "strict": { "type": "boolean" },
+                    "sarif_path": { "type": "string" },
+                    "canaries": { "type": "array", "items": { "type": "string" } },
+                    "command": { "type": "string" },
+                    "enforce_baseline": { "type": "boolean" }
                 }
             }
         }
@@ -1202,6 +1221,7 @@ pub fn dispatch_tool(name: &str, args: &Value) -> Result<String> {
         "lab_openapi" => handle_openapi_tool(&root, args),
         "lab_optimize" => handle_optimize_tool(&root, args),
         "lab_hub" => handle_hub_tool(args),
+        "lab_security" => handle_security_tool(&root, args),
         _ => bail!("Unknown tool: {name}"),
     }
 }
@@ -1433,6 +1453,35 @@ fn handle_hub_tool(args: &Value) -> Result<String> {
         }
         _ => bail!("invalid lab_hub action '{action}'"),
     }
+}
+
+fn handle_security_tool(root: &Path, args: &Value) -> Result<String> {
+    let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
+    let targets = string_vec(args.get("targets"));
+    let include_source = args
+        .get("include_source")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let strict = args.get("strict").and_then(|v| v.as_bool());
+    let sarif_path = args.get("sarif_path").and_then(|v| v.as_str());
+    let canaries = string_vec(args.get("canaries"));
+    let command = args.get("command").and_then(|v| v.as_str());
+    let enforce_baseline = args
+        .get("enforce_baseline")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let res = crate::security::handle_security_action(
+        root,
+        action,
+        &targets,
+        include_source,
+        strict,
+        sarif_path,
+        &canaries,
+        command,
+        enforce_baseline,
+    )?;
+    Ok(serde_json::to_string(&res)?)
 }
 
 fn handle_contract_tool(root: &Path, args: &Value) -> Result<String> {
@@ -2900,7 +2949,7 @@ mod tests {
     fn mcp_defines_19_tools_and_enforces_requirement_lifecycle_and_scope() {
         let defs = tool_definitions();
         let arr = defs.as_array().unwrap();
-        assert_eq!(arr.len(), 21);
+        assert_eq!(arr.len(), 22);
         let names: Vec<&str> = arr.iter().map(|t| t["name"].as_str().unwrap()).collect();
         for req_tool in [
             "lab_glossary",
@@ -2914,6 +2963,7 @@ mod tests {
             "lab_openapi",
             "lab_optimize",
             "lab_hub",
+            "lab_security",
         ] {
             assert!(names.contains(&req_tool), "missing {req_tool}");
         }

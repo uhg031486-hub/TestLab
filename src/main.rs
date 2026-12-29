@@ -163,6 +163,11 @@ enum CliSub {
         #[command(subcommand)]
         sub: HubCmd,
     },
+    /// Output Security Gate (secrets, archives, SARIF, canary leak, deps, permission ratchet)
+    Security {
+        #[command(subcommand)]
+        sub: SecurityCmd,
+    },
 }
 
 #[derive(Subcommand)]
@@ -280,6 +285,50 @@ enum HubCmd {
         token: Option<String>,
         #[arg(long = "hub-dir")]
         hub_dir: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum SecurityCmd {
+    ScanOutput {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long = "target")]
+        targets: Vec<String>,
+        #[arg(long, default_value_t = false)]
+        no_source: bool,
+        #[arg(long, default_value_t = false)]
+        strict: bool,
+        #[arg(long = "sarif")]
+        sarif: Option<String>,
+        #[arg(long, default_value_t = false)]
+        no_baseline: bool,
+    },
+    CanaryCheck {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long = "target")]
+        targets: Vec<String>,
+        #[arg(long = "canary")]
+        canaries: Vec<String>,
+        #[arg(long)]
+        command: Option<String>,
+    },
+    AuditDeps {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+    },
+    Baseline {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long = "target")]
+        targets: Vec<String>,
+        #[arg(long, default_value_t = false)]
+        no_source: bool,
+    },
+    Status {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
     },
 }
 
@@ -1330,6 +1379,63 @@ fn main() -> Result<()> {
                 let raw = dispatch_tool("lab_hub", &args)?;
                 let v: Value = serde_json::from_str(&raw)?;
                 println!("{}", serde_json::to_string_pretty(&v)?);
+                Ok(())
+            }
+            CliSub::Security { sub } => {
+                let args = match sub {
+                    SecurityCmd::ScanOutput {
+                        path,
+                        targets,
+                        no_source,
+                        strict,
+                        sarif,
+                        no_baseline,
+                    } => json!({
+                        "path": path.to_string_lossy(),
+                        "action": "scan_output",
+                        "targets": targets,
+                        "include_source": !no_source,
+                        "strict": if strict { Value::Bool(true) } else { Value::Null },
+                        "sarif_path": sarif,
+                        "enforce_baseline": !no_baseline
+                    }),
+                    SecurityCmd::CanaryCheck {
+                        path,
+                        targets,
+                        canaries,
+                        command,
+                    } => json!({
+                        "path": path.to_string_lossy(),
+                        "action": "canary_check",
+                        "targets": targets,
+                        "canaries": canaries,
+                        "command": command
+                    }),
+                    SecurityCmd::AuditDeps { path } => json!({
+                        "path": path.to_string_lossy(),
+                        "action": "audit_deps"
+                    }),
+                    SecurityCmd::Baseline {
+                        path,
+                        targets,
+                        no_source,
+                    } => json!({
+                        "path": path.to_string_lossy(),
+                        "action": "baseline",
+                        "targets": targets,
+                        "include_source": !no_source
+                    }),
+                    SecurityCmd::Status { path } => json!({
+                        "path": path.to_string_lossy(),
+                        "action": "status"
+                    }),
+                };
+                let raw = dispatch_tool("lab_security", &args)?;
+                let v: Value = serde_json::from_str(&raw)?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
+                if v.get("status").and_then(|s| s.as_str()) == Some("FAIL") {
+                    std::process::exit(1);
+                }
                 Ok(())
             }
         },

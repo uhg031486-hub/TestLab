@@ -8,7 +8,7 @@
 [![Release](https://img.shields.io/github/v/release/uhg031486-hub/TestLab?label=release&color=blue)](https://github.com/uhg031486-hub/TestLab/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/built%20with-Rust-orange.svg)](Cargo.toml)
-[![MCP Tools](https://img.shields.io/badge/MCP-21%20tools-purple.svg)](#21-mcp-tools)
+[![MCP Tools](https://img.shields.io/badge/MCP-22%20tools-purple.svg)](#22-mcp-tools)
 [![Domain Adapters](https://img.shields.io/badge/adapters-27%20domains-teal.svg)](#27-shipped-domain-adapters)
 
 ![TestLab Demo](assets/demo.gif)
@@ -88,7 +88,7 @@ Vendored/third-party folders (`vendor`, `third_party`, `googletest`, `gmock`, `e
 
 ---
 
-## 21 MCP Tools
+## 22 MCP Tools
 
 | Category | Tool | Purpose |
 | :--- | :--- | :--- |
@@ -105,6 +105,7 @@ Vendored/third-party folders (`vendor`, `third_party`, `googletest`, `gmock`, `e
 | | `lab_entity_family` | Turn bug fixes into cross-entity invariant guards (Entity A → Entity B) |
 | | `lab_corpus` | Generate, inspect, and stream-fuzz bounded 6-axis `.jsonl` corpora (incl. 79 `NAUGHTY_STRINGS`) |
 | **Verification & Security** | `lab_contract` | Design-by-Contract (`requires`/`ensures`), vacuous check, bounded prover, `Kani`/`CrossHair` & scaffolding |
+| | `lab_security` | Output Security Gate: redacted secrets/entropy, `.zip`/`.apk`/`.ipk` zip-slip, canary leak tests, SARIF v2.1.0, optional dep audit, & permission ratchet |
 | | `lab_mutate` | Pure-Rust mutation testing with RAII `Drop` restoration and SHA-256 integrity check |
 | | `lab_stateful` | Stateful model-based fuzzing (`trading_order`, `ecommerce_cart`, `wallet_ledger`) with delta-shrinking |
 | | `lab_redteam` | AI/RAG red-team matrix (prompt injection, schema drift, hallucination, glossary, pronoun checks) |
@@ -127,7 +128,7 @@ Drop a new `adapters/<domain>.json` and run `cargo test --release` — schema an
 
 ---
 
-## Verified Benchmarks (`v1.9.0`)
+## Verified Benchmarks (`v1.10.0`)
 
 Measured locally on Windows x86_64 (`cargo test --release`):
 
@@ -196,7 +197,7 @@ testlab cli optimize baseline --path . --target core --cmd "python bench.py"
 testlab cli hub inbox --target MyProject
 ```
 
-See [CHANGELOG.md](CHANGELOG.md) for full release history (`v1.2.0` → `v1.9.0`).
+See [CHANGELOG.md](CHANGELOG.md) for full release history (`v1.2.0` → `v1.10.0`).
 
 ---
 

@@ -225,7 +225,7 @@ fn cross_lang_gating_and_obfuscation_fast_path_preserved() {
 fn token_budgets_and_extended_ignored_dirs() {
     let defs = tool_definitions();
     let arr = defs.as_array().unwrap();
-    assert_eq!(arr.len(), 21);
+    assert_eq!(arr.len(), 22);
     let json_bytes = serde_json::to_string(&defs).unwrap().len();
     assert!(
         json_bytes < 11500,

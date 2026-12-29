@@ -2,6 +2,13 @@
 
 All notable changes to **TestLab** are documented in this file.
 
+## v1.10.0 (2026-12-29)
+- Added **Output Security Gate & Permission Ratchet** (`lab_security` / `testlab cli security`): pure-Rust parallel scanning over build outputs (`dist/`, `build/`, `out/`, `release/`) and archives (`.zip`, `.apk`, `.ipk`, `.jar`, `.crx`) for redacted secrets + Shannon entropy, `.env`/`.pem`/`.key`, dev home path leaks, zip-slip (`../`), sourcemaps, and SAST-lite sinks; bounded DEFLATE inspection when Python is available; **SARIF v2.1.0** export (`--sarif`); baseline-first suppression refusing to swallow `CRITICAL` findings; WebExtension manifest permission/CSP drift ratchet; **Canary / Taint Leak Testing** (plain, URL-encoded, Base64); and thin orchestration of installed external scanners (`osv-scanner`, `trivy`, `cargo-audit`, `npm audit`, `pip-audit`).
+- Hardened **`openapi.rs` live fuzzing** with reflected XSS marker probes, forged JWT `alg: none` auth fail-closed probes on sensitive routes, stack trace / SQL error / path disclosure detection, sensitive JSON field leak checks (`password_hash`, `private_key`, `refresh_token`, etc.), `CORS: *` + `Allow-Credentials: true` blocking, and HTML security header warnings.
+- Hardened **`redteam.rs` LLM output auditing** with redacted secret leak checks, SSRF internal/metadata URL detection (`127.0.0.1`, `169.254.169.254`, `::ffff:127.0.0.1`, `0x7f000001`, RFC1918), unsafe HTML/XSS markers (`<script>`, `javascript:`, `onerror=`), and dangerous shell/SQL output checks.
+- Protected `.testlab/security_baseline.json` from direct/shell tampering and added opt-in Pre-Deploy Gate enforcement when a security baseline is present.
+- Compacted MCP tool descriptions so all **22 MCP tools** stay under the `< 11,500`-byte context budget.
+
 ## v1.9.0 (2026-12-29)
 - Added **Monotonic Optimization Ratchet** (`lab_optimize` / `testlab cli optimize`): records Pareto `p50_ms`/`p95_ms`/`artifact_bytes` baselines with warmup + median noise guard, emits leverage-ordered `challenge` playbooks enriched with Hub lessons, promotes faster/smaller champions (auto-publishing winning techniques), blocks regressions, and requires `>= 2` distinct measured hypotheses for `PARITY_VERIFIED`.
 - Added **Global Cross-Session Hub** (`lab_hub` / `testlab cli hub`): shares findings (`report`/`inbox`/`resolve`) and proven optimization/bug-prevention lessons across agent sessions and servers via `~/.testlab/hub/` (or `TESTLAB_HUB_DIR`) with automatic secret/home-path redaction, idempotent directory/HTTP `sync`, and debounced one-shot alerts in `SessionStart`/`PreInvocation` hooks.

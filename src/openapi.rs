@@ -77,6 +77,10 @@ pub struct OpenApiFuzzResult {
     pub invalid_json_body: usize,
     pub rate_limited_429: usize,
     pub timeouts_or_conn_errors: usize,
+    #[serde(default)]
+    pub security_findings: usize,
+    #[serde(default)]
+    pub security_warnings: Vec<String>,
     pub failures: Vec<OpenApiFailure>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repro_file: Option<String>,
@@ -480,7 +484,35 @@ pub fn fuzz_openapi_live(
         bail!("base_url must start with http:// or https://");
     }
     let endpoints = load_openapi_endpoints(project_root, spec_rel)?;
-    let cases = build_cases(&endpoints, max_cases, seed);
+    let mut cases = build_cases(&endpoints, max_cases, seed);
+    // Append XSS marker probe and forged JWT alg:none auth fail-closed probe per endpoint
+    let xss_marker = "<tl-xss-probe-7f3a>";
+    let mut probe_idx = 0usize;
+    for ep in endpoints.iter().take(4) {
+        let mut qx = BTreeMap::new();
+        if let Some(p) = ep.parameters.iter().find(|p| p.location == "query") {
+            qx.insert(p.name.clone(), xss_marker.to_string());
+        } else {
+            qx.insert("q".to_string(), xss_marker.to_string());
+        }
+        cases.push(OpenApiCase {
+            id: format!("oa_sec_{probe_idx:02}_xss"),
+            method: ep.method.clone(),
+            path: ep.path.clone(),
+            kind: "xss_probe".into(),
+            query: qx,
+            body: if ep.has_body { Some(json!({ "input": xss_marker })) } else { None },
+        });
+        cases.push(OpenApiCase {
+            id: format!("oa_sec_{probe_idx:02}_alg_none"),
+            method: ep.method.clone(),
+            path: ep.path.clone(),
+            kind: "auth_alg_none".into(),
+            query: BTreeMap::new(),
+            body: None,
+        });
+        probe_idx += 1;
+    }
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_millis(timeout_ms.clamp(200, 30_000)))
         .build();
@@ -490,8 +522,78 @@ pub fn fuzz_openapi_live(
     let mut invalid_json_body = 0usize;
     let mut rate_limited_429 = 0usize;
     let mut timeouts_or_conn_errors = 0usize;
+    let mut security_findings = 0usize;
+    let mut security_warnings: Vec<String> = Vec::new();
     let mut failures = Vec::new();
     let mut repro_rows = Vec::new();
+
+    let has_sensitive_json_field = |val: &Value| -> Option<String> {
+        fn walk(v: &Value, depth: usize) -> Option<String> {
+            if depth > 6 {
+                return None;
+            }
+            match v {
+                Value::Object(m) => {
+                    for (k, cv) in m {
+                        let kl = k.to_lowercase();
+                        if matches!(
+                            kl.as_str(),
+                            "password"
+                                | "password_hash"
+                                | "private_key"
+                                | "client_secret"
+                                | "api_secret"
+                                | "refresh_token"
+                                | "ssn"
+                        ) {
+                            let non_empty = match cv {
+                                Value::String(s) => !s.trim().is_empty(),
+                                Value::Null => false,
+                                _ => true,
+                            };
+                            if non_empty {
+                                return Some(k.clone());
+                            }
+                        }
+                        if let Some(hit) = walk(cv, depth + 1) {
+                            return Some(hit);
+                        }
+                    }
+                }
+                Value::Array(arr) => {
+                    for item in arr.iter().take(16) {
+                        if let Some(hit) = walk(item, depth + 1) {
+                            return Some(hit);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            None
+        }
+        walk(val, 0)
+    };
+
+    let check_info_disclosure = |body: &str| -> bool {
+        let low = body.to_lowercase();
+        low.contains("traceback (most recent call last)")
+            || low.contains("exception in thread")
+            || low.contains("system.nullreferenceexception")
+            || low.contains("at object.<anonymous>")
+            || low.contains("sqlite_error")
+            || low.contains("sql syntax")
+            || low.contains("psycopg2.errors")
+            || low.contains("c:\\users\\")
+            || low.contains("/users/")
+            || low.contains("/home/")
+    };
+
+    let is_auth_sensitive_path = |p: &str| -> bool {
+        let pl = p.to_lowercase();
+        ["/admin", "/me", "/profile", "/account", "/orders", "/users", "/settings", "/billing"]
+            .iter()
+            .any(|seg| pl.contains(seg))
+    };
 
     for c in &cases {
         let mut url = format!("{clean_base}{}", c.path);
@@ -505,64 +607,124 @@ pub fn fuzz_openapi_live(
             url.push_str(&qs.join("&"));
         }
 
-        let req = agent.request(&c.method, &url);
+        let mut req = agent.request(&c.method, &url);
+        if c.kind == "auth_alg_none" {
+            // Standard unsigned JWT with {"alg":"none","typ":"JWT"}.{"sub":"admin"}.
+            req = req.set(
+                "Authorization",
+                "Bearer eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJhZG1pbiJ9.",
+            );
+        }
         let resp_res = if let Some(b) = &c.body {
             req.set("Content-Type", "application/json").send_json(b.clone())
         } else {
             req.call()
         };
 
-        let check_response = |status: u16, ct: &str, body_str: &str| -> Option<(&'static str, String)> {
-            if status >= 500 {
-                return Some(("5XX", format!("server returned HTTP {status}")));
+        let mut inspect_resp = |st: u16, ct: &str, acao: Option<&str>, acac: Option<&str>, xcto: Option<&str>, csp: Option<&str>, body_str: &str| {
+            if st == 429 {
+                rate_limited_429 += 1;
             }
-            if ct.to_lowercase().contains("application/json") && !body_str.trim().is_empty() {
-                if serde_json::from_str::<Value>(body_str).is_err() {
-                    return Some(("BAD_JSON", format!("HTTP {status} promised JSON but body is invalid")));
+            let mut found_reasons: Vec<(&'static str, String)> = Vec::new();
+            if st >= 500 {
+                unexpected_5xx += 1;
+                found_reasons.push(("5XX", format!("server returned HTTP {st}")));
+            }
+            let ct_low = ct.to_lowercase();
+            let parsed_json = if ct_low.contains("application/json") && !body_str.trim().is_empty() {
+                match serde_json::from_str::<Value>(body_str) {
+                    Ok(v) => Some(v),
+                    Err(_) => {
+                        invalid_json_body += 1;
+                        found_reasons.push(("BAD_JSON", format!("HTTP {st} promised JSON but body is invalid")));
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+            if c.kind == "xss_probe"
+                && !ct_low.contains("application/json")
+                && body_str.contains(xss_marker)
+            {
+                security_findings += 1;
+                found_reasons.push(("SEC", "REFLECTED_XSS: raw XSS probe reflected unescaped".to_string()));
+            }
+            if c.kind == "auth_alg_none" && (200..300).contains(&st) && is_auth_sensitive_path(&c.path) {
+                security_findings += 1;
+                found_reasons.push(("SEC", format!("AUTH_ALG_NONE_BYPASS: forged unsigned JWT accepted with HTTP {st}")));
+            }
+            if check_info_disclosure(body_str) {
+                security_findings += 1;
+                found_reasons.push(("SEC", "INFO_DISCLOSURE: stack trace, SQL error, or local path leaked in response".to_string()));
+            }
+            if let Some(ref jv) = parsed_json {
+                if let Some(field) = has_sensitive_json_field(jv) {
+                    security_findings += 1;
+                    found_reasons.push(("SEC", format!("SENSITIVE_FIELD_EXPOSED: JSON leaked non-empty '{field}'")));
                 }
             }
-            None
+            if acao.map(|s| s.trim() == "*").unwrap_or(false)
+                && acac.map(|s| s.eq_ignore_ascii_case("true")).unwrap_or(false)
+            {
+                security_findings += 1;
+                found_reasons.push(("SEC", "CORS_WILDCARD_WITH_CREDENTIALS: ACAO=* combined with Allow-Credentials=true".to_string()));
+            }
+            if ct_low.contains("text/html") && (200..300).contains(&st) {
+                if xcto.is_none() && security_warnings.len() < 10 {
+                    let w = "MISSING_HEADER: X-Content-Type-Options: nosniff".to_string();
+                    if !security_warnings.contains(&w) { security_warnings.push(w); }
+                }
+                if csp.is_none() && security_warnings.len() < 10 {
+                    let w = "MISSING_HEADER: Content-Security-Policy".to_string();
+                    if !security_warnings.contains(&w) { security_warnings.push(w); }
+                }
+            }
+
+            if found_reasons.is_empty() {
+                passed += 1;
+            } else {
+                for (_tag, reason) in found_reasons {
+                    repro_rows.push(json!({ "case": c, "url": url, "status": st, "reason": reason, "at": Utc::now().to_rfc3339() }));
+                    if failures.len() < 25 {
+                        failures.push(OpenApiFailure {
+                            id: c.id.clone(),
+                            method: c.method.clone(),
+                            url: url.clone(),
+                            kind: c.kind.clone(),
+                            reason,
+                            http_status: Some(st),
+                        });
+                    }
+                }
+            }
         };
 
         match resp_res {
             Ok(resp) => {
                 let st = resp.status();
                 let ct = resp.content_type().to_string();
+                let acao = resp.header("Access-Control-Allow-Origin").map(|s| s.to_string());
+                let acac = resp.header("Access-Control-Allow-Credentials").map(|s| s.to_string());
+                let xcto = resp.header("X-Content-Type-Options").map(|s| s.to_string());
+                let csp = resp.header("Content-Security-Policy").map(|s| s.to_string());
                 let body_str = resp.into_string().unwrap_or_default();
-                if st == 429 {
-                    rate_limited_429 += 1;
-                }
-                if let Some((tag, reason)) = check_response(st, &ct, &body_str) {
-                    if tag == "5XX" { unexpected_5xx += 1; } else { invalid_json_body += 1; }
-                    repro_rows.push(json!({ "case": c, "url": url, "status": st, "reason": reason, "at": Utc::now().to_rfc3339() }));
-                    if failures.len() < 15 {
-                        failures.push(OpenApiFailure { id: c.id.clone(), method: c.method.clone(), url, kind: c.kind.clone(), reason, http_status: Some(st) });
-                    }
-                } else {
-                    passed += 1;
-                }
+                inspect_resp(st, &ct, acao.as_deref(), acac.as_deref(), xcto.as_deref(), csp.as_deref(), &body_str);
             }
             Err(ureq::Error::Status(st, resp)) => {
                 let ct = resp.content_type().to_string();
+                let acao = resp.header("Access-Control-Allow-Origin").map(|s| s.to_string());
+                let acac = resp.header("Access-Control-Allow-Credentials").map(|s| s.to_string());
+                let xcto = resp.header("X-Content-Type-Options").map(|s| s.to_string());
+                let csp = resp.header("Content-Security-Policy").map(|s| s.to_string());
                 let body_str = resp.into_string().unwrap_or_default();
-                if st == 429 {
-                    rate_limited_429 += 1;
-                }
-                if let Some((tag, reason)) = check_response(st, &ct, &body_str) {
-                    if tag == "5XX" { unexpected_5xx += 1; } else { invalid_json_body += 1; }
-                    repro_rows.push(json!({ "case": c, "url": url, "status": st, "reason": reason, "at": Utc::now().to_rfc3339() }));
-                    if failures.len() < 15 {
-                        failures.push(OpenApiFailure { id: c.id.clone(), method: c.method.clone(), url, kind: c.kind.clone(), reason, http_status: Some(st) });
-                    }
-                } else {
-                    passed += 1;
-                }
+                inspect_resp(st, &ct, acao.as_deref(), acac.as_deref(), xcto.as_deref(), csp.as_deref(), &body_str);
             }
             Err(ureq::Error::Transport(t)) => {
                 timeouts_or_conn_errors += 1;
                 let reason = format!("transport error: {t}");
                 repro_rows.push(json!({ "case": c, "url": url, "reason": reason, "at": Utc::now().to_rfc3339() }));
-                if failures.len() < 15 {
+                if failures.len() < 25 {
                     failures.push(OpenApiFailure { id: c.id.clone(), method: c.method.clone(), url, kind: c.kind.clone(), reason, http_status: None });
                 }
             }
@@ -581,7 +743,11 @@ pub fn fuzz_openapi_live(
         None
     };
 
-    let status = if unexpected_5xx == 0 && invalid_json_body == 0 && timeouts_or_conn_errors == 0 {
+    let status = if unexpected_5xx == 0
+        && invalid_json_body == 0
+        && timeouts_or_conn_errors == 0
+        && security_findings == 0
+    {
         "PASS"
     } else {
         "FAIL"
@@ -591,7 +757,7 @@ pub fn fuzz_openapi_live(
         project_root,
         if status == "PASS" { "OPENAPI_FUZZ_PASS" } else { "OPENAPI_FUZZ_FAIL" },
         None,
-        &format!("sent={} 5xx={unexpected_5xx} bad_json={invalid_json_body} err={timeouts_or_conn_errors}", cases.len()),
+        &format!("sent={} 5xx={unexpected_5xx} bad_json={invalid_json_body} sec={security_findings} err={timeouts_or_conn_errors}", cases.len()),
         "openapi-fuzzer",
     );
 
@@ -604,6 +770,8 @@ pub fn fuzz_openapi_live(
         invalid_json_body,
         rate_limited_429,
         timeouts_or_conn_errors,
+        security_findings,
+        security_warnings,
         failures,
         repro_file,
     })

@@ -16,6 +16,7 @@ pub mod redteam;
 pub mod research;
 pub mod runner;
 pub mod scanner;
+pub mod security;
 pub mod stateful;
 pub mod storage;
 pub mod stress;
