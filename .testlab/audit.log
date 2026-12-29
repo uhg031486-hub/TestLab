@@ -43,3 +43,5 @@
 {"timestamp":"2026-12-28T11:18:31.884648200Z","action":"CASE_AUTO_LOCKED","case_id":"auto_integration_v180_standard_strict_1","detail":"file=tests/integration_v180_standard_strict.rs variants=39 assertions=39","actor":"auto-lock"}
 {"timestamp":"2026-12-28T23:02:22.412200700Z","action":"RUN_PASS","case_id":null,"detail":"tier=Fast passed=57 failed=0 skipped=0 variants=57 ratchet=OK","actor":"runner"}
 {"timestamp":"2026-12-28T23:02:22.424830Z","action":"CASE_AUTO_LOCKED","case_id":"auto_integration_v181_real_oss_fps_1","detail":"file=tests/integration_v181_real_oss_fps.rs variants=32 assertions=32","actor":"auto-lock"}
+{"timestamp":"2026-12-29T02:12:50.710924700Z","action":"RUN_PASS","case_id":null,"detail":"tier=Fast passed=57 failed=0 skipped=0 variants=57 ratchet=OK","actor":"runner"}
+{"timestamp":"2026-12-29T02:12:50.721902Z","action":"CASE_AUTO_LOCKED","case_id":"auto_integration_v182_domain_boost_and_spy_1","detail":"file=tests/integration_v182_domain_boost_and_spy.rs variants=16 assertions=16","actor":"auto-lock"}

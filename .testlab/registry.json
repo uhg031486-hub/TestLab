@@ -512,6 +512,28 @@
       "requirement_ids": [],
       "entity_family": null,
       "glossary_terms": []
+    },
+    {
+      "id": "auto_integration_v182_domain_boost_and_spy_1",
+      "file": "tests/integration_v182_domain_boost_and_spy.rs",
+      "module_scope": "*",
+      "kind": "contract",
+      "status": "LOCKED",
+      "sha256": "279db0294b12159c86e410c4b72dd8f5f6d6128c5d3aebc95e1cb8229db82034",
+      "facets": [
+        "happy",
+        "negative"
+      ],
+      "variant_count": 16,
+      "assertion_count": 16,
+      "summary": "Auto-locked passing test file on lab_run",
+      "registered_at": "2026-12-29T02:12:50.721798400Z",
+      "locked_at": "2026-12-29T02:12:50.721798600Z",
+      "superseded_by": null,
+      "supersede_reason": null,
+      "requirement_ids": [],
+      "entity_family": null,
+      "glossary_terms": []
     }
   ],
   "invariants": [

@@ -222,7 +222,7 @@ fn assertion_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?:\b(?:assert_eq!|assert_ne!|assert!|assertEquals|assertTrue|assertFalse|assertRaises|assertThat\s*\(|shouldBe|assertIsDisplayed|coVerify|assert_almost_eq|assert_true|assert_false|assert_that|assert_eq|assert_ne|assert_allclose|assert_equal|assert_nil|assert_raises|assert_\w+|self\.assert\w+|assert\.\w+\(|Assert\.\w+\(|assert\b|must_equal\b|expect\s*\(|require\.\w+\(|pytest\.raises|t\.(?:Fatal|Fatalf|Error|Errorf)\(|EXPECT_\w+|ASSERT_\w+|REQUIRE\s*\(|CHECK\s*\(|TEST_ASSERT_\w+|XCTAssert\w+)|\$this->assert\w+\s*\(|#expect\s*\(|#require\s*\(|\.Should\(\)|\.to\s+eq\b|\.should(?:\s+(?:eq|eql|be|include|match|raise_error)\b|\s*[=<>!]+|\s+not_to\b|_not\b))",
+            r"(?:\b(?:assert_eq!|assert_ne!|assert!|assertEquals|assertTrue|assertFalse|assertRaises|assertThat\s*\(|shouldBe|assertIsDisplayed|coVerify|assert_almost_eq|assert_true|assert_false|assert_that|assert_eq|assert_ne|assert_allclose|assert_equal|assert_nil|assert_raises|assert_\w+|self\.assert\w+|assert\.\w+\(|Assert\.\w+\(|assert\b|must_equal\b|expect\s*\(|require\.\w+\(|pytest\.raises|t\.(?:Fatal|Fatalf|Error|Errorf)\(|EXPECT_\w+|ASSERT_\w+|REQUIRE\s*\(|CHECK\s*\(|TEST_ASSERT_\w+|BOOST_(?:TEST|CHECK|REQUIRE|WARN|ERROR|FAIL)\w*|XCTAssert\w+)|\$this->assert\w+\s*\(|#expect\s*\(|#require\s*\(|\.Should\(\)|\.to\s+eq\b|\.should(?:\s+(?:eq|eql|be|include|match|raise_error)\b|\s*[=<>!]+|\s+not_to\b|_not\b))",
         )
         .unwrap()
     })
@@ -1851,12 +1851,18 @@ pub fn is_test_file(path: &Path) -> bool {
         || s.contains("/test/")
         || s.contains("/__tests__/")
         || s.contains("/spec/")
+        || s.contains("/functionaltest/")
+        || s.contains("/integrationtest/")
         || name.starts_with("test_")
         || name.ends_with("_test.rs")
         || name.ends_with("_test.go")
         || name.ends_with("_test.py")
         || name.ends_with("_test.dart")
         || name.ends_with("_test.cpp")
+        || name.ends_with("_test.cc")
+        || name.ends_with("_test.cxx")
+        || name.ends_with("_tests.cpp")
+        || name.ends_with("_tests.cc")
         || name.ends_with("_test.rego")
         || name.ends_with("_test.rb")
         || name.ends_with("_spec.rb")
@@ -2193,13 +2199,27 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
             let is_dep_file = entry.depth() <= 3
                 && (matches!(
                     fname.as_str(),
-                    "pyproject.toml" | "requirements.txt" | "package.json" | "cargo.toml"
+                    "pyproject.toml"
+                        | "requirements.txt"
+                        | "package.json"
+                        | "cargo.toml"
+                        | "pom.xml"
+                        | "build.gradle"
+                        | "build.gradle.kts"
                 ) || fname.ends_with(".csproj")
                     || fname.ends_with(".sln"));
             if is_dep_file {
                 if let Ok(txt) = fs::read_to_string(entry.path()) {
                     let low = txt.to_lowercase();
-                    if fname == "package.json" {
+                    let in_docs_or_examples = rel.starts_with("docs/")
+                        || rel.starts_with("website/")
+                        || rel.starts_with("site/")
+                        || rel.starts_with("examples/")
+                        || rel.starts_with("example/")
+                        || rel.contains("/docs/")
+                        || rel.contains("/website/")
+                        || rel.contains("/examples/");
+                    if fname == "package.json" && !in_docs_or_examples {
                         pkg_json_blob.push_str(&low);
                         pkg_json_blob.push('\n');
                     }
@@ -2748,6 +2768,9 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
             "flask",
             "django",
             "starlette",
+            "spring-boot",
+            "quarkus",
+            "micronaut",
             "\"express\"",
             "\"@nestjs/core\"",
             "\"hono\"",
@@ -3214,6 +3237,18 @@ pub fn analyze_mock_coverage(
             }
             // Ignore Go gomock lines that only construct observability/clock mocks.
             if go_only_obs_mock && (t.contains("gomock.NewController") || t.contains("NewMock")) {
+                return false;
+            }
+            // Ignore JS/TS spyOn lines that only spy on console/logger/clock/stdout/stderr.
+            static JS_OBS_SPY_RE: OnceLock<Regex> = OnceLock::new();
+            let obs_spy_re = JS_OBS_SPY_RE.get_or_init(|| {
+                Regex::new(r"\b(?:vi|jest)\.spyOn\s*\(\s*(?:console|logger|log|process\.stdout|process\.stderr|Date|Math)\b").unwrap()
+            });
+            if obs_spy_re.is_match(line)
+                && !["fetch", "axios", "http", "request", "globalThis", "client"]
+                    .iter()
+                    .any(|k| line.contains(k))
+            {
                 return false;
             }
             // For Python patch/patch.dict string targets, ignore lines whose patches only target non-network helpers.
