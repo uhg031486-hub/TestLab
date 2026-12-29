@@ -1,0 +1,61 @@
+# Changelog
+
+All notable changes to **TestLab** are documented in this file.
+
+## v1.8.2 (2026-12-29)
+- Added `pom.xml`, `build.gradle`, and `build.gradle.kts` dependency scanning so Spring Boot, Quarkus, and Micronaut projects classify as `backend-api` instead of `generic-cli`.
+- Excluded `package.json` under `docs/`, `website/`, `site/`, `examples/`, and `example/` from frontend web-app detection so Go/Rust/C++ repos with doc sites keep their true domain.
+- Added Boost.Test assertion recognition (`BOOST_TEST*`, `BOOST_CHECK*`, `BOOST_REQUIRE*`, `BOOST_WARN*`, `BOOST_ERROR*`, `BOOST_FAIL*`).
+- Expanded test discovery to include Gradle `/functionaltest/` and `/integrationtest/` paths plus C++ `*_test.cc`, `*_test.cxx`, `*_tests.cpp`, and `*_tests.cc` files.
+- Ignored JS/TS `vi.spyOn` / `jest.spyOn` calls targeting only `console`, `logger`, `log`, `process.stdout`, `process.stderr`, `Date`, or `Math` in `analyze_mock_coverage`.
+
+## v1.8.1 (2026-12-29)
+- Ignored vendored and third-party directories (case-insensitive) in `is_ignored_dir`: `vendor`, `vendored`, `third_party`, `third-party`, `3rdparty`, `googletest`, `gmock`, `extern`, and `external`.
+- Added `.cc`, `.cxx`, `.hh`, and `.hxx` to source extension scanning and dominant-language counting so C++ repositories with helper `.py` scripts are no longer misclassified as `python-core`.
+- Reduced `Standard`-mode false positives on real OSS codebases while keeping `Strict` mode and bare/`todo` cheats hard-blocked:
+  - OS/feature conditional JS ternaries (`(isWin ? it.skip : it)`, `? describe.skip`).
+  - Descriptive-reason skips in `t.skip("...")`, `t.Skip("...")`/`t.Skipf("...")`, `XCTSkip("...")`, and `@pytest.mark.skip(reason="...")`.
+  - Word-boundary matching in `is_descriptive_skip_reason` so `"temporary directory"` no longer hits `"temp"` (while adding `"temporarily"`).
+  - Shared test helpers and compat shims (`conftest.py`, `_common.py`, `gtest_compat/*`, `CppUnitTest.h`) downgraded to `STANDARD_WARN`.
+  - Rust match-arm macro pattern checks (`$pat => assert!(true),`) skipped.
+  - Python inline ternary and short-circuit guarded `pytest.skip(...)` exemptions.
+- Reduced `analyze_mock_coverage` false positives for MSW `passthrough()`-only handlers, bare `from unittest.mock import ...` lines, Python `patch`/`patch.dict` targeting non-network helpers (`logger`, `logging`, `time`, `datetime`, `os.environ`, `os.getenv`, `uuid`, `random`, `print`, `stdout`, `stderr`, `analytics`, `telemetry`, `metrics`), and Go `gomock` mocking only observability/clock interfaces.
+- Fixed `t.starts_with('#')` skipping Rust `#[test]` attribute lines in mock coverage scanning.
+
+## v1.8.0 (2026-12-28)
+- Introduced **two-tier anti-cheat profiles**:
+  - **`Standard` (default, `strict_anti_cheat: false`)**: hard-blocks unambiguous cheats (`.skip`/`.only`/`.fixme`/`.todo`, `concurrent.skip`, `each([])`, bare `@pytest.mark.skip`, unguarded skip calls, empty JS/Python tests incl. multiline `pass`/`...`, trivial `assert True`, `pytest.param(..., marks=skipif)`, `.testlab/` tampering, unverified deploys) and downgrades gray-zone / rare obfuscation patterns to non-blocking `STANDARD_WARN` warnings (`allow` in hook, `CLEAN` in audit).
+  - **`Strict` (opt-in via `testlab cli init --strict` or `strict_anti_cheat: true`)**: hard-blocks all gray-zone and obfuscation patterns.
+- Fixed Black/Ruff multiline `@pytest.mark.skipif(\n...\n)` parsing, inline Go `if err != nil { t.Skipf(...) }`, reversed JS feature guards (`typeof X === 'function' ? test : test.skip`), and multiline Python `def test_x():\n    pass`.
+- Gated `base64` deploy-hook checks to shell evaluation sinks only (`| sh`, `| bash`, `eval`, `iex`, etc.).
+
+## v1.7.2 (2026-12-28)
+- Fixed `lab_supersede_case` full-suite self-deadlock on `node --test` (`.js`/`.mjs`/`.cjs`/`.ts`/`.mts`/`.cts`, including via `npm`/`pnpm`/`yarn test` wrappers), `rspec`, and `phpunit`.
+- Added dominant-language detection for non-JS manifests alongside helper Python scripts, Kotlin/Java `trimMargin()` raw-string fixture exemptions, scoped Rust `#[cfg(not(any(unix, windows)))]` checks, Greek `β` → `ß`/`ss` folding, combining stress-mark stripping in mixed Cyrillic/Latin tokens, and unspaced-script whitespace compaction.
+- Expanded anti-cheat, mock detection, and deploy/tamper guard coverage across Python, JS/TS, Rust, Go, Swift, and shell wrappers.
+
+## v1.7.1 (2026-12-28)
+- Added Hangul Jamo NFD-to-NFC syllable composition, full 214-entry Unicode Kangxi radical folding, and bidirectional mixed-script Cyrillic/Latin homoglyph matching.
+- Added classic Ruby RSpec 2 `.should eq` assertions, pure Swift CLI/library `Package.swift` domain separation, word-boundary filename matching in vertical domain hints, guarded Go `t.Skipf`, and balanced-paren conditional `skipif` exemptions.
+- Hardened recursive Rust `#[cfg(...)]` evaluation, dynamic Python/JS/Go/Swift skip detection, mock coverage, and shell deploy/tamper guards.
+
+## v1.7.0 (2026-12-27)
+- Hardened domain detection against real OSS repos (Gradle library vs Android, lone `Dockerfile`, C#/C++/Ruby + helper `.py`, Rust + helper `package.json`).
+- Added first-class Ruby (`RSpec`/`Minitest`) and PHP (`PHPUnit`) test discovery and assertions.
+- Added guarded `pytest.skip` exemptions, Arabic Tatweel/Harakat normalization, unspaced CJK/Kana/Thai/Korean boundaries, extended European Latin folds, and mixed-script homoglyph preservation.
+
+## v1.6.0 (2026-12-26)
+- Added **Stateful Model-Based Fuzzing** (`lab_stateful` / `testlab cli stateful`) with presets (`trading_order`, `ecommerce_cart`, `wallet_ledger`), parallel `rayon` execution, delta-shrinking, and `DEAD_ACTION` warnings.
+- Added **AI/RAG Red-Team & Regression Matrix** (`lab_redteam` / `testlab cli redteam`) across `prompt_injection`, `schema_drift`, `hallucination_guard`, `terminology_consistency`, and `pronoun_consistency`.
+- Added **OpenAPI JSON/YAML Auto-Fuzzer** (`lab_openapi` / `testlab cli openapi`) against live HTTP endpoints via `ureq`.
+- Added standalone `benchmarks/real_bug_replay.py` and `benchmarks/oss_git_replay.py`.
+
+## v1.5.0 (2026-12-26)
+- Added safe pure-Rust **Mutation Testing** (`lab_mutate` / `testlab cli mutate`) with RAII `Drop` restoration and SHA-256 verification.
+- Added the curated 79-entry industrial `NAUGHTY_STRINGS` bank inside `VariantAxis::Extreme`.
+
+## v1.4.x (2026-12-26)
+- Added `MOCK_ONLY_COVERAGE` detection, `AUTO_LOCK_DRIFT` detection with `auto_lock_new`, strict repo-scoped hook tracking (ignoring out-of-repo scratch/temp files), and Pre-Deploy / Release Gate with `tier: "oracle"`.
+
+## v1.2.0 – v1.3.0
+- Added `lab_glossary`, `lab_requirement`, `lab_entity_family`, bounded streaming `lab_corpus`, `lab_contract` (`requires`/`ensures` + `Kani`/`CrossHair` + scaffolding), `lab_checkpoint`, `lab_memory_query(brief: true)`, BLAKE3 cache skipping, Delta-Only `lab_run` output, post-test optimization hints, and 26 domain adapters.
