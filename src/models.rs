@@ -140,6 +140,14 @@ pub struct ProjectProfile {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkspaceModule {
+    pub name: String,
+    pub path: String,
+    pub domain: String,
+    pub commands: TierCommands,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LabManifest {
     pub schema_version: u32,
     pub project_name: String,
@@ -153,6 +161,8 @@ pub struct LabManifest {
     pub ratchet: RatchetFloor,
     #[serde(default)]
     pub strict_anti_cheat: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workspace_modules: Vec<WorkspaceModule>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

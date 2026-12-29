@@ -1,6 +1,8 @@
-use crate::models::{DomainAdapter, DomainRubric, ProjectProfile, TierCommands};
-use crate::scanner::is_ignored_dir;
-use crate::storage::{append_audit, read_json, save_rubric};
+use crate::models::{DomainAdapter, DomainRubric, ProjectProfile, TierCommands, WorkspaceModule};
+use crate::scanner::{detect_domain, detect_project_profile, is_ignored_dir};
+use crate::storage::{
+    append_audit, is_path_inside_root, load_manifest, normalize_rel_path, read_json, save_rubric,
+};
 use anyhow::{bail, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -681,7 +683,8 @@ fn resolve_commands_with_path(
                     command_ecosystem(&a.default_commands.fast) == "cargo" && !root.join("Cargo.toml").is_file();
                 let missing_app_js = low.contains("node --check js/app.js")
                     && !root.join("js/app.js").is_file();
-                if missing_js_runner || missing_pkg_json || missing_cargo_toml || missing_app_js {
+                let is_placeholder = low.starts_with("echo configure");
+                if is_placeholder || missing_js_runner || missing_pkg_json || missing_cargo_toml || missing_app_js {
                     fallback_js_or_static_commands(root, a.default_commands.stress.clone())
                         .unwrap_or_else(|| TierCommands {
                             fast: "echo configure .testlab/lab.manifest.json fast command".into(),
@@ -698,13 +701,15 @@ fn resolve_commands_with_path(
             }
         }
         (Some(s), None) => s,
-        (None, None) => TierCommands {
-            fast: "echo configure .testlab/lab.manifest.json fast command".into(),
-            regression: "echo configure .testlab/lab.manifest.json regression command".into(),
-            stress: Some("builtin".into()),
-            lint: None,
-            formal: None,
-        },
+        (None, None) => project_root
+            .and_then(|r| fallback_js_or_static_commands(r, Some("builtin".into())))
+            .unwrap_or_else(|| TierCommands {
+                fast: "echo configure .testlab/lab.manifest.json fast command".into(),
+                regression: "echo configure .testlab/lab.manifest.json regression command".into(),
+                stress: Some("builtin".into()),
+                lint: None,
+                formal: None,
+            }),
         (Some(s), Some(a)) => {
             let stack_eco = command_ecosystem(&s.fast);
             let fast = if is_compatible_command(project_root, &a.default_commands.fast, &s.fast, stack_eco, profile)
@@ -768,6 +773,180 @@ pub fn default_commands_for_project(
     adapter: Option<&DomainAdapter>,
 ) -> TierCommands {
     resolve_commands_with_path(Some(project_root), profile, adapter, &tool_on_path)
+}
+
+fn has_root_build_manifest(root: &Path) -> bool {
+    let direct = [
+        "Cargo.toml",
+        "pyproject.toml",
+        "go.mod",
+        "pom.xml",
+        "build.gradle",
+        "build.gradle.kts",
+        "pubspec.yaml",
+        "Package.swift",
+    ];
+    if direct.iter().any(|f| root.join(f).is_file()) {
+        return true;
+    }
+    if root.join("pnpm-workspace.yaml").is_file() {
+        return false;
+    }
+    if root.join("package.json").is_file() {
+        let txt = fs::read_to_string(root.join("package.json")).unwrap_or_default();
+        if !txt.contains("\"workspaces\"") {
+            return true;
+        }
+    }
+    if let Ok(rd) = fs::read_dir(root) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_lowercase();
+            if name.ends_with(".csproj") || name.ends_with(".sln") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn looks_like_subproject_dir(dir: &Path) -> bool {
+    let markers = [
+        "Cargo.toml",
+        "pyproject.toml",
+        "requirements.txt",
+        "package.json",
+        "go.mod",
+        "pom.xml",
+        "build.gradle",
+        "build.gradle.kts",
+        "pubspec.yaml",
+        "Package.swift",
+        "index.html",
+        "appinfo.json",
+        "config.xml",
+    ];
+    if markers.iter().any(|m| dir.join(m).is_file()) {
+        return true;
+    }
+    if dir.join("js/app.js").is_file() {
+        return true;
+    }
+    if let Ok(rd) = fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_lowercase();
+            if n.ends_with(".csproj") || n.ends_with(".sln") {
+                return true;
+            }
+        }
+    }
+    let has_tests_py = dir.join("tests").is_dir()
+        && fs::read_dir(dir.join("tests"))
+            .map(|rd| {
+                rd.flatten().any(|e| {
+                    let n = e.file_name().to_string_lossy().to_lowercase();
+                    n.starts_with("test_") && n.ends_with(".py")
+                })
+            })
+            .unwrap_or(false);
+    has_tests_py
+}
+
+fn build_workspace_module(workspace_root: &Path, sub: &Path) -> WorkspaceModule {
+    let rel = normalize_rel_path(workspace_root, sub);
+    let name = sub
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(&rel)
+        .to_string();
+    if let Ok(existing) = load_manifest(sub) {
+        return WorkspaceModule {
+            name,
+            path: rel,
+            domain: existing.domain,
+            commands: existing.commands,
+        };
+    }
+    let prof = detect_project_profile(sub);
+    let dom = detect_domain(sub, &prof);
+    let adapter = load_adapter(Some(sub), &dom);
+    let commands = default_commands_for_project(sub, &prof, adapter.as_ref());
+    WorkspaceModule {
+        name,
+        path: rel,
+        domain: dom,
+        commands,
+    }
+}
+
+/// Discovers workspace modules either from explicit `--module` / `modules` paths
+/// or by auto-detecting polyglot sub-projects when the root has no standalone build manifest.
+pub fn discover_workspace_modules(
+    workspace_root: &Path,
+    explicit_dirs: &[String],
+) -> Vec<WorkspaceModule> {
+    let mut modules = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    if !explicit_dirs.is_empty() {
+        for raw in explicit_dirs {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let cand = workspace_root.join(trimmed);
+            if !cand.is_dir() || !is_path_inside_root(workspace_root, &cand) {
+                continue;
+            }
+            let rel = normalize_rel_path(workspace_root, &cand);
+            if rel.is_empty() || rel == "." || !seen.insert(rel.to_lowercase()) {
+                continue;
+            }
+            modules.push(build_workspace_module(workspace_root, &cand));
+        }
+        return modules;
+    }
+
+    if has_root_build_manifest(workspace_root) {
+        return modules;
+    }
+
+    let mut candidates = Vec::new();
+    if let Ok(rd) = fs::read_dir(workspace_root) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if !p.is_dir() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') || is_ignored_dir(&name) {
+                continue;
+            }
+            if matches!(name.as_str(), "packages" | "apps") {
+                if let Ok(sub_rd) = fs::read_dir(&p) {
+                    for sub in sub_rd.flatten() {
+                        let sp = sub.path();
+                        let sn = sub.file_name().to_string_lossy().to_string();
+                        if sp.is_dir() && !sn.starts_with('.') && !is_ignored_dir(&sn) && looks_like_subproject_dir(&sp) {
+                            candidates.push(sp);
+                        }
+                    }
+                }
+            } else if looks_like_subproject_dir(&p) {
+                candidates.push(p);
+            }
+        }
+    }
+
+    candidates.sort();
+    if candidates.len() >= 2 {
+        for cand in candidates {
+            let rel = normalize_rel_path(workspace_root, &cand);
+            if seen.insert(rel.to_lowercase()) {
+                modules.push(build_workspace_module(workspace_root, &cand));
+            }
+        }
+    }
+    modules
 }
 
 /// Evidence-Gated domain rubric validation & save.

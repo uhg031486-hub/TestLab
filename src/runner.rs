@@ -1,6 +1,6 @@
 use crate::adapters::load_adapter;
 use crate::families::verify_entity_families;
-use crate::models::{CaseStatus, RequirementStatus, RunFailure, RunSummary, RunTier, TestCaseRecord, TestKind};
+use crate::models::{CaseStatus, LabManifest, RequirementStatus, RunFailure, RunSummary, RunTier, TestCaseRecord, TestKind};
 use crate::ratchet::{check_run_ratchet, escalate_ratchet};
 use crate::scanner::{
     analyze_mock_coverage, detect_project_profile, find_unlocked_test_files, infer_scope,
@@ -379,6 +379,12 @@ pub fn execute_run(
         });
     }
 
+    if !manifest.workspace_modules.is_empty()
+        && matches!(tier, RunTier::Fast | RunTier::Regression | RunTier::FailedOnly)
+    {
+        return execute_workspace_run(project_root, &manifest, tier, module_filter, corpus_replayed, start);
+    }
+
     let base_cmd = resolve_python_pytest_cmd(project_root, &raw_cmd);
     let variants_env = variants_override.unwrap_or(match tier {
         RunTier::Fast => 1_000,
@@ -720,6 +726,180 @@ pub fn execute_run(
         log_path: crate::storage::normalize_rel_path(project_root, &log_path),
         optimization_hints,
         unlocked_test_files,
+    })
+}
+
+fn execute_workspace_run(
+    project_root: &Path,
+    manifest: &LabManifest,
+    tier: RunTier,
+    module_filter: Option<&str>,
+    corpus_replayed: usize,
+    start: Instant,
+) -> Result<RunSummary> {
+    let tier_key = format!("{tier:?}").to_lowercase();
+    let mut selected = Vec::new();
+    for wm in &manifest.workspace_modules {
+        if let Some(f) = module_filter {
+            let fl = f.trim().replace('\\', "/").to_lowercase();
+            let nl = wm.name.to_lowercase();
+            let pl = wm.path.replace('\\', "/").to_lowercase();
+            if nl != fl && pl != fl && !pl.starts_with(&fl) && !nl.starts_with(&fl) {
+                continue;
+            }
+        }
+        selected.push(wm);
+    }
+    if module_filter.is_some() && selected.is_empty() {
+        bail!(
+            "UNKNOWN_MODULE: no workspace_module matched filter '{}'",
+            module_filter.unwrap_or("")
+        );
+    }
+
+    let mut total_passed = 0usize;
+    let mut total_failed = 0usize;
+    let mut total_skipped = 0usize;
+    let mut total_variants = 0u64;
+    let mut failures: Vec<RunFailure> = Vec::new();
+    let mut combined = String::new();
+    let mut executed = 0usize;
+    let mut skipped_unconfigured = Vec::new();
+
+    for wm in selected {
+        let raw_cmd = match tier {
+            RunTier::Regression => wm.commands.regression.trim(),
+            _ => wm.commands.fast.trim(),
+        };
+        if raw_cmd.is_empty() || raw_cmd.contains("echo configure ") {
+            skipped_unconfigured.push(wm.name.clone());
+            continue;
+        }
+        let mod_dir = project_root.join(&wm.path);
+        if !mod_dir.is_dir() {
+            total_failed += 1;
+            failures.push(RunFailure {
+                test_name: format!("[{}] missing_dir", wm.name),
+                location: Some(wm.path.clone()),
+                message: format!("Module directory '{}' does not exist", wm.path),
+            });
+            continue;
+        }
+        executed += 1;
+        let cmd = resolve_python_pytest_cmd(&mod_dir, raw_cmd);
+        let mut env_vars = vec![("TESTLAB_TIER", tier_key.clone())];
+        if (mod_dir.join("pyproject.toml").is_file() || mod_dir.join("src").is_dir())
+            && (cmd.contains("pytest") || cmd.contains("python"))
+        {
+            env_vars.push(("PYTHONPATH", ".".to_string()));
+        }
+        let output = run_command_capture(&mod_dir, &cmd, &env_vars)?;
+        let out_txt = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        combined.push_str(&format!("=== MODULE {} ({}) ===\n{out_txt}\n", wm.name, cmd));
+
+        let (mut p, mut f, sk, rep_vars, mod_fails) = parse_test_output(&out_txt);
+        if !output.status.success() && f == 0 {
+            f = 1;
+            failures.push(RunFailure {
+                test_name: format!("[{}] command_exit", wm.name),
+                location: Some(wm.path.clone()),
+                message: tail_lines(&out_txt, 10),
+            });
+        }
+        if output.status.success() && p == 0 && f == 0 {
+            if is_recognized_test_command(&cmd) {
+                f = 1;
+                failures.push(RunFailure {
+                    test_name: format!("[{}] NO_TESTS_EXECUTED", wm.name),
+                    location: Some(wm.path.clone()),
+                    message: format!("NO_TESTS_EXECUTED: '{cmd}' exited 0 with 0 tests"),
+                });
+            } else {
+                p = 1;
+            }
+        }
+        for mf in mod_fails {
+            failures.push(RunFailure {
+                test_name: format!("[{}] {}", wm.name, mf.test_name),
+                location: mf.location.or_else(|| Some(wm.path.clone())),
+                message: mf.message,
+            });
+        }
+        total_passed += p;
+        total_failed += f;
+        total_skipped += sk;
+        total_variants += rep_vars.unwrap_or(p as u64);
+    }
+
+    if executed == 0 {
+        total_failed += 1;
+        failures.push(RunFailure {
+            test_name: "NO_RUNNABLE_MODULES".into(),
+            location: None,
+            message: format!(
+                "No runnable commands configured in selected modules (skipped: {})",
+                skipped_unconfigured.join(", ")
+            ),
+        });
+    }
+
+    let fam_store = load_entity_families(project_root);
+    if !fam_store.families.is_empty() {
+        let fam_report = verify_entity_families(project_root, &[], None);
+        for v in fam_report.violations {
+            total_failed += 1;
+            failures.push(RunFailure {
+                test_name: format!("entity_family:{}:{}", v.family_id, v.entity),
+                location: None,
+                message: v.detail,
+            });
+        }
+    }
+
+    let duration_ms = start.elapsed().as_millis() as u64;
+    let log_path = write_last_run_log(project_root, &combined)?;
+    let ok = total_failed == 0;
+    let mut state = load_state(project_root);
+    state.total_runs = state.total_runs.saturating_add(1);
+    state.last_run_at = Some(Utc::now());
+    state.last_run_passed = Some(ok);
+    state.last_variants_executed = total_variants;
+    let _ = save_state(project_root, &state);
+    let _ = append_audit(
+        project_root,
+        if ok { "WS_RUN_PASS" } else { "WS_RUN_FAIL" },
+        None,
+        &format!("tier={tier_key} modules={executed} passed={total_passed} failed={total_failed}"),
+        "runner",
+    );
+
+    let mut hints = Vec::new();
+    if !skipped_unconfigured.is_empty() {
+        hints.push(format!(
+            "WORKSPACE_SKIPPED_UNCONFIGURED: {}",
+            skipped_unconfigured.join(", ")
+        ));
+    }
+
+    Ok(RunSummary {
+        status: if ok { "PASS".into() } else { "FAIL".into() },
+        tier,
+        passed: total_passed,
+        failed: total_failed,
+        skipped: total_skipped,
+        variants_executed: total_variants,
+        corpus_replayed,
+        cache_hits: 0,
+        duration_ms,
+        ratchet: if ok { "OK".into() } else { "FAIL".into() },
+        failures,
+        log_path: crate::storage::normalize_rel_path(project_root, &log_path),
+        optimization_hints: hints,
+        unlocked_test_files: vec![],
     })
 }
 
@@ -1229,6 +1409,7 @@ mod tests {
             profile,
             ratchet: floor_for_level(1),
             strict_anti_cheat: false,
+            workspace_modules: vec![],
         };
         save_manifest(&dir, &manifest).unwrap();
 

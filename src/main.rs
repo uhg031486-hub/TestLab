@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::io::Read;
 use std::path::PathBuf;
 use testlab::hook::{handle_hook, HostFormat};
-use testlab::mcp::{audit_integrity, dispatch_tool, init_lab_with_strict, run_mcp_stdio};
+use testlab::mcp::{audit_integrity, dispatch_tool, init_lab_with_options, run_mcp_stdio};
 use testlab::models::{EnforcementMode, RunTier};
 use testlab::research::search_web_hybrid;
 use testlab::runner::{auto_lock_new_test_files, execute_run, format_delta_json};
@@ -50,6 +50,8 @@ enum CliSub {
         mode: String,
         #[arg(long, default_value_t = false)]
         strict: bool,
+        #[arg(long = "module")]
+        modules: Vec<String>,
     },
     Status {
         #[arg(long, default_value = ".")]
@@ -64,6 +66,8 @@ enum CliSub {
         variants: Option<u64>,
         #[arg(long, default_value_t = false)]
         auto_lock_new: bool,
+        #[arg(long)]
+        module: Option<String>,
     },
     Audit {
         #[arg(long, default_value = ".")]
@@ -511,14 +515,14 @@ fn main() -> Result<()> {
             Ok(())
         }
         Commands::Cli { sub } => match sub {
-            CliSub::Init { path, domain, brownfield, mode, strict } => {
+            CliSub::Init { path, domain, brownfield, mode, strict, modules } => {
                 let m = match mode.to_lowercase().as_str() {
                     "ask" => EnforcementMode::Ask,
                     "warn" => EnforcementMode::Warn,
                     "shadow" => EnforcementMode::Shadow,
                     _ => EnforcementMode::Enforce,
                 };
-                let res = init_lab_with_strict(&path, domain.as_deref(), brownfield, m, strict)?;
+                let res = init_lab_with_options(&path, domain.as_deref(), brownfield, m, strict, &modules)?;
                 println!("{}", serde_json::to_string_pretty(&res)?);
                 Ok(())
             }
@@ -539,7 +543,7 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&out)?);
                 Ok(())
             }
-            CliSub::Run { path, tier, variants, auto_lock_new } => {
+            CliSub::Run { path, tier, variants, auto_lock_new, module } => {
                 let t = match tier.to_lowercase().as_str() {
                     "regression" => RunTier::Regression,
                     "stress" => RunTier::Stress,
@@ -548,7 +552,7 @@ fn main() -> Result<()> {
                     "oracle" => RunTier::Oracle,
                     _ => RunTier::Fast,
                 };
-                let mut summary = execute_run(&path, t, None, variants)?;
+                let mut summary = execute_run(&path, t, module.as_deref(), variants)?;
                 if auto_lock_new
                     && summary.status == "PASS"
                     && matches!(t, RunTier::Fast | RunTier::Regression | RunTier::FailedOnly)

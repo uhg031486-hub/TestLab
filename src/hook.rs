@@ -55,9 +55,24 @@ fn extract_cwd(payload: &Value) -> PathBuf {
 }
 
 fn find_lab_root(start: &Path) -> Option<PathBuf> {
+    let start_canon = std::fs::canonicalize(start).unwrap_or_else(|_| start.to_path_buf());
     let mut cur = Some(start);
     while let Some(dir) = cur {
         if lab_exists(dir) {
+            if dir != start {
+                if let Ok(m) = load_manifest(dir) {
+                    if !m.workspace_modules.is_empty() {
+                        let in_declared = m.workspace_modules.iter().any(|wm| {
+                            let mod_dir = dir.join(&wm.path);
+                            let mod_canon = std::fs::canonicalize(&mod_dir).unwrap_or(mod_dir);
+                            start_canon == mod_canon || start_canon.starts_with(&mod_canon)
+                        });
+                        if !in_declared {
+                            return None;
+                        }
+                    }
+                }
+            }
             return Some(dir.to_path_buf());
         }
         if dir.join(".git").exists() {
@@ -1458,6 +1473,7 @@ mod tests {
             profile,
             ratchet: floor_for_level(1),
             strict_anti_cheat: false,
+            workspace_modules: vec![],
         };
         save_manifest(&dir, &manifest).unwrap();
         dir

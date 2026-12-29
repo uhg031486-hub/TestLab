@@ -145,7 +145,8 @@ pub fn tool_definitions() -> Value {
                     "domain": { "type": "string" },
                     "brownfield": { "type": "boolean" },
                     "mode": { "type": "string", "enum": ["enforce", "ask", "warn", "shadow"] },
-                    "strict_anti_cheat": { "type": "boolean" }
+                    "strict_anti_cheat": { "type": "boolean" },
+                    "modules": { "type": "array", "items": { "type": "string" } }
                 }
             }
         },
@@ -532,7 +533,8 @@ pub fn dispatch_tool(name: &str, args: &Value) -> Result<String> {
                 .get("strict_anti_cheat")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            let res = init_lab_with_strict(&root, domain, brownfield, mode, strict)?;
+            let modules = string_vec(args.get("modules"));
+            let res = init_lab_with_options(&root, domain, brownfield, mode, strict, &modules)?;
             Ok(serde_json::to_string(&res)?)
         }
         "lab_memory_query" => {
@@ -669,6 +671,14 @@ pub fn dispatch_tool(name: &str, args: &Value) -> Result<String> {
                     "uncovered_requirements": uncovered_requirements
                 })
             };
+            if !manifest.workspace_modules.is_empty() {
+                let names: Vec<&str> = manifest
+                    .workspace_modules
+                    .iter()
+                    .map(|m| m.name.as_str())
+                    .collect();
+                out["workspace_modules"] = json!(names);
+            }
             if let Some(c) = cp {
                 out["checkpoint"] = json!({ "task": c.task, "next_step": c.next_step, "active_modules": c.active_modules });
             }
@@ -2152,11 +2162,58 @@ pub fn init_lab_with_strict(
     mode: EnforcementMode,
     strict_anti_cheat: bool,
 ) -> Result<Value> {
+    init_lab_with_options(project_root, domain_override, brownfield, mode, strict_anti_cheat, &[])
+}
+
+pub fn init_lab_with_options(
+    project_root: &Path,
+    domain_override: Option<&str>,
+    brownfield: bool,
+    mode: EnforcementMode,
+    strict_anti_cheat: bool,
+    explicit_modules: &[String],
+) -> Result<Value> {
     let prev_domain = load_manifest(project_root).ok().map(|m| m.domain);
-    let profile = detect_project_profile(project_root);
+    let workspace_modules =
+        crate::adapters::discover_workspace_modules(project_root, explicit_modules);
+    let profile = if !workspace_modules.is_empty() {
+        let mut langs = std::collections::BTreeSet::new();
+        let mut fws = std::collections::BTreeSet::new();
+        let mut source_files = 0usize;
+        let mut source_loc = 0usize;
+        let mut test_files = 0usize;
+        for wm in &workspace_modules {
+            let sub = project_root.join(&wm.path);
+            let p = detect_project_profile(&sub);
+            for l in p.languages {
+                langs.insert(l);
+            }
+            for f in p.test_frameworks {
+                fws.insert(f);
+            }
+            source_files += p.source_files;
+            source_loc += p.source_loc;
+            test_files += p.test_files;
+        }
+        crate::models::ProjectProfile {
+            languages: langs.into_iter().collect(),
+            test_frameworks: fws.into_iter().collect(),
+            source_files,
+            source_loc,
+            test_files,
+        }
+    } else {
+        detect_project_profile(project_root)
+    };
     let domain = domain_override
         .map(|s| s.to_string())
-        .unwrap_or_else(|| detect_domain(project_root, &profile));
+        .unwrap_or_else(|| {
+            if !workspace_modules.is_empty() {
+                workspace_modules[0].domain.clone()
+            } else {
+                detect_domain(project_root, &profile)
+            }
+        });
     let adapter = load_adapter(Some(project_root), &domain);
     let commands = default_commands_for_project(project_root, &profile, adapter.as_ref());
     let level = level_for_loc(profile.source_loc);
@@ -2170,7 +2227,16 @@ pub fn init_lab_with_strict(
     let mut total_assertions = 0usize;
 
     // Baseline snapshot for existing tests in brownfield projects (or any already present tests).
-    let existing_tests = discover_test_files(project_root);
+    let existing_tests = if !workspace_modules.is_empty() {
+        let mut all = Vec::new();
+        for wm in &workspace_modules {
+            let sub = project_root.join(&wm.path);
+            all.extend(discover_test_files(&sub));
+        }
+        all
+    } else {
+        discover_test_files(project_root)
+    };
     for (i, tf) in existing_tests.iter().enumerate() {
         if let Ok((scan, _)) = scan_test_file_with_profile(project_root, tf, strict_anti_cheat) {
             if scan.violations.is_empty() && scan.assertions > 0 {
@@ -2282,6 +2348,7 @@ pub fn init_lab_with_strict(
         commands,
         ratchet: floor.clone(),
         strict_anti_cheat,
+        workspace_modules: workspace_modules.clone(),
     };
 
     save_manifest(project_root, &manifest)?;
@@ -2300,7 +2367,7 @@ pub fn init_lab_with_strict(
         "cli/mcp",
     )?;
 
-    Ok(json!({
+    let mut resp = json!({
         "status": "INITIALIZED",
         "project": project_name,
         "domain": domain,
@@ -2312,7 +2379,11 @@ pub fn init_lab_with_strict(
         "seeded_glossary_terms": seeded_glossary_terms,
         "seeded_entity_families": seeded_entity_families,
         "lab_dir": ".testlab"
-    }))
+    });
+    if !workspace_modules.is_empty() {
+        resp["workspace_modules"] = json!(workspace_modules);
+    }
+    Ok(resp)
 }
 
 pub fn audit_integrity(project_root: &Path) -> Result<Value> {
@@ -2348,40 +2419,54 @@ pub fn audit_integrity(project_root: &Path) -> Result<Value> {
     }
 
     // Single WalkDir pass collecting discovered test files, inline Rust src/*.rs files, and <=200 source files.
+    // For polyglot workspaces, walk ONLY declared workspace_modules to avoid scanning unrelated sibling repos.
     let mut rust_src_files: Vec<PathBuf> = Vec::new();
     let mut source_files: Vec<PathBuf> = Vec::new();
     let mut discovered_test_rels: HashSet<String> = HashSet::new();
-    let src_dir = project_root.join("src");
-    for entry in WalkDir::new(project_root)
-        .into_iter()
-        .filter_entry(|e| {
-            let name = e.file_name().to_string_lossy();
-            !(e.file_type().is_dir() && is_ignored_dir(&name))
+    let walk_roots: Vec<PathBuf> = manifest_opt
+        .as_ref()
+        .filter(|m| !m.workspace_modules.is_empty())
+        .map(|m| {
+            m.workspace_modules
+                .iter()
+                .map(|wm| project_root.join(&wm.path))
+                .filter(|p| p.exists())
+                .collect()
         })
-        .flatten()
-    {
-        if !entry.file_type().is_file() {
-            continue;
-        }
-        let p = entry.path();
-        if is_test_file(p) {
-            let rel = normalize_rel_path(project_root, p);
-            let rel_low = rel.to_lowercase();
-            discovered_test_rels.insert(rel_low.clone());
-            test_paths_map.entry(rel_low).or_insert_with(|| p.to_path_buf());
-        } else {
-            let ext = p
-                .extension()
-                .and_then(|s| s.to_str())
-                .unwrap_or("")
-                .to_lowercase();
-            if ext == "rs" && p.starts_with(&src_dir) {
-                rust_src_files.push(p.to_path_buf());
+        .unwrap_or_else(|| vec![project_root.to_path_buf()]);
+    for walk_root in walk_roots {
+        let src_dir = walk_root.join("src");
+        for entry in WalkDir::new(&walk_root)
+            .into_iter()
+            .filter_entry(|e| {
+                let name = e.file_name().to_string_lossy();
+                !(e.file_type().is_dir() && is_ignored_dir(&name))
+            })
+            .flatten()
+        {
+            if !entry.file_type().is_file() {
+                continue;
             }
-            if source_files.len() < 200 && is_source_ext(&ext) {
+            let p = entry.path();
+            if is_test_file(p) {
                 let rel = normalize_rel_path(project_root, p);
-                if !rel.ends_with("src/scanner.rs") && !rel.ends_with("scanner.rs") {
-                    source_files.push(p.to_path_buf());
+                let rel_low = rel.to_lowercase();
+                discovered_test_rels.insert(rel_low.clone());
+                test_paths_map.entry(rel_low).or_insert_with(|| p.to_path_buf());
+            } else {
+                let ext = p
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_lowercase();
+                if ext == "rs" && p.starts_with(&src_dir) {
+                    rust_src_files.push(p.to_path_buf());
+                }
+                if source_files.len() < 200 && is_source_ext(&ext) {
+                    let rel = normalize_rel_path(project_root, p);
+                    if !rel.ends_with("src/scanner.rs") && !rel.ends_with("scanner.rs") {
+                        source_files.push(p.to_path_buf());
+                    }
                 }
             }
         }

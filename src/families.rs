@@ -4,7 +4,7 @@ use crate::models::{
 };
 use crate::scanner::{discover_test_files, is_ignored_dir, is_source_ext, is_test_file};
 use crate::storage::{
-    load_entity_families, load_glossary, normalize_rel_path, save_entity_families,
+    load_entity_families, load_glossary, load_manifest, normalize_rel_path, save_entity_families,
 };
 use anyhow::Result;
 use chrono::Utc;
@@ -349,6 +349,15 @@ pub fn verify_entity_families(
 ) -> FamilyVerifyReport {
     let store = load_entity_families(project_root);
     let glossary = load_glossary(project_root);
+    let ws_mod_roots: Vec<std::path::PathBuf> = load_manifest(project_root)
+        .ok()
+        .map(|m| {
+            m.workspace_modules
+                .into_iter()
+                .map(|wm| project_root.join(wm.path))
+                .collect()
+        })
+        .unwrap_or_default();
     let mut families_checked = 0usize;
     let mut payloads_evaluated = 0usize;
     let mut violations = Vec::new();
@@ -400,12 +409,19 @@ pub fn verify_entity_families(
                 match Regex::new(pat) {
                     Ok(re) => {
                         let clean_scope = rule.module_scope.trim_end_matches('*').trim_end_matches('/');
-                        let scan_root = if clean_scope.is_empty() {
-                            project_root.to_path_buf()
+                        let scan_roots: Vec<std::path::PathBuf> = if clean_scope.is_empty() {
+                            if !ws_mod_roots.is_empty() {
+                                ws_mod_roots.clone()
+                            } else {
+                                vec![project_root.to_path_buf()]
+                            }
                         } else {
-                            project_root.join(clean_scope)
+                            vec![project_root.join(clean_scope)]
                         };
-                        if scan_root.exists() {
+                        for scan_root in scan_roots {
+                            if !scan_root.exists() {
+                                continue;
+                            }
                             for entry in WalkDir::new(&scan_root)
                                 .into_iter()
                                 .filter_entry(|e| {
@@ -473,7 +489,18 @@ pub fn verify_entity_families(
         if rule.require_all_entities_in_tests && !rule.origin_entity.trim().is_empty() {
             let corpus = test_corpus_lower.get_or_insert_with(|| {
                 let mut buf = String::new();
-                for tf in discover_test_files(project_root) {
+                let test_files = if !ws_mod_roots.is_empty() {
+                    let mut all = Vec::new();
+                    for mr in &ws_mod_roots {
+                        if mr.exists() {
+                            all.extend(discover_test_files(mr));
+                        }
+                    }
+                    all
+                } else {
+                    discover_test_files(project_root)
+                };
+                for tf in test_files {
                     if let Ok(content) = fs::read_to_string(&tf) {
                         buf.push_str(&content.to_lowercase());
                         buf.push('\n');
