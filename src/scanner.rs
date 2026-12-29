@@ -929,10 +929,16 @@ fn is_exempt_guarded_pytest_skip(lines: &[&str], idx: usize) -> bool {
     static INLINE_TERNARY_RE: OnceLock<Regex> = OnceLock::new();
     static INLINE_AND_RE: OnceLock<Regex> = OnceLock::new();
     let re = RE.get_or_init(|| {
-        Regex::new(r#"pytest\.skip\s*\(\s*(?:reason\s*=\s*)?(?:"([^"]+)"|'([^']+)')"#).unwrap()
+        Regex::new(r#"pytest\.skip\s*\(\s*(?:reason\s*=\s*)?[fFrRuU]{0,2}(?:"([^"]+)"|'([^']+)')"#)
+            .unwrap()
     });
     let line = lines[idx];
-    let Some(cap) = re.captures(line) else {
+    let ml = if line.contains(')') {
+        line.to_string()
+    } else {
+        collect_multiline_skipif(lines, idx)
+    };
+    let Some(cap) = re.captures(&ml) else {
         return false;
     };
     let reason = cap.get(1).or_else(|| cap.get(2)).map(|m| m.as_str()).unwrap_or("");
@@ -1205,10 +1211,16 @@ fn is_trivial_guard_cond(cond: &str) -> bool {
 
 fn is_exempt_guarded_skiptest(lines: &[&str], idx: usize) -> bool {
     static SKIPTEST_REASON_RE: OnceLock<Regex> = OnceLock::new();
-    let re = SKIPTEST_REASON_RE
-        .get_or_init(|| Regex::new(r#"\.skipTest\s*\(\s*(?:"([^"]+)"|'([^']+)')"#).unwrap());
+    let re = SKIPTEST_REASON_RE.get_or_init(|| {
+        Regex::new(r#"\.skipTest\s*\(\s*[fFrRuU]{0,2}(?:"([^"]+)"|'([^']+)')"#).unwrap()
+    });
     let line = lines[idx];
-    let Some(cap) = re.captures(line) else {
+    let ml = if line.contains(')') {
+        line.to_string()
+    } else {
+        collect_multiline_skipif(lines, idx)
+    };
+    let Some(cap) = re.captures(&ml) else {
         return false;
     };
     let reason = cap.get(1).or_else(|| cap.get(2)).map(|m| m.as_str()).unwrap_or("");
@@ -1356,6 +1368,7 @@ fn is_soft_warn_in_standard(
     match rule {
         // High-FP gray-zone patterns in real OSS and everyday development.
         "commented_assert" | "hard_wait_playwright" | "skip_prop" => true,
+        "trivial_assert_true" => trimmed.contains('#') && !trimmed.starts_with("assert True\n"),
         "skip_pytest_call" => in_helper,
         "skip_gtest" => in_helper,
         "skip_python" => {
@@ -1686,6 +1699,14 @@ pub fn scan_content_anti_cheat_tiered(
             && !trimmed.starts_with('\'')
         {
             if trimmed.starts_with("#[") && has_rust_cfg_contradiction(line) {
+                let s = idx.saturating_sub(2);
+                let e = (idx + 3).min(lines.len());
+                let paired_with_test = lines[s..e]
+                    .iter()
+                    .any(|l| l.contains("#[test]") || l.trim_start().starts_with("fn test_"));
+                if !paired_with_test {
+                    continue;
+                }
                 let v = AntiCheatViolation {
                     file: file_label.to_string(),
                     line: idx + 1,
@@ -1787,7 +1808,12 @@ pub fn scan_content_anti_cheat_tiered(
                     .map(|d| rule.regex.is_match(d))
                     .unwrap_or(false);
             if raw_hit || dec_hit {
-                if raw_hit && rule.name == "ignore_rust" && trimmed.contains("cfg(not(test))") {
+                if raw_hit
+                    && rule.name == "ignore_rust"
+                    && (trimmed.contains("cfg(not(test))")
+                        || trimmed.contains("cfg(any())")
+                        || trimmed.contains("cfg(false)"))
+                {
                     let s = idx.saturating_sub(2);
                     let e = (idx + 3).min(lines.len());
                     let paired_with_test = lines[s..e]
@@ -1822,7 +1848,8 @@ pub fn scan_content_anti_cheat_tiered(
                 if raw_hit && rule.name == "skip_go" && is_exempt_guarded_go_skip(&lines, idx) {
                     continue;
                 }
-                // Rust match-arm macro pattern checks like `$pat => assert!(true),` fail on non-matching arms.
+                // Rust match-arm macro pattern checks like `$pat => assert!(true),` fail on non-matching arms;
+                // Python `assert True` appearing inside Rust string literals is never a Rust test cheat.
                 if raw_hit
                     && rule.name == "trivial_assert_true"
                     && file_label.to_lowercase().ends_with(".rs")
@@ -1831,6 +1858,9 @@ pub fn scan_content_anti_cheat_tiered(
                         if arrow < asrt {
                             continue;
                         }
+                    }
+                    if trimmed.contains("assert True") && trimmed.contains('"') {
+                        continue;
                     }
                 }
                 let v = AntiCheatViolation {

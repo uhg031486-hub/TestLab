@@ -521,6 +521,17 @@ pub fn normalize_for_match(input: &str) -> NormalizedText {
             ch
         };
 
+        // Strip Arabic tatweel/kashida and tashkeel combining marks from both normalized and ascii_folded
+        // so vocalized/elongated Arabic words match their canonical root cleanly.
+        if mapped == '\u{0640}' {
+            anomalies.insert("zero_width".to_string());
+            continue;
+        }
+        if matches!(mapped as u32, 0x064B..=0x065F | 0x0670 | 0x06D6..=0x06ED) {
+            anomalies.insert("nfd_combining".to_string());
+            continue;
+        }
+
         normalized.push(mapped);
 
         if is_nfd_combining(mapped) {
@@ -612,6 +623,49 @@ fn find_token_boundary_spans(haystack: &str, needle: &str) -> Vec<(usize, usize)
     spans
 }
 
+fn is_span_draft_negated(haystack_folded: &str, start: usize) -> bool {
+    let prefix = haystack_folded[..start].trim_end();
+    const DRAFT_CUES: &[&str] = &[
+        // Spanish
+        "borrador sin firmar de",
+        "borrador de",
+        "sin firmar de",
+        "borrador",
+        "sin firmar",
+        "cancelado",
+        "cancelada",
+        "anulado",
+        "anulada",
+        // Russian
+        "неподписанный черновик",
+        "не подписан",
+        "неподписанный",
+        "черновик",
+        "отменен",
+        "отменён",
+        // Arabic
+        "غير موقع",
+        "مسودة",
+        "ملغى",
+        "ملغي",
+        "باطل",
+    ];
+    for cue in DRAFT_CUES {
+        if let Some(rest) = prefix.strip_suffix(cue) {
+            if rest.is_empty()
+                || rest
+                    .chars()
+                    .next_back()
+                    .map(|c| !c.is_alphanumeric())
+                    .unwrap_or(true)
+            {
+                return !is_span_negated(prefix, rest.len());
+            }
+        }
+    }
+    false
+}
+
 fn is_span_negated(haystack_folded: &str, start: usize) -> bool {
     let prefix = haystack_folded[..start].trim_end();
     const UNSPACED_CUES: &[&str] = &[
@@ -678,6 +732,14 @@ fn is_span_negated(haystack_folded: &str, start: usize) -> bool {
         "nicht",
         "kein",
         // Spanish
+        "borrador sin firmar de",
+        "borrador de",
+        "borrador",
+        "sin firmar",
+        "cancelado",
+        "cancelada",
+        "anulado",
+        "anulada",
         "no es una",
         "no es un",
         "no es el",
@@ -693,11 +755,23 @@ fn is_span_negated(haystack_folded: &str, start: usize) -> bool {
         "ningun",
         "no",
         // Russian
+        "неподписанный черновик",
+        "не подписан",
+        "неподписанный",
+        "черновик",
+        "отменен",
+        "отменён",
+        "проект",
         "не является",
         "вовсе не",
         "нет",
         "не",
         // Arabic
+        "غير موقع",
+        "مسودة",
+        "ملغى",
+        "ملغي",
+        "باطل",
         "ليست",
         "ليس",
         "غير",
@@ -943,6 +1017,13 @@ pub fn classify_text(store: &GlossaryStore, input: &str) -> ClassificationResult
                 entry.term,
                 first_neg.unwrap_or_default()
             ));
+            continue;
+        }
+        // Reject when every positive occurrence is directly qualified as an unsigned/cancelled/draft item.
+        if !pos_spans.is_empty()
+            && pos_spans.iter().all(|(ps, _)| is_span_draft_negated(pos_hay, *ps))
+        {
+            rejected_negative_hits.push(format!("{}: draft_negation", entry.term));
             continue;
         }
 

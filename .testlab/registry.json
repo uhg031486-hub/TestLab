@@ -659,6 +659,32 @@
       "requirement_ids": [],
       "entity_family": null,
       "glossary_terms": []
+    },
+    {
+      "id": "v201_security_oss_i18n_fixes",
+      "file": "tests/integration_v201_fixes.rs",
+      "module_scope": "security",
+      "kind": "contract",
+      "status": "LOCKED",
+      "sha256": "dcb3950e3fb5d31c5ba579709954db88c6fae6531aa8fa2ef05acdc8129d1f0a",
+      "facets": [
+        "happy",
+        "boundary",
+        "negative",
+        "state_order",
+        "domain_hazard",
+        "invariant"
+      ],
+      "variant_count": 26,
+      "assertion_count": 26,
+      "summary": "Validates sk- word boundary, .git/config credential leak detection, test-fixture PEM tiering, 4 OSS anti-cheat FP fixes, Arabic tashkeel/kashida normalization, and draft negations.",
+      "registered_at": "2026-12-29T16:22:59.543969600Z",
+      "locked_at": "2026-12-29T16:22:59.543969700Z",
+      "superseded_by": null,
+      "supersede_reason": null,
+      "requirement_ids": [],
+      "entity_family": null,
+      "glossary_terms": []
     }
   ],
   "invariants": [

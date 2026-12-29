@@ -74,3 +74,6 @@
 {"timestamp":"2026-12-29T13:47:27.404386800Z","action":"CASE_LOCKED","case_id":"v1100_security_gate","detail":"file=tests/integration_v1100_security.rs variants=42 assertions=42","actor":"mcp"}
 {"timestamp":"2026-12-29T13:48:42.933902Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=147 failed=0 skipped=0 variants=147 ratchet=LOCKED_UP","actor":"runner"}
 {"timestamp":"2026-12-29T13:48:43.029440900Z","action":"SECURITY_SCAN_PASS","case_id":null,"detail":"blocking=0 warnings=3 suppressed=0 files=106 archives=0","actor":"security"}
+{"timestamp":"2026-12-29T16:22:59.548705100Z","action":"CASE_LOCKED","case_id":"v201_security_oss_i18n_fixes","detail":"file=tests/integration_v201_fixes.rs variants=26 assertions=26","actor":"mcp"}
+{"timestamp":"2026-12-29T16:24:30.270245500Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=153 failed=0 skipped=0 variants=153 ratchet=LOCKED_UP","actor":"runner"}
+{"timestamp":"2026-12-29T16:24:30.376847400Z","action":"SECURITY_SCAN_PASS","case_id":null,"detail":"blocking=0 warnings=3 suppressed=0 files=107 archives=0","actor":"security"}

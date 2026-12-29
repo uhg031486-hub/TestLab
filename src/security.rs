@@ -214,7 +214,7 @@ const SECRET_RULES: &[SecretRule] = &[
     SecretRule {
         rule_id: "SECRET_LLM_OR_API_KEY",
         severity: "critical",
-        pattern: r"sk-(?:proj-)?[A-Za-z0-9_\-]{20,}",
+        pattern: r"\bsk-(?:proj-)?[A-Za-z0-9_\-]{20,}",
         needs_entropy: false,
     },
     SecretRule {
@@ -289,6 +289,22 @@ pub fn find_secret_matches_in_text(text: &str) -> Vec<(&'static str, &'static st
                         || low.contains(":${")
                         || low.contains(":<")
                     {
+                        continue;
+                    }
+                }
+                if rule.rule_id == "SECRET_LLM_OR_API_KEY" {
+                    let body = raw_val
+                        .strip_prefix("sk-proj-")
+                        .or_else(|| raw_val.strip_prefix("sk-"))
+                        .unwrap_or(raw_val);
+                    // Real LLM/API keys contain digits or mixed-case entropy, not pure lowercase English words.
+                    let has_digit_or_upper =
+                        body.chars().any(|c| c.is_ascii_digit() || c.is_ascii_uppercase());
+                    let low_sk = raw_val.to_lowercase();
+                    let is_sk_placeholder = ["example", "dummy", "placeholder", "your_", "your-", "changeme", "xxxx", "<token>"]
+                        .iter()
+                        .any(|m| low_sk.contains(m));
+                    if !has_digit_or_upper || is_sk_placeholder {
                         continue;
                     }
                 }
@@ -953,7 +969,17 @@ pub fn scan_output_internal(
                             scanned = 1;
                             let do_sast = include_source && is_code_ext(&ext) && !is_test;
                             let check_dev_paths = *is_out;
-                            fs_findings.extend(scan_text_blob(&rel, &txt, check_dev_paths, do_sast));
+                            let mut hits = scan_text_blob(&rel, &txt, check_dev_paths, do_sast);
+                            // Test fixtures outside output dirs often embed dummy PEM headers;
+                            // warn in Standard mode while still blocking in Strict mode and outputs.
+                            if !*is_out && is_test {
+                                for h in &mut hits {
+                                    if h.rule_id == "SECRET_PRIVATE_KEY" {
+                                        h.severity = "high".to_string();
+                                    }
+                                }
+                            }
+                            fs_findings.extend(hits);
                         }
                     }
                 }
@@ -972,6 +998,38 @@ pub fn scan_output_internal(
         archives_scanned += ar;
         if dok {
             zip_deflate_scanned = true;
+        }
+    }
+
+    // Directly inspect .git/config (tiny single file, no history walk) for plaintext remote credentials.
+    let git_cfg_path = project_root.join(".git").join("config");
+    if git_cfg_path.is_file() {
+        if let Ok(cfg_txt) = fs::read_to_string(&git_cfg_path) {
+            static GIT_CRED_RE: OnceLock<Regex> = OnceLock::new();
+            let re = GIT_CRED_RE.get_or_init(|| {
+                Regex::new(r"(?i)https?://([^/\s@]+)@([^\s/]+/[^\s]+)").unwrap()
+            });
+            for (idx, line) in cfg_txt.lines().enumerate() {
+                if let Some(cap) = re.captures(line) {
+                    let cred = cap.get(1).map(|m| m.as_str()).unwrap_or("");
+                    let host_path = cap.get(2).map(|m| m.as_str()).unwrap_or("");
+                    if cred.is_empty() || is_placeholder_value(cred) {
+                        continue;
+                    }
+                    let masked = mask_secret(cred);
+                    raw_findings.push(SecurityFinding {
+                        rule_id: "GIT_REMOTE_CREDENTIAL_LEAK".to_string(),
+                        severity: "critical".to_string(),
+                        file: ".git/config".to_string(),
+                        line: idx + 1,
+                        message: format!(
+                            "Embedded credential detected in Git remote URL (redacted: https://{masked}@{host_path}). Rotate the token and use credential helper (e.g. `gh auth setup-git`)."
+                        ),
+                        masked_excerpt: masked.clone(),
+                        fingerprint: fingerprint_for("GIT_REMOTE_CREDENTIAL_LEAK", ".git/config", &masked),
+                    });
+                }
+            }
         }
     }
 

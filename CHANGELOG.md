@@ -2,6 +2,19 @@
 
 All notable changes to **TestLab** are documented in this file.
 
+## v2.0.1 (2026-12-29)
+- **Security Scanner Precision & Git Remote Leak Check (`src/security.rs`):**
+  - Fixed `SECRET_LLM_OR_API_KEY` (`sk-`) false positive on hyphenated English prose (e.g. `task-based-asynchronous-programming`) via `\b` word boundary plus digit/uppercase entropy requirement.
+  - Added direct `.git/config` inspection (`GIT_REMOTE_CREDENTIAL_LEAK`, `critical`, strictly redacted) to catch plaintext embedded PATs/credentials in remote URLs without walking git history.
+  - Downgraded `SECRET_PRIVATE_KEY` inside test fixtures outside output dirs/archives to `high` (warn in `Standard`, still block in `Strict`).
+- **Real OSS Anti-Cheat Filter Fixes (`src/scanner.rs`):**
+  - Support multiline and f/r/u-string reasons in `is_exempt_guarded_pytest_skip` (`dateutil/dateutil`) and `is_exempt_guarded_skiptest` (`LottoLottoLotto/localmaxxing-cli`).
+  - Downgrade commented reachability `assert True  # ...` checks to warn in `Standard` mode (`Maciek-roboblog/Claude-Code-Usage-Monitor`) while keeping bare standalone `assert True` hard-blocked; ignore Python `assert True` inside Rust quoted string literals.
+  - Skip production Rust `#[cfg(any())]` / `#[cfg(false)]` attributes unless paired with `#[test]` / `fn test_` (`GuillaumeGomez/sysinfo`).
+- **Multilingual Glossary Normalization & Draft Negations (`src/glossary.rs`):**
+  - Strip Arabic tatweel/kashida (`\u{0640}`) and tashkeel combining marks (`\u{064B}..=\u{065F}`, `\u{0670}`, `\u{06D6}..=\u{06ED}`) from both `normalized` and `ascii_folded`.
+  - Added Spanish, Russian, and Arabic unsigned/draft/cancelled negation cues (`borrador`, `sin firmar`, `черновик`, `неподписанный`, `مسودة`, `غير موقع`, etc.).
+
 ## v1.10.0 (2026-12-29)
 - Added **Output Security Gate & Permission Ratchet** (`lab_security` / `testlab cli security`): pure-Rust parallel scanning over build outputs (`dist/`, `build/`, `out/`, `release/`) and archives (`.zip`, `.apk`, `.ipk`, `.jar`, `.crx`) for redacted secrets + Shannon entropy, `.env`/`.pem`/`.key`, dev home path leaks, zip-slip (`../`), sourcemaps, and SAST-lite sinks; bounded DEFLATE inspection when Python is available; **SARIF v2.1.0** export (`--sarif`); baseline-first suppression refusing to swallow `CRITICAL` findings; WebExtension manifest permission/CSP drift ratchet; **Canary / Taint Leak Testing** (plain, URL-encoded, Base64); and thin orchestration of installed external scanners (`osv-scanner`, `trivy`, `cargo-audit`, `npm audit`, `pip-audit`).
 - Hardened **`openapi.rs` live fuzzing** with reflected XSS marker probes, forged JWT `alg: none` auth fail-closed probes on sensitive routes, stack trace / SQL error / path disclosure detection, sensitive JSON field leak checks (`password_hash`, `private_key`, `refresh_token`, etc.), `CORS: *` + `Allow-Credentials: true` blocking, and HTML security header warnings.

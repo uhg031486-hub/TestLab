@@ -3,7 +3,7 @@ name: testlab
 description: Build and enforce a persistent, domain-aware testing laboratory (.testlab/) before coding, with 27 domain adapters, 22 MCP tools, output security gate (SARIF, canary leaks, permission ratchet), mutation testing, stateful fuzzing, AI/RAG red-team matrix, OpenAPI auto-fuzzing, terminology glossary & requirement traceability, cross-entity invariant families, bounded horizontal-variant corpus fuzzing, SHA-256 test locking, and adaptive strictness ratchets. Use when starting a new project, onboarding a legacy repo into TestLab, preventing Entity A -> Entity B regressions, or validating complex domains.
 ---
 
-# TestLab v1.10.0 — Lab-First Engineering Workflow
+# TestLab v2.0.1 — Lab-First Engineering Workflow
 
 TestLab is an agent-agnostic Rust testing laboratory (`testlab.exe`) that prevents context rot, terminology drift, shallow fake-green tests, Entity A -> Entity B sibling regressions, and silent failures across **27 real-world domains**.
 
