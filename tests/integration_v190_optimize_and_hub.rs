@@ -31,11 +31,11 @@ fn optimize_ratchet_promotes_faster_blocks_regression_and_requires_evidence_for_
     let py = r#"import time, pathlib
 mode = pathlib.Path("mode.txt").read_text().strip()
 if mode == "slow":
-    time.sleep(0.26)
+    time.sleep(0.70)
 elif mode == "fast":
     time.sleep(0.005)
 else:
-    time.sleep(0.08)
+    time.sleep(0.25)
 print("ok")
 "#;
     fs::write(repo.join("bench.py"), py).unwrap();
@@ -53,12 +53,13 @@ print("ok")
             "artifact_path": "artifact.bin",
             "runs": 3,
             "min_gain_pct": 25.0,
-            "noise_pct": 25.0
+            "noise_pct": 50.0
         }),
     )
     .expect("record_baseline must succeed");
     let base: Value = serde_json::from_str(&base_raw).unwrap();
     assert_eq!(base["status"], "BASELINE_RECORDED");
+    assert!(base["noise_pct"].as_f64().unwrap() >= 40.0);
 
     // Challenge returns playbook and champion targets
     let ch_raw = dispatch_tool(
