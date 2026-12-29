@@ -475,7 +475,9 @@ enum CorpusCmd {
         #[arg(long, default_value = ".")]
         path: PathBuf,
         #[arg(long)]
-        file: String,
+        file: Option<String>,
+        #[arg(long)]
+        name: Option<String>,
         #[arg(long, default_value = "corpus_fuzz")]
         target: String,
         #[arg(long, default_value_t = 0x517cc1b727220a95)]
@@ -491,7 +493,9 @@ enum CorpusCmd {
         #[arg(long, default_value = ".")]
         path: PathBuf,
         #[arg(long)]
-        file: String,
+        file: Option<String>,
+        #[arg(long)]
+        name: Option<String>,
     },
 }
 
@@ -869,6 +873,7 @@ fn main() -> Result<()> {
                     CorpusCmd::Fuzz {
                         path,
                         file,
+                        name,
                         target,
                         seed,
                         max_memory_mb,
@@ -880,6 +885,7 @@ fn main() -> Result<()> {
                             "path": path.to_string_lossy(),
                             "action": "fuzz",
                             "file": file,
+                            "name": name,
                             "target": target,
                             "seed": seed,
                             "max_memory_mb": max_memory_mb,
@@ -887,12 +893,13 @@ fn main() -> Result<()> {
                             "command": command,
                         }),
                     ),
-                    CorpusCmd::Inspect { path, file } => (
+                    CorpusCmd::Inspect { path, file, name } => (
                         false,
                         json!({
                             "path": path.to_string_lossy(),
                             "action": "inspect",
                             "file": file,
+                            "name": name,
                         }),
                     ),
                 };

@@ -432,6 +432,7 @@ pub fn execute_run(
             message: tail_lines(&combined, 12),
         });
     }
+    let mut synthetic_non_test_pass = false;
     if exit_ok && passed == 0 && failed == 0 {
         if is_recognized_test_command(&base_cmd) {
             failed = 1;
@@ -444,6 +445,7 @@ pub fn execute_run(
             });
         } else {
             passed = 1;
+            synthetic_non_test_pass = true;
         }
     }
 
@@ -466,40 +468,47 @@ pub fn execute_run(
     let variants_executed = reported_variants.unwrap_or(passed as u64);
 
     let ratchet_status = if tier == RunTier::Regression || tier == RunTier::Stress {
-        match check_run_ratchet(&manifest.ratchet, passed, failed, skipped) {
-            Ok(()) => {
-                let locked_cases = registry
-                    .cases
-                    .iter()
-                    .filter(|c| c.status == CaseStatus::Locked)
-                    .count();
-                let total_assertions: usize = registry
-                    .cases
-                    .iter()
-                    .filter(|c| c.status == CaseStatus::Locked)
-                    .map(|c| c.assertion_count)
-                    .sum();
-                let profile = detect_project_profile(project_root);
-                manifest.profile = profile.clone();
-                manifest.ratchet = escalate_ratchet(
-                    &manifest.ratchet,
-                    profile.source_loc,
-                    passed,
-                    total_assertions,
-                    variants_executed,
-                    locked_cases,
-                );
-                manifest.updated_at = Utc::now();
-                save_manifest(project_root, &manifest)?;
-                "LOCKED_UP".to_string()
-            }
-            Err(e) => {
-                failures.push(RunFailure {
-                    test_name: "ratchet_gate".into(),
-                    location: None,
-                    message: e.clone(),
-                });
-                "RATCHET_VIOLATION".to_string()
+        if exit_ok
+            && failed == 0
+            && (synthetic_non_test_pass || is_syntax_or_build_only_command(&base_cmd))
+        {
+            "SYNTAX_OR_BUILD_ONLY_NO_ESCALATE".to_string()
+        } else {
+            match check_run_ratchet(&manifest.ratchet, passed, failed, skipped) {
+                Ok(()) => {
+                    let locked_cases = registry
+                        .cases
+                        .iter()
+                        .filter(|c| c.status == CaseStatus::Locked)
+                        .count();
+                    let total_assertions: usize = registry
+                        .cases
+                        .iter()
+                        .filter(|c| c.status == CaseStatus::Locked)
+                        .map(|c| c.assertion_count)
+                        .sum();
+                    let profile = detect_project_profile(project_root);
+                    manifest.profile = profile.clone();
+                    manifest.ratchet = escalate_ratchet(
+                        &manifest.ratchet,
+                        profile.source_loc,
+                        passed,
+                        total_assertions,
+                        variants_executed,
+                        locked_cases,
+                    );
+                    manifest.updated_at = Utc::now();
+                    save_manifest(project_root, &manifest)?;
+                    "LOCKED_UP".to_string()
+                }
+                Err(e) => {
+                    failures.push(RunFailure {
+                        test_name: "ratchet_gate".into(),
+                        location: None,
+                        message: e.clone(),
+                    });
+                    "RATCHET_VIOLATION".to_string()
+                }
             }
         }
     } else if exit_ok && failed == 0 {
@@ -994,6 +1003,24 @@ fn compute_cache_hash(project_root: &Path, scope: &str) -> String {
         }
     }
     h.finalize().to_hex().to_string()
+}
+
+fn is_syntax_or_build_only_command(cmd: &str) -> bool {
+    let low = cmd.to_lowercase();
+    [
+        "node --check",
+        "npm run build",
+        "npm run lint",
+        "tsc --noemit",
+        "py_compile",
+        "cargo check",
+        "cargo clippy",
+        "eslint",
+        "oxlint",
+        "ruff check",
+    ]
+    .iter()
+    .any(|k| low.contains(k))
 }
 
 fn is_recognized_test_command(cmd: &str) -> bool {

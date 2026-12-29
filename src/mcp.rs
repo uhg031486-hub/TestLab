@@ -2090,6 +2090,26 @@ fn handle_entity_family_tool(root: &Path, args: &Value) -> Result<String> {
     }
 }
 
+fn resolve_corpus_file_arg(args: &Value, action: &str) -> Result<String> {
+    let file = args
+        .get("file")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let name = args
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(f) = file {
+        return Ok(f.to_string());
+    }
+    if let Some(n) = name {
+        return Ok(n.to_string());
+    }
+    bail!("corpus {action} requires 'file' or 'name'");
+}
+
 fn handle_corpus_tool(root: &Path, args: &Value) -> Result<String> {
     let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
     let default_cfg = CorpusConfig::default();
@@ -2122,24 +2142,18 @@ fn handle_corpus_tool(root: &Path, args: &Value) -> Result<String> {
             Ok(serde_json::to_string(&res)?)
         }
         "fuzz" => {
-            let file = args.get("file").and_then(|v| v.as_str()).unwrap_or("");
-            if file.trim().is_empty() {
-                bail!("corpus fuzz requires 'file'");
-            }
+            let file = resolve_corpus_file_arg(args, "fuzz")?;
             let target = args
                 .get("target")
                 .and_then(|v| v.as_str())
                 .unwrap_or("corpus_fuzz");
             let cmd = args.get("command").and_then(|v| v.as_str());
-            let res = fuzz_corpus_stream(root, file, target, &cfg, cmd)?;
+            let res = fuzz_corpus_stream(root, &file, target, &cfg, cmd)?;
             Ok(serde_json::to_string(&res)?)
         }
         "inspect" => {
-            let file = args.get("file").and_then(|v| v.as_str()).unwrap_or("");
-            if file.trim().is_empty() {
-                bail!("corpus inspect requires 'file'");
-            }
-            let res = inspect_corpus_jsonl(root, file)?;
+            let file = resolve_corpus_file_arg(args, "inspect")?;
+            let res = inspect_corpus_jsonl(root, &file)?;
             Ok(serde_json::to_string(&res)?)
         }
         _ => bail!("invalid lab_corpus action '{action}'"),
@@ -2173,7 +2187,6 @@ pub fn init_lab_with_options(
     strict_anti_cheat: bool,
     explicit_modules: &[String],
 ) -> Result<Value> {
-    let prev_domain = load_manifest(project_root).ok().map(|m| m.domain);
     let workspace_modules =
         crate::adapters::discover_workspace_modules(project_root, explicit_modules);
     let profile = if !workspace_modules.is_empty() {
@@ -2295,30 +2308,36 @@ pub fn init_lab_with_options(
             seeded_glossary_terms = gres.added + gres.updated;
         }
 
-        // Replace stale unedited adapter:* entity families when switching domains.
-        if let Some(prev) = &prev_domain {
-            if prev != &domain {
-                if let Some(prev_ad) = load_adapter(Some(project_root), prev) {
-                    let prev_ids: Vec<&str> = prev_ad
-                        .entity_families
-                        .iter()
-                        .map(|f| f.id.as_str())
-                        .collect();
-                    let mut fstore = load_entity_families(project_root);
-                    let before = fstore.families.len();
-                    fstore.families.retain(|f| {
-                        let is_prev_seed = prev_ids.contains(&f.id.as_str())
-                            && f.payload_assertions.is_empty()
-                            && f.sample_payloads.is_empty()
-                            && f.requirement_ids.is_empty()
-                            && f.forbidden_source_regex.is_none()
-                            && !f.require_all_entities_in_tests;
-                        !is_prev_seed
-                    });
-                    if fstore.families.len() != before {
-                        let _ = save_entity_families(project_root, &fstore);
+        // Evict stale unedited default families from any other adapter (even if manifest.domain was edited manually).
+        let current_ids: HashSet<String> =
+            a.entity_families.iter().map(|f| f.id.clone()).collect();
+        let mut stale_ids: HashSet<String> = HashSet::new();
+        for other_id in crate::adapters::list_adapters(Some(project_root)) {
+            if other_id == domain {
+                continue;
+            }
+            if let Some(other_ad) = load_adapter(Some(project_root), &other_id) {
+                for f in other_ad.entity_families {
+                    if !current_ids.contains(&f.id) {
+                        stale_ids.insert(f.id);
                     }
                 }
+            }
+        }
+        if !stale_ids.is_empty() {
+            let mut fstore = load_entity_families(project_root);
+            let before = fstore.families.len();
+            fstore.families.retain(|f| {
+                let is_other_seed = stale_ids.contains(&f.id)
+                    && f.payload_assertions.is_empty()
+                    && f.sample_payloads.is_empty()
+                    && f.requirement_ids.is_empty()
+                    && f.forbidden_source_regex.is_none()
+                    && !f.require_all_entities_in_tests;
+                !is_other_seed
+            });
+            if fstore.families.len() != before {
+                let _ = save_entity_families(project_root, &fstore);
             }
         }
         if let Ok(fadd) = seed_entity_families_from_adapter(project_root, a, false) {

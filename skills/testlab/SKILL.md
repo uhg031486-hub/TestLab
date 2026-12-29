@@ -1,17 +1,17 @@
 ---
 name: testlab
-description: Build and enforce a persistent, domain-aware testing laboratory (.testlab/) before coding, with 26 domain adapters, 19 MCP tools, mutation testing, stateful fuzzing, AI/RAG red-team matrix, OpenAPI auto-fuzzing, terminology glossary & requirement traceability, cross-entity invariant families, bounded horizontal-variant corpus fuzzing, SHA-256 test locking, and adaptive strictness ratchets. Use when starting a new project, onboarding a legacy repo into TestLab, preventing Entity A -> Entity B regressions, or validating complex domains.
+description: Build and enforce a persistent, domain-aware testing laboratory (.testlab/) before coding, with 27 domain adapters, 19 MCP tools, mutation testing, stateful fuzzing, AI/RAG red-team matrix, OpenAPI auto-fuzzing, terminology glossary & requirement traceability, cross-entity invariant families, bounded horizontal-variant corpus fuzzing, SHA-256 test locking, and adaptive strictness ratchets. Use when starting a new project, onboarding a legacy repo into TestLab, preventing Entity A -> Entity B regressions, or validating complex domains.
 ---
 
 # TestLab v1.8.2 — Lab-First Engineering Workflow
 
-TestLab is an agent-agnostic Rust testing laboratory (`testlab.exe`) that prevents context rot, terminology drift, shallow fake-green tests, Entity A -> Entity B sibling regressions, and silent failures across **26 real-world domains**.
+TestLab is an agent-agnostic Rust testing laboratory (`testlab.exe`) that prevents context rot, terminology drift, shallow fake-green tests, Entity A -> Entity B sibling regressions, and silent failures across **27 real-world domains**.
 
 ## 1. Initialize the Lab (`lab_init`)
 - **Greenfield project**: Before writing product code, call `lab_init(path, domain)`.
 - **Brownfield / Legacy project**: Call `lab_init(path, domain, brownfield: true)` once. It captures all existing passing tests into `.testlab/registry.json` (SHA-256 locked baseline), seeds adapter terminology & baseline entity families, and adopts **Touch-It-Test-It** for future changes.
-- **26 Shipped Domain Adapters**:
-  - *Engineering & Platforms*: `web-app`, `backend-api`, `python-core`, `generic-cli`, `mobile-android`, `mobile-ios`, `desktop-windows`, `devops-infra`, `embedded-gateway`, `robotics-control`, `game-dev`, `3d-cad-blender`, `cybersecurity`, `data-ml`, `ai-agent-llm`.
+- **27 Shipped Domain Adapters**:
+  - *Engineering & Platforms*: `web-app`, `web-static`, `backend-api`, `python-core`, `generic-cli`, `mobile-android`, `mobile-ios`, `desktop-windows`, `devops-infra`, `embedded-gateway`, `robotics-control`, `game-dev`, `3d-cad-blender`, `cybersecurity`, `data-ml`, `ai-agent-llm`.
   - *Regulated & Industry Verticals*: `quant-trading`, `fintech-accounting`, `healthcare-clinical`, `legal-contracts`, `ecommerce-logistics`, `edtech-lms`, `tax-audit`, `insurance-claims`, `agri-manufacturing`, `biotech-pharma`, `media-content`.
 
 ## 2. Unfamiliar Domain? Deep Research Gate (Mandatory)
