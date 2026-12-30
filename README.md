@@ -128,16 +128,16 @@ Drop a new `adapters/<domain>.json` and run `cargo test --release` — schema an
 
 ---
 
-## Verified Benchmarks (`v2.0.2`)
+## Verified Benchmarks (`v2.0.3`)
 
 Measured locally on Windows x86_64 (`cargo test --release`):
 
 | Metric | Measured Result |
 | :--- | :--- |
-| Test suite (`cargo test --release`) | **189 / 189 PASS** (`38` suites), 0 warnings |
-| Release binary size | **7.2 MB** (`7,600,640` bytes), single executable |
+| Test suite (`cargo test --release`) | **200 / 200 PASS** (`40` locked suites), 0 warnings |
+| Release binary size | **7.4 MB** (`7,738,880` bytes), single executable |
 | Warm `PreToolUse` hook deny latency | **7.4 ms median** (`7.1–9.0 ms`, process spawn + JSON check + deny) |
-| Output security scan (`unicode(false)` regex) | **~53–88 ms** on real repos (`1.5 MB` CJK JSON `< 220 ms`, **27x–45x** faster) |
+| Output security scan (whole-blob `regex::bytes`) | **~104 ms** on TestLab (`cleanyourtv_repo` 1,860 files in `512 ms`; `1.5 MB` CJK JSON `< 220 ms`) |
 | Built-in parallel stress (`rayon`) | **1,000,000 variants in ~10 ms** (~100M variants/s) |
 | Bounded streaming corpus fuzz | **~5.9–9.3 MB peak RSS** (50k–100k `.jsonl`) |
 | `lab_run` `PASS` output | **~35 tokens** (Delta-Only JSON) |
@@ -198,7 +198,7 @@ testlab cli optimize baseline --path . --target core --cmd "python bench.py"
 testlab cli hub inbox --target MyProject
 ```
 
-See [CHANGELOG.md](CHANGELOG.md) for full release history (`v1.2.0` → `v2.0.2`).
+See [CHANGELOG.md](CHANGELOG.md) for full release history (`v1.2.0` → `v2.0.3`).
 
 ---
 

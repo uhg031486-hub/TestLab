@@ -45,6 +45,78 @@ pub struct HubLesson {
     pub source_project: String,
 }
 
+pub fn validate_hub_dir_path(dir: &Path) -> Result<()> {
+    let raw_s = dir.to_string_lossy();
+    if raw_s.trim().is_empty() {
+        bail!("HUB_DIR_UNSAFE: hub_dir must not be empty");
+    }
+    if dir.components().any(|c| matches!(c, std::path::Component::ParentDir))
+        || dir.parent().is_none()
+    {
+        bail!(
+            "HUB_DIR_UNSAFE: hub_dir must not contain '..' or be a filesystem root ({})",
+            dir.display()
+        );
+    }
+    let home = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .unwrap_or_else(|_| ".".to_string());
+    let default_canon = crate::storage::resolve_canonicalish(&PathBuf::from(home).join(".testlab").join("hub"))
+        .to_string_lossy()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_lowercase();
+    let canon = crate::storage::resolve_canonicalish(dir);
+    let rlow = canon
+        .to_string_lossy()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_lowercase()
+        .split('/')
+        .map(|seg| seg.trim_end_matches(|c| c == '.' || c == ' '))
+        .collect::<Vec<_>>()
+        .join("/");
+    if rlow == default_canon {
+        return Ok(());
+    }
+    let blocked_exact = [
+        "/etc",
+        "/usr",
+        "/bin",
+        "/sbin",
+        "/proc",
+        "/sys",
+        "/boot",
+        "c:/windows",
+        "c:/program files",
+        "c:/program files (x86)",
+    ];
+    let blocked_pfx = [
+        "/etc/",
+        "/usr/",
+        "/bin/",
+        "/sbin/",
+        "/proc/",
+        "/sys/",
+        "/boot/",
+        "c:/windows/",
+        "c:/program files/",
+        "c:/program files (x86)/",
+    ];
+    if blocked_exact.iter().any(|b| rlow == *b)
+        || blocked_pfx.iter().any(|p| rlow.starts_with(p))
+        || rlow == ".testlab"
+        || rlow.ends_with("/.testlab")
+        || rlow.contains("/.testlab/")
+    {
+        bail!(
+            "HUB_DIR_UNSAFE: hub_dir targets a protected system or .testlab directory ({})",
+            dir.display()
+        );
+    }
+    Ok(())
+}
+
 pub fn resolve_hub_dir(override_dir: Option<&str>) -> PathBuf {
     if let Some(d) = override_dir.map(str::trim).filter(|s| !s.is_empty()) {
         return PathBuf::from(d);
@@ -58,6 +130,14 @@ pub fn resolve_hub_dir(override_dir: Option<&str>) -> PathBuf {
         .or_else(|_| std::env::var("HOME"))
         .unwrap_or_else(|_| ".".to_string());
     PathBuf::from(home).join(".testlab").join("hub")
+}
+
+pub fn resolve_hub_dir_checked(override_dir: Option<&str>) -> Result<PathBuf> {
+    let dir = resolve_hub_dir(override_dir);
+    if override_dir.map(str::trim).filter(|s| !s.is_empty()).is_some() {
+        validate_hub_dir_path(&dir)?;
+    }
+    Ok(dir)
 }
 
 pub fn redact_sensitive(input: &str) -> String {
@@ -79,8 +159,8 @@ pub fn redact_sensitive(input: &str) -> String {
         })
         .replace_all(&s2, "<REDACTED_TOKEN>");
     let s4 = RE_BEARER
-        .get_or_init(|| Regex::new(r"(?i)Bearer\s+[A-Za-z0-9._\-]{12,}").unwrap())
-        .replace_all(&s3, "Bearer <REDACTED>")
+        .get_or_init(|| Regex::new(r"(?i)(?:Bearer|Basic)\s+[A-Za-z0-9._\-+/=]{8,}").unwrap())
+        .replace_all(&s3, "<REDACTED_AUTH>")
         .into_owned();
     crate::security::redact_secrets_in_snippet(&s4)
 }
@@ -135,6 +215,7 @@ pub fn report_finding(
     title: &str,
     evidence: &str,
 ) -> Result<HubFinding> {
+    validate_hub_dir_path(hub_dir)?;
     if title.trim().is_empty() || target_project.trim().is_empty() {
         bail!("lab_hub report requires 'target_project' and 'title'");
     }
@@ -332,7 +413,11 @@ pub fn sync_hub(
             .to_string_lossy()
             .replace('\\', "/")
             .trim_end_matches('/')
-            .to_lowercase();
+            .to_lowercase()
+            .split('/')
+            .map(|seg| seg.trim_end_matches(|c| c == '.' || c == ' '))
+            .collect::<Vec<_>>()
+            .join("/");
         let blocked_exact = [
             "/etc",
             "/usr",

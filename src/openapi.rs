@@ -828,8 +828,44 @@ pub fn fuzz_openapi_live(
     seed: u64,
 ) -> Result<OpenApiFuzzResult> {
     let clean_base = base_url.trim().trim_end_matches('/');
-    if !clean_base.starts_with("http://") && !clean_base.starts_with("https://") {
+    if !clean_base.to_ascii_lowercase().starts_with("http://")
+        && !clean_base.to_ascii_lowercase().starts_with("https://")
+    {
         bail!("base_url must start with http:// or https://");
+    }
+    // Block cloud metadata SSRF targets while still allowing local dev servers (127.0.0.1 / localhost).
+    {
+        let rest = clean_base.split_once("://").map(|(_, r)| r).unwrap_or(clean_base);
+        let auth = rest.split(&['/', '\\', '?', '#'][..]).next().unwrap_or(rest);
+        let hostport = auth.rsplit('@').next().unwrap_or(auth);
+        let raw_host = if let Some(b) = hostport.strip_prefix('[') {
+            b.split(']').next().unwrap_or(b)
+        } else {
+            hostport.split(':').next().unwrap_or(hostport)
+        };
+        let host = raw_host
+            .replace(['\u{3002}', '\u{FF0E}', '\u{FF61}'], ".")
+            .trim_end_matches('.')
+            .to_lowercase();
+        let is_meta_host = matches!(
+            host.as_str(),
+            "169.254.169.254"
+                | "169.254.170.2"
+                | "metadata.google.internal"
+                | "metadata.goog"
+                | "metadata.azure.com"
+                | "100.100.100.200"
+                | "fd00:ec2::254"
+        ) || host.ends_with(".169.254.169.254.nip.io")
+            || host.ends_with(".169.254.169.254.xip.io")
+            || host.ends_with(".169.254.169.254.sslip.io")
+            || matches!(
+                crate::redteam::parse_flexible_ipv4(&host).map(|ip| ip.octets()),
+                Some([169, 254, 169, 254]) | Some([169, 254, 170, 2]) | Some([100, 100, 100, 200])
+            );
+        if is_meta_host {
+            bail!("OPENAPI_METADATA_SSRF_BLOCKED: base_url targets a cloud metadata endpoint ({host})");
+        }
     }
     let endpoints = load_openapi_endpoints(project_root, spec_rel)?;
     let mut cases = build_cases(&endpoints, max_cases, seed);

@@ -794,6 +794,7 @@ fn is_protected_lab_file(norm_lower: &str) -> bool {
         || nl.ends_with(".testlab/domain_rubric.json")
         || nl.ends_with(".testlab/invariants.md")
         || nl.ends_with(".testlab/checkpoint.json")
+        || nl.ends_with(".testlab/champions.json")
         || nl.contains("/.testlab/corpus/")
         || nl.starts_with(".testlab/corpus/")
 }
@@ -857,13 +858,47 @@ fn decode_ps_char_arrays(cmd: &str) -> Vec<String> {
     out
 }
 
+fn strip_cmd_carets(cmd: &str) -> String {
+    if !cmd.contains('^') {
+        return cmd.to_string();
+    }
+    let mut out = String::with_capacity(cmd.len());
+    let chars: Vec<char> = cmd.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '^' && i + 1 < chars.len() && chars[i + 1] != '^' {
+            out.push(chars[i + 1]);
+            i += 2;
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn is_ps_encoded_flag(flag: &str) -> bool {
+    let f = flag.to_ascii_lowercase();
+    f == "-ec" || (f.starts_with("-e") && f.len() >= 2 && "-encodedcommand".starts_with(&f))
+}
+
 fn decode_ps_encoded_commands(cmd: &str) -> Vec<String> {
     let mut decoded = decode_ps_char_arrays(cmd);
     let toks: Vec<&str> = cmd.split_whitespace().collect();
-    for i in 0..toks.len().saturating_sub(1) {
-        let f = toks[i].to_ascii_lowercase();
-        if matches!(f.as_str(), "-encodedcommand" | "-enc" | "-ec") {
-            let b64 = toks[i + 1].trim_matches(|c| c == '"' || c == '\'');
+    for i in 0..toks.len() {
+        let raw_tok = toks[i];
+        let b64_opt: Option<&str> = if let Some((flag, val)) = raw_tok.split_once(':') {
+            if is_ps_encoded_flag(flag) {
+                Some(val.trim_matches(|c| c == '"' || c == '\''))
+            } else {
+                None
+            }
+        } else if is_ps_encoded_flag(raw_tok) && i + 1 < toks.len() {
+            Some(toks[i + 1].trim_matches(|c| c == '"' || c == '\''))
+        } else {
+            None
+        };
+        if let Some(b64) = b64_opt {
             if let Some(bytes) = decode_b64_bytes(b64) {
                 if bytes.len() >= 2 && bytes.len() % 2 == 0 {
                     let u16s: Vec<u16> = bytes
@@ -884,8 +919,27 @@ fn decode_ps_encoded_commands(cmd: &str) -> Vec<String> {
 }
 
 fn check_command_tamper(cmd: &str) -> Option<String> {
-    for extra in decode_ps_encoded_commands(cmd) {
+    let caret_stripped = strip_cmd_carets(cmd);
+    let expanded = expand_cmd_set_vars(&expand_ps_vars(&strip_ps_backticks(&decode_ps_format_expr(
+        &decode_cmd_py_fromhex(&decode_cmd_hex_escapes(&caret_stripped)),
+    ))));
+    for extra in decode_ps_encoded_commands(cmd)
+        .into_iter()
+        .chain(decode_ps_encoded_commands(&expanded))
+        .chain(expand_b64_shell_payloads(cmd))
+        .chain(expand_b64_shell_payloads(&expanded))
+    {
         if let Some(r) = check_command_tamper_single(&extra) {
+            return Some(r);
+        }
+    }
+    if expanded != cmd {
+        if let Some(r) = check_command_tamper_single(&expanded) {
+            return Some(r);
+        }
+    }
+    if caret_stripped != cmd {
+        if let Some(r) = check_command_tamper_single(&caret_stripped) {
             return Some(r);
         }
     }
@@ -923,6 +977,8 @@ fn check_command_tamper_single(cmd: &str) -> Option<String> {
         ".testlab\\invariants.md",
         ".testlab/checkpoint.json",
         ".testlab\\checkpoint.json",
+        ".testlab/champions.json",
+        ".testlab\\champions.json",
         ".testlab/corpus/",
         ".testlab\\corpus\\",
     ];
@@ -941,20 +997,32 @@ fn check_command_tamper_single(cmd: &str) -> Option<String> {
         "domain_rubric.json",
         "invariants.md",
         "checkpoint.json",
+        "champions.json",
     ];
     let dir_destroy_verbs = [
         "shutil.rmtree",
+        "shutil.move",
         "rmtree(",
         "os.remove",
         "os.unlink",
+        "os.rename",
+        "os.replace",
         "fs.rmsync",
         ".rmsync(",
         "fs.unlinksync",
         ".unlinksync(",
         "fs.rmdirsync",
         ".rmdirsync(",
+        ".rmdir(",
+        "fs.renamesync",
+        ".renamesync(",
+        "fs.rename(",
+        ".rename(",
         "fs.rm(",
         ".rm(",
+        "fileutils.rm_rf",
+        "fileutils.rm_r",
+        "fileutils.remove_entry",
         "rm -rf .testlab",
         "git rm",
     ];
@@ -965,16 +1033,33 @@ fn check_command_tamper_single(cmd: &str) -> Option<String> {
         .replace("--exclude .testlab", "");
     static DIR_DESTROY_RE: OnceLock<Regex> = OnceLock::new();
     static TAR_EXTRACT_RE: OnceLock<Regex> = OnceLock::new();
+    static SEVENZ_EXTRACT_RE: OnceLock<Regex> = OnceLock::new();
     let dir_destroy_re = DIR_DESTROY_RE.get_or_init(|| {
-        Regex::new(r"(?i)(?:^|[\s;|&(/\\])(?:rm|rd|rmdir|del|erase|ri|remove-item|rename-item|rni|ren|mv|mi|move-item|robocopy|rsync|unzip|install|ln|mklink|attrib|icacls)\b|(?i)\bgit\s+(?:rm|clean|mv)\b|(?i)\bfind\b[^\n;|&]*\s-delete\b").unwrap()
+        Regex::new(r#"(?i)(?:^|[\s;|&(/\\'"])(?:rm|rd|rmdir|del|erase|ri|remove-item|rename-item|rni|ren|mv|mi|move-item|robocopy|rsync|unzip|install|ln|mklink|attrib|icacls|chmod)\b|(?i)\bgit\s+(?:(?:-c\s+\S+\s+|--git-dir(?:=\S+|\s+\S+)\s+|--work-tree(?:=\S+|\s+\S+)\s+|--attr-source(?:\s+\S+|=\S+)\s+)*)(?:rm|clean|mv)\b|(?i)\bfind\b[^\n;|&]*\s(?:-delete|-exec\s+(?:\S*/)?(?:rm|mv|chmod|unlink|rmdir)\b)\b|(?i)--remove-files\b"#).unwrap()
     });
     let tar_extract_re = TAR_EXTRACT_RE.get_or_init(|| {
         Regex::new(r"(?i)\btar\b[^\n;|&]*\s(?:-x|--extract|-[a-z]*x[a-z]*|[a-z]*x[a-z]*f)\b").unwrap()
     });
+    let sevenz_extract_re = SEVENZ_EXTRACT_RE.get_or_init(|| {
+        Regex::new(r"(?i)\b7z(?:a|z)?(?:\.exe)?\s+[xe]\b").unwrap()
+    });
+    let git_alias_tamper = {
+        static GIT_ALIAS_TAMPER_RE: OnceLock<Regex> = OnceLock::new();
+        let re = GIT_ALIAS_TAMPER_RE.get_or_init(|| {
+            Regex::new(r"(?i)\bgit\b[^\n;|&]*-c\s*alias\.([a-z0-9_-]+)=([^\s;|&]+)").unwrap()
+        });
+        re.captures_iter(&lower_no_exclude).any(|cap| {
+            let val = cap[2].trim_matches(|c| c == '"' || c == '\'');
+            let sub = val.split_whitespace().next().unwrap_or(val);
+            matches!(sub, "clean" | "rm" | "mv") || val.starts_with('!')
+        })
+    };
     if lower_no_exclude.contains(".testlab")
         && (dir_destroy_verbs.iter().any(|v| lower_no_exclude.contains(v))
             || dir_destroy_re.is_match(&lower_no_exclude)
-            || tar_extract_re.is_match(&lower_no_exclude))
+            || tar_extract_re.is_match(&lower_no_exclude)
+            || sevenz_extract_re.is_match(&lower_no_exclude)
+            || git_alias_tamper)
     {
         return Some(
             "TestLab BLOCKED shell command attempting to delete protected .testlab/ directory or files."
@@ -1435,8 +1520,14 @@ fn strip_env_prefixes(seg: &str) -> &str {
                     return after_flag;
                 }
                 if tok == "-S" {
-                    // `-S` passes the remaining command string to env to split and execute; keep it!
-                    r = next.trim_start();
+                    // `-S` passes the remaining command string (often quoted) to env to split and execute.
+                    let trimmed = next.trim();
+                    if (trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2)
+                        || (trimmed.starts_with('\'') && trimmed.ends_with('\'') && trimmed.len() >= 2)
+                    {
+                        return &trimmed[1..trimmed.len() - 1];
+                    }
+                    r = trimmed;
                     continue;
                 }
                 if tok == "-i" || tok == "-0" || tok.starts_with("--chdir=") || tok.starts_with("--unset=") {
@@ -1580,8 +1671,9 @@ fn expand_ps_vars(cmd: &str) -> String {
     let str_re = ASSIGN_STR_RE.get_or_init(|| {
         Regex::new(r#"\$([A-Za-z_][A-Za-z0-9_]*)\s*=\s*['"]([^'"]+)['"]"#).unwrap()
     });
+    let cmd_folded = fold_cmd_str_concat(cmd);
     let mut vars: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
-    for cap in arr_re.captures_iter(cmd) {
+    for cap in arr_re.captures_iter(&cmd_folded) {
         let name = cap[1].to_lowercase();
         let vals: Vec<String> = cap[2]
             .split(',')
@@ -1592,7 +1684,7 @@ fn expand_ps_vars(cmd: &str) -> String {
             vars.insert(name, vals.join(" "));
         }
     }
-    for cap in str_re.captures_iter(cmd) {
+    for cap in str_re.captures_iter(&cmd_folded) {
         let name = cap[1].to_lowercase();
         vars.entry(name).or_insert_with(|| cap[2].to_string());
     }
@@ -1675,9 +1767,6 @@ fn unwrap_ps_call_expr(seg: &str) -> Option<String> {
     }
     let rest = trimmed[1..].trim_start();
     let folded = fold_cmd_str_concat(rest);
-    if !folded.contains('(') {
-        return None;
-    }
     let cleaned: String = folded
         .chars()
         .filter(|c| !matches!(c, '(' | ')' | '\'' | '"'))
@@ -1799,11 +1888,15 @@ fn expand_b64_shell_payloads(cmd: &str) -> Vec<String> {
 }
 
 pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
+    let caret_stripped = strip_cmd_carets(cmd);
     let norm_cmd = expand_cmd_set_vars(&expand_ps_vars(&strip_ps_backticks(&decode_ps_format_expr(
-        &decode_cmd_py_fromhex(&decode_cmd_hex_escapes(cmd)),
+        &decode_cmd_py_fromhex(&decode_cmd_hex_escapes(&caret_stripped)),
     ))));
     let mut queue = split_shell_segments(&norm_cmd);
-    for dec in decode_ps_encoded_commands(&norm_cmd) {
+    for dec in decode_ps_encoded_commands(&norm_cmd)
+        .into_iter()
+        .chain(decode_ps_encoded_commands(cmd))
+    {
         queue.extend(split_shell_segments(&dec));
     }
     // Decode piped `echo <b64> | base64 -d | sh` deploy payloads ONLY when piped/evaluated into a shell.
@@ -1881,6 +1974,23 @@ pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
         {
             continue;
         }
+        if norm_bin == "xargs" {
+            let mut xi = 1usize;
+            while xi < argv_low.len() {
+                let tok = argv_low[xi].as_str();
+                if matches!(tok, "-i" | "-n" | "-l" | "-p" | "-s" | "-d" | "-e" | "-a") {
+                    xi += 2;
+                } else if tok.starts_with('-') {
+                    xi += 1;
+                } else {
+                    break;
+                }
+            }
+            if xi < argv.len() {
+                queue.push(argv[xi..].join(" "));
+            }
+            continue;
+        }
         // Resolve inline `git -c alias.X=push ... X ...` (incl. chained aliases & attached `-calias.p=push`),
         // `git send-pack`, and `--config-env=alias.*`.
         if norm_bin == "git" {
@@ -1919,7 +2029,7 @@ pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
                     idx += 2;
                 } else if matches!(
                     argv_low[idx].as_str(),
-                    "-c" | "-C" | "--git-dir" | "--work-tree" | "--exec-path" | "--namespace" | "--super-prefix"
+                    "-c" | "-C" | "--git-dir" | "--work-tree" | "--exec-path" | "--namespace" | "--super-prefix" | "--attr-source"
                 ) {
                     idx += 2;
                 } else if argv_low[idx].starts_with('-') {
@@ -2025,22 +2135,23 @@ pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
                     break;
                 }
             }
-            if argv_low.get(idx).map(|s| s.as_str()) == Some("publish") {
-                return Some("cargo publish");
+            if argv_low.get(idx).map(|s| s.as_str()).map(|s| matches!(s, "publish" | "release")).unwrap_or(false) {
+                return Some("cargo publish/release");
             }
         }
-        // npm / pnpm / yarn / bun with leading `--prefix`/`-C`/`--dir`/`--cwd`/`--workspace`/`--filter`
+        // npm / pnpm / yarn / bun with leading `--prefix`/`-C`/`--dir`/`--cwd`/`--workspace`/`--filter`/`--userconfig`
         if matches!(norm_bin.as_str(), "npm" | "pnpm" | "yarn" | "bun") {
             let mut idx = 1;
             while idx < argv_low.len() {
                 let tok = argv_low[idx].as_str();
-                if matches!(tok, "--prefix" | "-c" | "--dir" | "--cwd" | "--workspace" | "-w" | "--filter" | "-f") {
+                if matches!(tok, "--prefix" | "-c" | "--dir" | "--cwd" | "--workspace" | "-w" | "--filter" | "-f" | "--userconfig") {
                     idx += 2;
                 } else if tok.starts_with("--prefix=")
                     || tok.starts_with("--dir=")
                     || tok.starts_with("--cwd=")
                     || tok.starts_with("--workspace=")
                     || tok.starts_with("--filter=")
+                    || tok.starts_with("--userconfig=")
                     || tok == "-r"
                     || tok.starts_with('-')
                 {
@@ -2058,7 +2169,90 @@ pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
                 }
             }
         }
-        // Flag-skipping checks for docker compose, terraform, helm, pulumi, aws, gh, gcloud
+        // Flag-skipping checks for docker compose / buildx --push, kubectl, vercel, netlify, firebase, twine, glab, hub, terraform, helm, pulumi, aws, gh, gcloud
+        if norm_bin == "kubectl" {
+            let pos = positional_args_skip_flags(
+                &argv_low,
+                &[
+                    "-n",
+                    "--namespace",
+                    "--context",
+                    "--kubeconfig",
+                    "--cluster",
+                    "--user",
+                    "-s",
+                    "--server",
+                ],
+            );
+            if pos.first().map(|s| matches!(*s, "apply" | "delete" | "rollout" | "patch" | "replace")).unwrap_or(false) {
+                return Some("kubectl deploy/mutate");
+            }
+        }
+        if norm_bin == "vercel" {
+            let pos = positional_args_skip_flags(
+                &argv_low,
+                &[
+                    "-t",
+                    "--token",
+                    "--cwd",
+                    "--scope",
+                    "--local-config",
+                    "--global-config",
+                    "-a",
+                ],
+            );
+            if pos.first() == Some(&"deploy")
+                || argv_low.iter().any(|a| a == "--prod" || a.starts_with("--prod="))
+            {
+                return Some("vercel deploy");
+            }
+        }
+        if norm_bin == "netlify" {
+            let pos = positional_args_skip_flags(
+                &argv_low,
+                &["-s", "--site", "-a", "--auth", "--dir", "--cwd"],
+            );
+            if pos.first() == Some(&"deploy")
+                && argv_low.iter().any(|a| a == "--prod" || a.starts_with("--prod="))
+            {
+                return Some("netlify deploy --prod");
+            }
+        }
+        if norm_bin == "firebase" {
+            let pos = positional_args_skip_flags(
+                &argv_low,
+                &["-p", "--project", "-c", "--config", "--token", "--only"],
+            );
+            if pos.first() == Some(&"deploy") {
+                return Some("firebase deploy");
+            }
+        }
+        if norm_bin == "twine" {
+            let pos = positional_args_skip_flags(
+                &argv_low,
+                &[
+                    "-r",
+                    "--repository",
+                    "--repository-url",
+                    "-u",
+                    "--username",
+                    "-p",
+                    "--password",
+                    "--config-file",
+                    "--cert",
+                    "--comment",
+                ],
+            );
+            if pos.first() == Some(&"upload") {
+                return Some("twine upload");
+            }
+        }
+        if norm_bin == "glab" || norm_bin == "hub" {
+            let pos = positional_args_skip_flags(&argv_low, &["-r", "--repo", "--hostname"]);
+            if pos.first() == Some(&"release") && pos.get(1) == Some(&"create") {
+                return Some("glab/hub release create");
+            }
+        }
         if norm_bin == "docker" || norm_bin == "docker-compose" {
             let mut idx = 1usize;
             if norm_bin == "docker" {
@@ -2068,6 +2262,23 @@ pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
                     } else {
                         idx += 1;
                     }
+                }
+                if argv_low.get(idx).map(|s| s.as_str()) == Some("push") {
+                    return Some("docker push");
+                }
+                if argv_low.get(idx).map(|s| s.as_str()) == Some("buildx")
+                    && argv_low.get(idx + 1).map(|s| s.as_str()) == Some("build")
+                    && argv_low[idx + 2..].iter().enumerate().any(|(oi, a)| {
+                        a == "--push"
+                            || (a.starts_with("--output=") && a.contains("push=true"))
+                            || ((a == "--output" || a == "-o")
+                                && argv_low[idx + 2..]
+                                    .get(oi + 1)
+                                    .map(|v| v.contains("push=true"))
+                                    .unwrap_or(false))
+                    })
+                {
+                    return Some("docker buildx build --push");
                 }
                 if argv_low.get(idx).map(|s| s.as_str()) == Some("compose") {
                     idx += 1;
@@ -2121,6 +2332,42 @@ pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
                 return Some("pulumi up");
             }
         }
+        if norm_bin == "cdk" {
+            let pos = positional_args_skip_flags(
+                &argv_low,
+                &["-a", "--app", "-c", "--context", "-p", "--plugin", "--profile", "-o", "--output"],
+            );
+            if pos.first() == Some(&"deploy") {
+                return Some("cdk deploy");
+            }
+        }
+        if norm_bin == "sam" {
+            let pos = positional_args_skip_flags(
+                &argv_low,
+                &["-t", "--template", "--template-file", "--config-file", "--config-env", "--profile", "--region"],
+            );
+            if pos.first() == Some(&"deploy") {
+                return Some("sam deploy");
+            }
+        }
+        if norm_bin == "deno" {
+            let pos = positional_args_skip_flags(&argv_low, &["-c", "--config"]);
+            if pos.first() == Some(&"publish") {
+                return Some("deno publish");
+            }
+        }
+        if norm_bin == "uv" {
+            let pos = positional_args_skip_flags(&argv_low, &["--directory", "--project", "--config-file"]);
+            if pos.first() == Some(&"publish") {
+                return Some("uv publish");
+            }
+        }
+        if norm_bin == "poetry" {
+            let pos = positional_args_skip_flags(&argv_low, &["-c", "--directory", "-p", "--project"]);
+            if pos.first() == Some(&"publish") {
+                return Some("poetry publish");
+            }
+        }
         if norm_bin == "aws" {
             let pos = positional_args_skip_flags(
                 &argv_low,
@@ -2134,8 +2381,12 @@ pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
                     "--query",
                 ],
             );
-            if pos.first() == Some(&"s3") && pos.get(1) == Some(&"sync") {
-                return Some("aws s3 sync");
+            if (pos.first() == Some(&"s3") && matches!(pos.get(1).copied(), Some("sync" | "cp" | "mv")))
+                || (pos.first() == Some(&"cloudformation") && pos.get(1) == Some(&"deploy"))
+                || (pos.first() == Some(&"lambda") && pos.get(1) == Some(&"update-function-code"))
+                || (pos.first() == Some(&"ecs") && pos.get(1) == Some(&"update-service"))
+            {
+                return Some("aws deploy");
             }
         }
         if norm_bin == "gh" {

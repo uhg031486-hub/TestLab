@@ -230,7 +230,13 @@ const SECRET_RULES: &[SecretRule] = &[
     SecretRule {
         rule_id: "SECRET_AWS_KEY",
         severity: "critical",
-        pattern: r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",
+        pattern: r"\b(?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_AWS_BEDROCK_KEY",
+        severity: "critical",
+        pattern: r"\b(?:ABSK[A-Za-z0-9+/]{100,269}={0,2}|bedrock-api-key-YmVkcm9jay5hbWF6b25hd3MuY29t[A-Za-z0-9_\-]{12,})",
         needs_entropy: false,
     },
     SecretRule {
@@ -242,7 +248,7 @@ const SECRET_RULES: &[SecretRule] = &[
     SecretRule {
         rule_id: "SECRET_GITLAB_TOKEN",
         severity: "critical",
-        pattern: r"\bglpat-[A-Za-z0-9_\-]{20,}",
+        pattern: r"\b(?:glpat|gldt|glrt|glptt|glft|glimt|glsoat|glffct|glagent|gloas)-[A-Za-z0-9_\-]{20,}|\bglcbt-[A-Za-z0-9]{1,5}_[A-Za-z0-9_\-]{20,}\b|\bGR1348941[A-Za-z0-9_\-]{20,}",
         needs_entropy: false,
     },
     SecretRule {
@@ -261,6 +267,18 @@ const SECRET_RULES: &[SecretRule] = &[
         rule_id: "SECRET_PYPI_TOKEN",
         severity: "critical",
         pattern: r"\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_\-]{50,}",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_RUBYGEMS_TOKEN",
+        severity: "critical",
+        pattern: r"\brubygems_[a-f0-9]{48}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_CRATESIO_TOKEN",
+        severity: "critical",
+        pattern: r"\bcio[A-Za-z0-9]{32}\b",
         needs_entropy: false,
     },
     SecretRule {
@@ -288,9 +306,21 @@ const SECRET_RULES: &[SecretRule] = &[
         needs_entropy: false,
     },
     SecretRule {
+        rule_id: "SECRET_SHOPIFY_TOKEN",
+        severity: "critical",
+        pattern: r"\bshp(?:at|ca|pa|ss)_[a-fA-F0-9]{32}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
         rule_id: "SECRET_SLACK_TOKEN",
         severity: "critical",
         pattern: r"xox[baprs]-[0-9A-Za-z\-]{10,}",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_SLACK_APP_TOKEN",
+        severity: "critical",
+        pattern: r"(?i)\bxapp-\d-[A-Z0-9]+-\d+-[a-z0-9]{16,}\b",
         needs_entropy: false,
     },
     SecretRule {
@@ -308,19 +338,163 @@ const SECRET_RULES: &[SecretRule] = &[
     SecretRule {
         rule_id: "SECRET_AZURE_STORAGE_KEY",
         severity: "critical",
-        pattern: r"(?i)\bAccountKey=([A-Za-z0-9+/=]{40,90})(?:;|$|\s)",
+        pattern: r"(?i)\bAccountKey=([A-Za-z0-9+/=]{40,90})(?:;|$|[ \t])",
         needs_entropy: false,
     },
     SecretRule {
         rule_id: "SECRET_AWS_SECRET_KEY",
         severity: "critical",
-        pattern: r#"(?i)aws_secret_access_key\s*[:=]\s*['"]?([A-Za-z0-9/+=]{40})['"]?"#,
+        pattern: r#"(?i)aws_secret_access_key[ \t]*[:=][ \t]*['"]?([A-Za-z0-9/+=]{40})['"]?"#,
         needs_entropy: true,
     },
     SecretRule {
         rule_id: "SECRET_HTTP_BASIC_AUTH_URL",
         severity: "critical",
         pattern: r"https?://[^:\s/'\x22@]+:[^\s/'\x22]{6,}@[A-Za-z0-9._\-]+(?::\d+)?(?:/[^\s'\x22]*)?",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_ANTHROPIC_KEY",
+        severity: "critical",
+        pattern: r"\bsk-ant-(?:api03|admin01)-[A-Za-z0-9_\-]{40,}",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_OPENROUTER_KEY",
+        severity: "critical",
+        pattern: r"\bsk-or-v1-[a-f0-9]{48,}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_GROQ_KEY",
+        severity: "critical",
+        pattern: r"\bgsk_[A-Za-z0-9]{40,}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_PERPLEXITY_KEY",
+        severity: "critical",
+        pattern: r"\bpplx-[A-Za-z0-9]{40,}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_XAI_KEY",
+        severity: "critical",
+        pattern: r"\bxai-[A-Za-z0-9_\-]{32,}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_REPLICATE_KEY",
+        severity: "critical",
+        pattern: r"\br8_[A-Za-z0-9]{32,}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_DIGITALOCEAN_TOKEN",
+        severity: "critical",
+        pattern: r"\bdo[opr]_v1_[a-f0-9]{64}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_DOCKER_PAT",
+        severity: "critical",
+        pattern: r"\bdckr_pat_[A-Za-z0-9_\-]{24,}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_PLANETSCALE_TOKEN",
+        severity: "critical",
+        pattern: r"\bpscale_(?:tkn|oauth|pw)_[A-Za-z0-9_=\.-]{32,64}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_VAULT_TOKEN",
+        severity: "critical",
+        pattern: r"\bhv[sb]\.[A-Za-z0-9_\-]{24,}",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_TERRAFORM_TOKEN",
+        severity: "critical",
+        pattern: r"\b[a-z0-9]{14}\.atlasv1\.[a-zA-Z0-9\-_=]{50,75}",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_GRAFANA_TOKEN",
+        severity: "critical",
+        pattern: r"\b(?:glsa_[A-Za-z0-9]{32}_[A-Fa-f0-9]{8}|glc_[A-Za-z0-9+/=]{32,}|eyJrIjoi[A-Za-z0-9]{70,400}={0,3})",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_DATABRICKS_TOKEN",
+        severity: "critical",
+        pattern: r"\bdapi[a-f0-9]{32}(?:-\d)?\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_DOPPLER_TOKEN",
+        severity: "critical",
+        pattern: r"\bdp\.pt\.[A-Za-z0-9]{40,}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_FLYIO_TOKEN",
+        severity: "critical",
+        pattern: r"\b(?:fo1_[A-Za-z0-9_\-]{40,}|fm[12][ar]?_[A-Za-z0-9+/=]{80,})",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_PULUMI_TOKEN",
+        severity: "critical",
+        pattern: r"\bpul-[a-f0-9]{40}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_SENTRY_TOKEN",
+        severity: "critical",
+        pattern: r"\bsntry[us]_[A-Za-z0-9+/=_]{40,}",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_POSTMAN_KEY",
+        severity: "critical",
+        pattern: r"\bPMAK-[a-fA-F0-9]{24}-[a-fA-F0-9]{34}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_AGE_SECRET_KEY",
+        severity: "critical",
+        pattern: r"AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_1PASSWORD_KEY",
+        severity: "critical",
+        pattern: r"\bA3-[A-Z0-9]{6}-(?:[A-Z0-9]{11}|[A-Z0-9]{6}-[A-Z0-9]{5})-[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{5}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_TAILSCALE_KEY",
+        severity: "critical",
+        pattern: r"\btskey-(?:auth|api)-[A-Za-z0-9\-_]{16,}",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_CLOUDFLARE_ORIGIN_CA",
+        severity: "critical",
+        pattern: r"\bv1\.0-[a-f0-9]{24}-[a-f0-9]{146}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_ALIBABA_KEY",
+        severity: "critical",
+        pattern: r"\bLTAI[A-Za-z0-9]{20}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_HEROKU_KEY",
+        severity: "critical",
+        pattern: r"\bHRKU-AA[0-9A-Za-z_\-]{58}\b",
         needs_entropy: false,
     },
     SecretRule {
@@ -350,8 +524,14 @@ const SECRET_RULES: &[SecretRule] = &[
     SecretRule {
         rule_id: "SECRET_BEARER_TOKEN",
         severity: "high",
-        pattern: r#"(?i)authorization\s*[:=]\s*['"]?bearer\s+([A-Za-z0-9_\-\.]{24,})"#,
+        pattern: r#"(?i)authorization[ \t]*[:=][ \t]*['"]?bearer[ \t]+([A-Za-z0-9_\-\.]{24,})"#,
         needs_entropy: true,
+    },
+    SecretRule {
+        rule_id: "SECRET_BASIC_AUTH_HEADER",
+        severity: "high",
+        pattern: r#"(?i)authorization[ \t]*[:=][ \t]*['"]?basic[ \t]+([A-Za-z0-9+/=]{12,})"#,
+        needs_entropy: false,
     },
     SecretRule {
         rule_id: "SECRET_STRIPE_WEBHOOK",
@@ -392,20 +572,111 @@ const SECRET_RULES: &[SecretRule] = &[
     SecretRule {
         rule_id: "SECRET_GCP_SERVICE_ACCOUNT",
         severity: "critical",
-        pattern: r#""private_key_id"\s*:\s*"([0-9a-f]{32,48})""#,
+        pattern: r#""private_key_id"[ \t]*:[ \t]*"([0-9a-f]{32,48})""#,
         needs_entropy: false,
     },
     SecretRule {
         rule_id: "SECRET_NETRC_PASSWORD",
         severity: "critical",
-        pattern: r#"(?i)\bmachine\s+\S+\s+login\s+\S+\s+password\s+([^\s'"<>]{8,})"#,
+        pattern: r#"(?i)\bmachine[ \t]+[^ \t\r\n]+[ \t]+login[ \t]+[^ \t\r\n]+[ \t]+password[ \t]+([^\s'"<>]{8,})"#,
         needs_entropy: false,
     },
     SecretRule {
         rule_id: "SECRET_HIGH_ENTROPY",
         severity: "high",
-        pattern: r#"(?i)(?:[A-Z0-9_]*(?:secret|api[_-]?key|access[_-]?token|_?auth[_-]?token|client[_-]?secret|private[_-]?key|api[_-]?token|openai[_-]?key|cloudflare[_-]?api[_-]?token|credential|dd[_-]?key|datadog[_-]?(?:api|app)[_-]?key)|password)\s*[:=]\s*['"]?([A-Za-z0-9+/=_\-]{20,})['"]?"#,
+        pattern: r#"(?i)(?:[A-Z0-9_]*(?:secret|api[_-]?key|access[_-]?token|_?auth[_-]?token|client[_-]?secret|private[_-]?key|api[_-]?token|openai[_-]?key|cloudflare[_-]?api[_-]?token|credential|dd[_-]?key|datadog[_-]?(?:api|app)[_-]?key)|password)[ \t]*[:=][ \t]*['"]?([A-Za-z0-9+/=_\-]{20,})['"]?"#,
         needs_entropy: true,
+    },
+    // Gitleaks Tier-2 high-signal prefix pack (Wave 10)
+    SecretRule {
+        rule_id: "SECRET_AIRTABLE_PAT",
+        severity: "critical",
+        pattern: r"\bpat[A-Za-z0-9]{14}\.[a-f0-9]{64}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_ARTIFACTORY_TOKEN",
+        severity: "critical",
+        pattern: r"\b(?:AKCp[A-Za-z0-9]{69}|cmVmd[A-Za-z0-9]{59})\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_DYNATRACE_TOKEN",
+        severity: "critical",
+        pattern: r"\bdt0c01\.[A-Za-z0-9]{24}\.[A-Za-z0-9]{64}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_NEWRELIC_KEY",
+        severity: "critical",
+        pattern: r"\bNRAK-[A-Z0-9]{27}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_FIGMA_TOKEN",
+        severity: "critical",
+        pattern: r"\bfigd_[A-Za-z0-9_\-]{40,}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_VERCEL_TOKEN",
+        severity: "critical",
+        pattern: r"\bvc[pk]_[A-Za-z0-9_\-]{24,}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_NETLIFY_TOKEN",
+        severity: "critical",
+        pattern: r"\bnfp_[A-Za-z0-9_\-]{36,}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_NEON_API_KEY",
+        severity: "critical",
+        pattern: r"\bnapi_[a-z0-9]{50,}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_DISCORD_WEBHOOK",
+        severity: "critical",
+        pattern: r"https://discord(?:app)?\.com/api/webhooks/\d{17,20}/[A-Za-z0-9_\-]{60,}",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_SENDINBLUE_KEY",
+        severity: "critical",
+        pattern: r"\bxkeysib-[a-f0-9]{64}-[A-Za-z0-9]{16}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_SHIPPO_TOKEN",
+        severity: "critical",
+        pattern: r"\bshippo_live_[a-fA-F0-9]{40}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_SQUARE_TOKEN",
+        severity: "critical",
+        pattern: r"\bsq0(?:atp|csp)-[A-Za-z0-9_\-]{22,60}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_RAZORPAY_KEY",
+        severity: "critical",
+        pattern: r"\brzp_live_[A-Za-z0-9]{14,}\b",
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_NUGET_PASSWORD",
+        severity: "high",
+        pattern: r#"(?i)<add[ \t]+key="(?:ClearText)?Password"[ \t]+value="([^"\r\n]{8,})"[ \t]*/>"#,
+        needs_entropy: false,
+    },
+    SecretRule {
+        rule_id: "SECRET_AZURE_SAS_TOKEN",
+        severity: "critical",
+        pattern: r"(?i)https://[a-z0-9\-]+\.(?:blob|file|queue|table)\.core\.windows\.net/[^\s'\x22<>]*[?&]sig=[A-Za-z0-9%+/=]{32,}",
+        needs_entropy: false,
     },
 ];
 
@@ -479,285 +750,413 @@ pub fn find_secret_matches_in_text(text: &str) -> Vec<(&'static str, &'static st
     find_secret_matches_in_text_opts(text, false)
 }
 
+fn decode_b64_opt(s: &str) -> Option<Vec<u8>> {
+    fn val(b: u8) -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let clean: Vec<u8> = s.bytes().filter(|b| !b.is_ascii_whitespace() && *b != b'=').collect();
+    if clean.len() < 4 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(clean.len() * 3 / 4);
+    let mut i = 0;
+    while i + 1 < clean.len() {
+        let b0 = val(clean[i])?;
+        let b1 = val(clean[i + 1])?;
+        out.push((b0 << 2) | (b1 >> 4));
+        if i + 2 < clean.len() {
+            let b2 = val(clean[i + 2])?;
+            out.push((b1 << 4) | (b2 >> 2));
+            if i + 3 < clean.len() {
+                let b3 = val(clean[i + 3])?;
+                out.push((b2 << 6) | b3);
+            }
+        }
+        i += 4;
+    }
+    Some(out)
+}
+
 pub fn find_secret_matches_in_text_opts(
     text: &str,
     is_test_non_output: bool,
 ) -> Vec<(&'static str, &'static str, usize, String)> {
     let set = secret_regex_set();
     let regs = secret_regexes();
-    let mut hits = Vec::new();
-    let lines: Vec<&str> = text.lines().collect();
-    if set.is_match(text.as_bytes()) {
-        for (idx, line) in lines.iter().enumerate() {
-            let matches = set.matches(line.as_bytes());
-            if !matches.matched_any() {
-                continue;
+    let mut hits: Vec<(&'static str, &'static str, usize, String)> = Vec::new();
+    let bytes = text.as_bytes();
+    let matched_set = set.matches(bytes);
+    if matched_set.matched_any() {
+        let mut line_starts: Vec<usize> = Vec::with_capacity(64);
+        line_starts.push(0);
+        for (bi, &b) in bytes.iter().enumerate() {
+            if b == b'\n' {
+                line_starts.push(bi + 1);
             }
-            for rule_idx in matches.iter() {
-                let rule = &SECRET_RULES[rule_idx];
-                for cap in regs[rule_idx].captures_iter(line.as_bytes()) {
-                    let raw_val = cap
-                        .get(1)
-                        .or_else(|| cap.get(0))
-                        .and_then(|m| std::str::from_utf8(m.as_bytes()).ok())
-                        .unwrap_or("");
-                    if rule.rule_id == "SECRET_NETRC_PASSWORD" {
-                        if is_netrc_placeholder_pw(raw_val) {
-                            continue;
-                        }
+        }
+        let mut seen_rule_line: BTreeSet<(usize, usize)> = BTreeSet::new();
+        for rule_idx in matched_set.iter() {
+            let rule = &SECRET_RULES[rule_idx];
+            for cap in regs[rule_idx].captures_iter(bytes) {
+                let m0 = cap.get(0).unwrap();
+                let line_idx = line_starts.partition_point(|&s| s <= m0.start()).saturating_sub(1);
+                let line_1idx = line_idx + 1;
+                if !seen_rule_line.insert((rule_idx, line_1idx)) {
+                    continue;
+                }
+                let raw_val = cap
+                    .get(1)
+                    .or_else(|| cap.get(0))
+                    .and_then(|m| std::str::from_utf8(m.as_bytes()).ok())
+                    .unwrap_or("");
+                if rule.rule_id == "SECRET_NETRC_PASSWORD" {
+                    if is_netrc_placeholder_pw(raw_val) {
+                        continue;
                     }
-                    if rule.rule_id == "SECRET_GCP_SERVICE_ACCOUNT"
-                        && !(text.contains("service_account") || text.contains("client_email"))
+                }
+                if rule.rule_id == "SECRET_CRATESIO_TOKEN" {
+                    let body = raw_val.strip_prefix("cio").unwrap_or(raw_val);
+                    if !body.chars().any(|c| c.is_ascii_digit()) || shannon_entropy(body) < 3.6 {
+                        continue;
+                    }
+                }
+                if rule.rule_id == "SECRET_TAILSCALE_KEY" {
+                    let body = raw_val
+                        .strip_prefix("tskey-auth-")
+                        .or_else(|| raw_val.strip_prefix("tskey-api-"))
+                        .unwrap_or(raw_val);
+                    if is_placeholder_value(raw_val)
+                        || is_placeholder_value(body)
+                        || !body.chars().any(|c| c.is_ascii_digit())
                     {
                         continue;
                     }
-                    let mut is_test_db_container_fixture = false;
-                    if rule.rule_id == "SECRET_DB_URL_PASSWORD" {
-                        let low = raw_val.to_lowercase();
-                        if low.contains(":pass@")
-                            || low.contains(":password@")
-                            || low.contains(":${")
-                            || low.contains(":<")
+                }
+                if rule.rule_id == "SECRET_NUGET_PASSWORD" && is_placeholder_value(raw_val) {
+                    continue;
+                }
+                if rule.rule_id == "SECRET_DISCORD_WEBHOOK" {
+                    let low = raw_val.to_ascii_lowercase();
+                    if low.contains("example") || is_placeholder_value(raw_val) {
+                        continue;
+                    }
+                }
+                if rule.rule_id == "SECRET_BASIC_AUTH_HEADER" {
+                    if let Some(dec) = decode_b64_opt(raw_val).and_then(|v| String::from_utf8(v).ok()) {
+                        let dl = dec.to_lowercase();
+                        if matches!(
+                            dl.as_str(),
+                            "user:pass" | "user:password" | "admin:admin" | "admin:password" | "test:test" | "foo:bar" | "username:password"
+                        ) {
+                            continue;
+                        }
+                    }
+                }
+                if rule.rule_id == "SECRET_GCP_SERVICE_ACCOUNT"
+                    && !(text.contains("service_account") || text.contains("client_email"))
+                {
+                    continue;
+                }
+                let mut is_test_db_container_fixture = false;
+                if rule.rule_id == "SECRET_DB_URL_PASSWORD" {
+                    let low = raw_val.to_lowercase();
+                    if low.contains(":pass@")
+                        || low.contains(":password@")
+                        || low.contains(":${")
+                        || low.contains(":#{")
+                        || low.contains(":<")
+                    {
+                        continue;
+                    }
+                    if let Some((creds, host_part)) = low.rsplit_once('@') {
+                        let host = host_part.split(&[':', '/'][..]).next().unwrap_or(host_part);
+                        let is_local = host == "localhost" || host == "127.0.0.1";
+                        let is_doc_host = matches!(host, "myhost" | "host");
+                        let is_rfc1918 = {
+                            let octs: Vec<u8> = host.split('.').filter_map(|p| p.parse::<u8>().ok()).collect();
+                            octs.len() == 4
+                                && (octs[0] == 10
+                                    || (octs[0] == 192 && octs[1] == 168)
+                                    || (octs[0] == 172 && (16..=31).contains(&octs[1])))
+                        };
+                        let is_container_host = matches!(
+                            host,
+                            "postgres" | "mysql" | "redis" | "mongo" | "mongodb" | "db" | "database"
+                        );
+                        let no_scheme = creds.split_once("://").map(|(_, r)| r).unwrap_or(creds);
+                        let (user, pw) = no_scheme.split_once(':').unwrap_or(("", no_scheme));
+                        if is_placeholder_value(pw) {
+                            continue;
+                        }
+                        if (is_local || is_doc_host)
+                            && (pw.starts_with("pass")
+                                || pw.starts_with("pwd")
+                                || pw.starts_with("mypa")
+                                || pw.starts_with("s3cret")
+                                || pw.starts_with("s3cr3t")
+                                || pw.contains("test-password")
+                                || pw.contains("ci-test")
+                                || pw.ends_with("-password")
+                                || pw.ends_with("_password")
+                                || (!user.is_empty() && user == pw)
+                                || matches!(pw, "dev" | "test" | "postgres" | "root" | "admin" | "secret" | "s3cret" | "s3cr3t" | "password" | "changeme"))
                         {
                             continue;
                         }
-                        if let Some((creds, host_part)) = low.rsplit_once('@') {
-                            let host = host_part.split(&[':', '/'][..]).next().unwrap_or(host_part);
-                            let is_local = host == "localhost" || host == "127.0.0.1";
-                            let is_container_host = matches!(
-                                host,
-                                "postgres" | "mysql" | "redis" | "mongo" | "mongodb" | "db" | "database"
-                            );
-                            let no_scheme = creds.split_once("://").map(|(_, r)| r).unwrap_or(creds);
-                            let (user, pw) = no_scheme.split_once(':').unwrap_or(("", no_scheme));
-                            if is_placeholder_value(pw) {
-                                continue;
-                            }
-                            if is_local
-                                && (pw.starts_with("pass")
-                                    || pw.contains("test-password")
-                                    || pw.contains("ci-test")
-                                    || pw.ends_with("-password")
-                                    || pw.ends_with("_password")
-                                    || (!user.is_empty() && user == pw)
-                                    || matches!(pw, "dev" | "test" | "postgres" | "root" | "admin" | "secret"))
-                            {
-                                continue;
-                            }
-                            if is_test_non_output
-                                && (is_container_host
-                                    || host.ends_with(".internal")
-                                    || host.ends_with(".local")
-                                    || host.ends_with(".test"))
-                                && ((!user.is_empty() && user == pw)
-                                    || pw.starts_with("hunter2")
-                                    || matches!(
-                                        pw,
-                                        "secret" | "test" | "dev" | "pass" | "password" | "admin" | "postgres" | "root"
-                                    ))
-                            {
-                                is_test_db_container_fixture = true;
-                            }
+                        if is_test_non_output
+                            && (is_container_host
+                                || is_rfc1918
+                                || host.ends_with(".internal")
+                                || host.ends_with(".local")
+                                || host.ends_with(".test"))
+                            && ((!user.is_empty() && user == pw)
+                                || pw.starts_with("hunter2")
+                                || pw.contains("password")
+                                || matches!(
+                                    pw,
+                                    "secret" | "s3cret" | "s3cr3t" | "test" | "dev" | "pass" | "password" | "admin" | "postgres" | "root"
+                                ))
+                        {
+                            is_test_db_container_fixture = true;
                         }
                     }
-                    if rule.rule_id == "SECRET_HTTP_BASIC_AUTH_URL" {
-                        let low = raw_val.to_lowercase();
-                        if low.contains(":<") || low.contains(":${") {
+                }
+                if rule.rule_id == "SECRET_HTTP_BASIC_AUTH_URL" {
+                    let low = raw_val.to_lowercase();
+                    if low.contains(":<") || low.contains(":${") {
+                        continue;
+                    }
+                    if let Some((creds, host_part)) = low.rsplit_once('@') {
+                        let pw = creds.rsplit(':').next().unwrap_or("");
+                        let is_bare_env = pw.starts_with('$')
+                            && pw.len() > 1
+                            && pw[1..].chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+                        if is_placeholder_value(pw)
+                            || (pw.starts_with('<') && pw.ends_with('>'))
+                            || pw.starts_with("${")
+                            || is_bare_env
+                        {
                             continue;
                         }
-                        if let Some((creds, host_part)) = low.rsplit_once('@') {
-                            let pw = creds.rsplit(':').next().unwrap_or("");
-                            if is_placeholder_value(pw)
-                                || (pw.starts_with('<') && pw.ends_with('>'))
-                                || pw.starts_with("${")
-                            {
-                                continue;
-                            }
-                            let host = host_part.split(&[':', '/'][..]).next().unwrap_or(host_part);
-                            let is_local_or_rfc2606 = host == "localhost"
-                                || host == "127.0.0.1"
-                                || matches!(host, "host" | "myhost" | "example" | "example.com" | "example.org" | "example.net")
-                                || host.ends_with(".example.com")
-                                || host.ends_with(".example.org")
-                                || host.ends_with(".example.net")
-                                || host.ends_with(".example")
-                                || host.ends_with(".invalid")
-                                || host.ends_with(".test");
-                            if is_local_or_rfc2606
-                                && (pw.starts_with("pass")
-                                    || pw.starts_with("pwd")
-                                    || pw.starts_with("mypa")
-                                    || pw.starts_with("s3cr3t")
-                                    || pw.ends_with("-pass")
-                                    || pw.ends_with("_pass")
-                                    || matches!(
-                                        pw,
-                                        "dev" | "test" | "admin" | "secret" | "token" | "key" | "123456" | "12345678" | "mypassword" | "s3cr3tpass" | "in-url-value" | "callback-pass"
-                                    ))
-                            {
-                                continue;
-                            }
-                        }
-                    }
-                    if rule.rule_id == "SECRET_LLM_OR_API_KEY" {
-                        let body = raw_val
-                            .strip_prefix("sk-proj-")
-                            .or_else(|| raw_val.strip_prefix("sk-"))
-                            .unwrap_or(raw_val);
-                        // Real LLM/API keys contain digits or mixed-case entropy, not pure lowercase English words.
-                        let has_digit_or_upper =
-                            body.chars().any(|c| c.is_ascii_digit() || c.is_ascii_uppercase());
-                        let low_sk = raw_val.to_lowercase();
-                        let is_sk_placeholder = ["example", "dummy", "placeholder", "your_", "your-", "changeme", "xxxx", "<token>"]
-                            .iter()
-                            .any(|m| low_sk.contains(m));
-                        if !has_digit_or_upper || is_sk_placeholder {
-                            continue;
-                        }
-                    }
-                    if rule.rule_id == "SECRET_JWT_TOKEN" || rule.rule_id == "SECRET_BEARER_TOKEN" {
-                        // Ignore obvious forged alg:none test header
-                        if raw_val.to_lowercase().starts_with("eyjhbgcioijub25l") {
-                            continue;
-                        }
-                    }
-                    if rule.rule_id == "SECRET_BEARER_TOKEN" {
-                        let has_digit_or_upper = raw_val
-                            .chars()
-                            .any(|c| c.is_ascii_digit() || c.is_ascii_uppercase());
-                        if !has_digit_or_upper {
-                            continue;
-                        }
-                    }
-                    if rule.rule_id == "SECRET_SLACK_WEBHOOK" {
-                        let segs: Vec<&str> = raw_val.rsplit('/').take(3).collect();
-                        if segs.len() == 3 {
-                            let tok_seg = segs[0];
-                            let b_seg = segs[1];
-                            let t_seg = segs[2];
-                            let tok_uniq = tok_seg.bytes().collect::<BTreeSet<u8>>().len();
-                            let tb_dummy = t_seg[1..].bytes().all(|b| matches!(b, b'0' | b'x' | b'X'))
-                                && b_seg[1..].bytes().all(|b| matches!(b, b'0' | b'x' | b'X'));
-                            if tok_uniq <= 2 || is_placeholder_value(tok_seg) || tb_dummy {
-                                continue;
-                            }
-                        }
-                    }
-                    if matches!(
-                        rule.rule_id,
-                        "SECRET_GITHUB_TOKEN"
-                            | "SECRET_GITLAB_TOKEN"
-                            | "SECRET_HF_TOKEN"
-                            | "SECRET_NPM_TOKEN"
-                            | "SECRET_GOOGLE_API_KEY"
-                            | "SECRET_STRIPE_LIVE_KEY"
-                            | "SECRET_STRIPE_WEBHOOK"
-                            | "SECRET_SUPABASE_TOKEN"
-                            | "SECRET_LINEAR_KEY"
-                            | "SECRET_NOTION_TOKEN"
-                            | "SECRET_TWILIO_KEY"
-                            | "SECRET_MAILGUN_KEY"
-                    ) {
-                        let mut body = raw_val;
-                        for pfx in [
-                            "github_pat_",
-                            "ghp_",
-                            "gho_",
-                            "ghu_",
-                            "ghs_",
-                            "ghr_",
-                            "glpat-",
-                            "hf_",
-                            "npm_",
-                            "AIza",
-                            "sk_live_",
-                            "rk_live_",
-                            "whsec_",
-                            "sbp_",
-                            "lin_api_",
-                            "ntn_",
-                            "key-",
-                            "SK",
-                        ] {
-                            if let Some(rest) = body.strip_prefix(pfx) {
-                                body = rest;
-                                break;
-                            }
-                        }
-                        let uniq = body.bytes().collect::<BTreeSet<u8>>().len();
-                        if is_placeholder_value(raw_val)
-                            || is_placeholder_value(body)
-                            || (body.len() >= 8 && uniq <= 2)
+                        let host = host_part.split(&[':', '/'][..]).next().unwrap_or(host_part);
+                        let is_local_or_rfc2606 = host == "localhost"
+                            || host == "127.0.0.1"
+                            || matches!(host, "host" | "myhost" | "example" | "example.com" | "example.org" | "example.net")
+                            || host.ends_with(".example.com")
+                            || host.ends_with(".example.org")
+                            || host.ends_with(".example.net")
+                            || host.ends_with(".example")
+                            || host.ends_with(".invalid")
+                            || host.ends_with(".test");
+                        if is_local_or_rfc2606
+                            && (pw.starts_with("pass")
+                                || pw.starts_with("pwd")
+                                || pw.starts_with("mypa")
+                                || pw.starts_with("s3cr3t")
+                                || pw.starts_with("s3cret")
+                                || pw.ends_with("-pass")
+                                || pw.ends_with("_pass")
+                                || matches!(
+                                    pw,
+                                    "dev" | "test" | "admin" | "secret" | "s3cret" | "token" | "key" | "123456" | "12345678" | "mypassword" | "s3cr3tpass" | "in-url-value" | "callback-pass"
+                                ))
                         {
                             continue;
                         }
                     }
-                    if rule.needs_entropy {
-                        if is_placeholder_value(raw_val) || shannon_entropy(raw_val) < 3.7 {
+                }
+                if rule.rule_id == "SECRET_LLM_OR_API_KEY" {
+                    if hits.iter().any(|(rid, _, ln, _)| {
+                        *ln == line_1idx && matches!(*rid, "SECRET_ANTHROPIC_KEY" | "SECRET_OPENROUTER_KEY")
+                    }) {
+                        continue;
+                    }
+                    let body = raw_val
+                        .strip_prefix("sk-proj-")
+                        .or_else(|| raw_val.strip_prefix("sk-"))
+                        .unwrap_or(raw_val);
+                    let has_digit_or_upper =
+                        body.chars().any(|c| c.is_ascii_digit() || c.is_ascii_uppercase());
+                    let low_sk = raw_val.to_lowercase();
+                    let is_sk_placeholder = ["example", "dummy", "placeholder", "your_", "your-", "changeme", "xxxx", "<token>"]
+                        .iter()
+                        .any(|m| low_sk.contains(m));
+                    if !has_digit_or_upper || is_sk_placeholder {
+                        continue;
+                    }
+                }
+                if rule.rule_id == "SECRET_JWT_TOKEN" || rule.rule_id == "SECRET_BEARER_TOKEN" {
+                    if raw_val.to_lowercase().starts_with("eyjhbgcioijub25l") {
+                        continue;
+                    }
+                }
+                if rule.rule_id == "SECRET_BEARER_TOKEN" {
+                    let has_digit_or_upper = raw_val
+                        .chars()
+                        .any(|c| c.is_ascii_digit() || c.is_ascii_uppercase());
+                    if !has_digit_or_upper {
+                        continue;
+                    }
+                }
+                if rule.rule_id == "SECRET_SLACK_WEBHOOK" {
+                    let segs: Vec<&str> = raw_val.rsplit('/').take(3).collect();
+                    if segs.len() == 3 {
+                        let tok_seg = segs[0];
+                        let b_seg = segs[1];
+                        let t_seg = segs[2];
+                        let tok_uniq = tok_seg.bytes().collect::<BTreeSet<u8>>().len();
+                        let tb_dummy = t_seg[1..].bytes().all(|b| matches!(b, b'0' | b'x' | b'X'))
+                            && b_seg[1..].bytes().all(|b| matches!(b, b'0' | b'x' | b'X'));
+                        if tok_uniq <= 2 || is_placeholder_value(tok_seg) || tb_dummy {
                             continue;
                         }
                     }
-                    let masked = mask_secret(raw_val);
-                    if rule.rule_id == "SECRET_HIGH_ENTROPY"
-                        && hits.iter().any(|(rid, _, ln, m)| {
-                            *ln == idx + 1 && *rid != "SECRET_HIGH_ENTROPY" && *m == masked
-                        })
+                }
+                if matches!(
+                    rule.rule_id,
+                    "SECRET_GITHUB_TOKEN"
+                        | "SECRET_GITLAB_TOKEN"
+                        | "SECRET_HF_TOKEN"
+                        | "SECRET_NPM_TOKEN"
+                        | "SECRET_GOOGLE_API_KEY"
+                        | "SECRET_STRIPE_LIVE_KEY"
+                        | "SECRET_STRIPE_WEBHOOK"
+                        | "SECRET_SUPABASE_TOKEN"
+                        | "SECRET_LINEAR_KEY"
+                        | "SECRET_NOTION_TOKEN"
+                        | "SECRET_TWILIO_KEY"
+                        | "SECRET_MAILGUN_KEY"
+                ) {
+                    let mut body = raw_val;
+                    for pfx in [
+                        "github_pat_",
+                        "ghp_",
+                        "gho_",
+                        "ghu_",
+                        "ghs_",
+                        "ghr_",
+                        "glpat-",
+                        "hf_",
+                        "npm_",
+                        "AIza",
+                        "sk_live_",
+                        "rk_live_",
+                        "whsec_",
+                        "sbp_",
+                        "lin_api_",
+                        "ntn_",
+                        "key-",
+                        "SK",
+                    ] {
+                        if let Some(rest) = body.strip_prefix(pfx) {
+                            body = rest;
+                            break;
+                        }
+                    }
+                    let uniq = body.bytes().collect::<BTreeSet<u8>>().len();
+                    if is_placeholder_value(raw_val)
+                        || is_placeholder_value(body)
+                        || (body.len() >= 8 && uniq <= 2)
                     {
                         continue;
                     }
-                    let is_test_basic_fixture = if is_test_non_output
-                        && rule.rule_id == "SECRET_HTTP_BASIC_AUTH_URL"
-                    {
-                        let low = raw_val.to_lowercase();
-                        if let Some((creds, _)) = low.rsplit_once('@') {
-                            let no_scheme = creds.split_once("://").map(|(_, r)| r).unwrap_or(creds);
-                            let (user, pw) = no_scheme.split_once(':').unwrap_or(("", no_scheme));
-                            shannon_entropy(pw) < 3.6
-                                || (matches!(user, "user" | "alice" | "bob" | "test" | "demo" | "foo" | "admin")
-                                    && shannon_entropy(pw) < 3.9)
-                        } else {
-                            false
-                        }
+                }
+                if rule.needs_entropy {
+                    if is_placeholder_value(raw_val) || shannon_entropy(raw_val) < 3.7 {
+                        continue;
+                    }
+                }
+                let masked = mask_secret(raw_val);
+                if rule.rule_id == "SECRET_HIGH_ENTROPY"
+                    && hits.iter().any(|(rid, _, ln, m)| {
+                        *ln == line_1idx && *rid != "SECRET_HIGH_ENTROPY" && *m == masked
+                    })
+                {
+                    continue;
+                }
+                let is_test_sk_prefix = is_test_non_output
+                    && rule.rule_id == "SECRET_LLM_OR_API_KEY"
+                    && raw_val.to_ascii_lowercase().starts_with("sk-test-");
+                let is_test_basic_fixture = if is_test_non_output
+                    && rule.rule_id == "SECRET_HTTP_BASIC_AUTH_URL"
+                {
+                    let low = raw_val.to_lowercase();
+                    if let Some((creds, host_part)) = low.rsplit_once('@') {
+                        let host = host_part.split(&[':', '/'][..]).next().unwrap_or(host_part);
+                        let is_rfc2606 = matches!(host, "example" | "example.com" | "example.org" | "example.net")
+                            || host.ends_with(".example.com")
+                            || host.ends_with(".example.org")
+                            || host.ends_with(".example.net")
+                            || host.ends_with(".example")
+                            || host.ends_with(".invalid")
+                            || host.ends_with(".test");
+                        let no_scheme = creds.split_once("://").map(|(_, r)| r).unwrap_or(creds);
+                        let (user, pw) = no_scheme.split_once(':').unwrap_or(("", no_scheme));
+                        is_rfc2606
+                            || shannon_entropy(pw) < 3.6
+                            || (matches!(user, "user" | "alice" | "bob" | "test" | "demo" | "foo" | "admin")
+                                && shannon_entropy(pw) < 3.9)
                     } else {
                         false
-                    };
-                    let sev = if is_test_non_output
-                        && rule.severity == "critical"
-                        && rule.rule_id != "SECRET_PRIVATE_KEY"
-                        && (is_sequential_dummy_secret(raw_val)
-                            || is_test_basic_fixture
-                            || is_test_db_container_fixture)
-                    {
-                        "high"
-                    } else {
-                        rule.severity
-                    };
-                    hits.push((rule.rule_id, sev, idx + 1, masked));
-                    break;
-                }
+                    }
+                } else {
+                    false
+                };
+                let sev = if is_test_non_output
+                    && rule.severity == "critical"
+                    && rule.rule_id != "SECRET_PRIVATE_KEY"
+                    && (is_sequential_dummy_secret(raw_val)
+                        || is_test_basic_fixture
+                        || is_test_db_container_fixture
+                        || is_test_sk_prefix)
+                {
+                    "high"
+                } else {
+                    rule.severity
+                };
+                hits.push((rule.rule_id, sev, line_1idx, masked));
             }
         }
     }
-    // Two-line JSON/YAML secret assignments: `"apiKey":\n  "<tok>"` or `client_secret:\n  <tok>`
-    static ML_KEY_RE: OnceLock<Regex> = OnceLock::new();
-    static ML_VAL_RE: OnceLock<Regex> = OnceLock::new();
-    let key_re = ML_KEY_RE.get_or_init(|| {
-        Regex::new(r#"(?i)(?:['"]?[A-Z0-9_]*(?:secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key|api[_-]?token|openai[_-]?key|cloudflare[_-]?api[_-]?token)['"]?)\s*:\s*$"#).unwrap()
+    // Two-line JSON/YAML secret assignments — guarded by single-pass keyword prefilter (W9-10 perf!)
+    static ML_PREFILTER: OnceLock<regex::bytes::Regex> = OnceLock::new();
+    let ml_pre = ML_PREFILTER.get_or_init(|| {
+        regex::bytes::RegexBuilder::new(
+            r"(?i)(?:secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key|api[_-]?token|openai[_-]?key|cloudflare[_-]?api[_-]?token)",
+        )
+        .unicode(false)
+        .build()
+        .unwrap()
     });
-    let val_re = ML_VAL_RE.get_or_init(|| {
-        Regex::new(r#"^\s*['"]?([A-Za-z0-9+/=_\-]{20,})['"]?\s*,?\s*$"#).unwrap()
-    });
-    for (idx, line) in lines.iter().enumerate() {
-        if !key_re.is_match(line.trim_end()) {
-            continue;
-        }
-        if let Some(next_line) = lines.get(idx + 1) {
-            if let Some(cap) = val_re.captures(next_line) {
-                let raw_val = cap.get(1).map(|m| m.as_str()).unwrap_or("");
-                if !is_placeholder_value(raw_val) && shannon_entropy(raw_val) >= 3.7 {
-                    let already = hits.iter().any(|(_, _, ln, _)| *ln == idx + 1 || *ln == idx + 2);
-                    if !already {
-                        hits.push(("SECRET_HIGH_ENTROPY", "high", idx + 2, mask_secret(raw_val)));
+    if ml_pre.is_match(bytes) {
+        let lines: Vec<&str> = text.lines().collect();
+        static ML_KEY_RE: OnceLock<Regex> = OnceLock::new();
+        static ML_VAL_RE: OnceLock<Regex> = OnceLock::new();
+        let key_re = ML_KEY_RE.get_or_init(|| {
+            Regex::new(r#"(?i)(?:['"]?[A-Z0-9_]*(?:secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key|api[_-]?token|openai[_-]?key|cloudflare[_-]?api[_-]?token)['"]?)\s*:\s*$"#).unwrap()
+        });
+        let val_re = ML_VAL_RE.get_or_init(|| {
+            Regex::new(r#"^\s*['"]?([A-Za-z0-9+/=_\-]{20,})['"]?\s*,?\s*$"#).unwrap()
+        });
+        for (idx, line) in lines.iter().enumerate() {
+            if !key_re.is_match(line.trim_end()) {
+                continue;
+            }
+            if let Some(next_line) = lines.get(idx + 1) {
+                if let Some(cap) = val_re.captures(next_line) {
+                    let raw_val = cap.get(1).map(|m| m.as_str()).unwrap_or("");
+                    if !is_placeholder_value(raw_val) && shannon_entropy(raw_val) >= 3.7 {
+                        let already = hits.iter().any(|(_, _, ln, _)| *ln == idx + 1 || *ln == idx + 2);
+                        if !already {
+                            hits.push(("SECRET_HIGH_ENTROPY", "high", idx + 2, mask_secret(raw_val)));
+                        }
                     }
                 }
             }
@@ -820,25 +1219,74 @@ pub fn redact_secrets_in_snippet(snippet: &str) -> String {
     out
 }
 
-fn dev_home_path_regex() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
+fn dev_home_path_regex() -> &'static regex::bytes::Regex {
+    static RE: OnceLock<regex::bytes::Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?i)(?:[A-Z]:[/\\]{1,2}Users[/\\]{1,2}|/(?:Users|home)/)([A-Za-z0-9._\-]{2,40})")
-            .unwrap()
+        regex::bytes::RegexBuilder::new(
+            r"(?:(?i:[A-Za-z]:[/\\]{1,2}Users[/\\]{1,2})|/(?:Users|home)/)([A-Za-z0-9._\-]{2,40})[/\\]",
+        )
+        .unicode(false)
+        .build()
+        .unwrap()
     })
 }
 
 fn find_dev_home_paths(text: &str) -> Vec<(usize, String)> {
     let re = dev_home_path_regex();
+    if !re.is_match(text.as_bytes()) {
+        return Vec::new();
+    }
     let mut hits = Vec::new();
     for (idx, line) in text.lines().enumerate() {
-        for cap in re.captures_iter(line) {
-            let user = cap.get(1).map(|m| m.as_str()).unwrap_or("");
+        for cap in re.captures_iter(line.as_bytes()) {
+            let Some(full) = cap.get(0) else { continue };
+            let m_start = full.start();
+            let is_posix = full.as_bytes().starts_with(b"/");
+            if m_start > 0 {
+                if let Some(prev) = line.as_bytes().get(m_start - 1) {
+                    let bad_prev = if is_posix {
+                        prev.is_ascii_alphanumeric() || matches!(prev, b'.' | b'_' | b'-' | b':' | b'\\')
+                    } else {
+                        prev.is_ascii_alphanumeric() || matches!(prev, b'.' | b'_' | b'-')
+                    };
+                    if bad_prev {
+                        continue;
+                    }
+                }
+            }
+            let user = cap
+                .get(1)
+                .and_then(|m| std::str::from_utf8(m.as_bytes()).ok())
+                .unwrap_or("");
             let ul = user.to_lowercase();
             if matches!(
                 ul.as_str(),
-                "runner" | "runneradmin" | "ubuntu" | "node" | "user" | "username" | "example" | "yourname" | "you" | "admin"
-            ) || ul.starts_with('<')
+                "runner"
+                    | "runneradmin"
+                    | "ubuntu"
+                    | "node"
+                    | "user"
+                    | "username"
+                    | "example"
+                    | "yourname"
+                    | "you"
+                    | "admin"
+                    | "me"
+                    | "to"
+                    | "export"
+                    | "object"
+                    | "recent"
+                    | "note"
+                    | "js"
+                    | "public"
+                    | "static"
+                    | "shared"
+                    | "guest"
+                    | "default"
+                    | "anonymous"
+                    | "root"
+            ) || ul.chars().all(|c| c.is_ascii_digit())
+                || ul.starts_with('<')
                 || ul.starts_with('$')
             {
                 continue;
@@ -861,25 +1309,25 @@ const SAST_RULES: &[SastRule] = &[
     SastRule {
         rule_id: "SAST_TLS_VERIFY_DISABLED",
         severity: "high",
-        pattern: r"(?:verify\s*=\s*(?:False|0)\b|rejectUnauthorized\s*:\s*false|InsecureSkipVerify\s*:\s*true)",
+        pattern: r"(?:verify\s*=\s*(?:False|0)\b|rejectUnauthorized\s*:\s*false|InsecureSkipVerify\s*:\s*true|ssl\._create_unverified_context\s*\(|\bCERT_NONE\b)",
         message: "TLS certificate verification is disabled.",
     },
     SastRule {
         rule_id: "SAST_UNSAFE_DESERIALIZE",
         severity: "high",
-        pattern: r"(?:pickle\.loads?\s*\(|marshal\.loads?\s*\(|\bunserialize\s*\(|new\s+ObjectInputStream\s*\(|yaml\.load\s*\([^)\n]*(?:UnsafeLoader|FullLoader)|yaml\.load\s*\([^,\n)]*\)\s*(?:#.*|;.*)?$)",
+        pattern: r"(?:pickle\.loads?\s*\(|marshal\.loads?\s*\(|\bunserialize\s*\(|new\s+ObjectInputStream\s*\(|yaml\.unsafe_load\s*\(|yaml\.load\s*\([^)\n]*(?:UnsafeLoader|FullLoader)|yaml\.load\s*\([^,\n)]*\)\s*(?:#.*|;.*)?$)",
         message: "Potentially unsafe deserialization call.",
     },
     SastRule {
         rule_id: "SAST_SQL_INJECTION",
         severity: "high",
-        pattern: r#"(?i)(?:\.execute\s*\(\s*(?:f['"][^'"]*\b(?:select|insert|update|delete)\b[^'"]*\{|['"][^'"]*\b(?:select|insert|update|delete)\b[^'"]*['"]\s*(?:\+|%|\.\s*format\s*\())|\.query\s*\(\s*(?:`[^`]*\b(?:select|insert|update|delete)\b[^`]*\$\{|['"][^'"]*\b(?:select|insert|update|delete)\b[^'"]*['"]\s*\+))"#,
+        pattern: r#"(?i)(?:\.execute\s*\(\s*(?:f['"][^'"]*\b(?:select|insert|update|delete)\b[^'"]*\{|['"][^'"]*\b(?:select|insert|update|delete)\b[^'"]*['"]\s*(?:\+|%|\.\s*format\s*\())|\.query\s*\(\s*(?:`[^`]*\b(?:select|insert|update|delete)\b[^`]*\$\{|['"][^'"]*\b(?:select|insert|update|delete)\b[^'"]*['"]\s*\+|fmt\.Sprintf\s*\(\s*['"][^'"]*\b(?:select|insert|update|delete)\b))"#,
         message: "Potential SQL injection via string interpolation; use parameterized queries.",
     },
     SastRule {
         rule_id: "SAST_SHELL_EXEC_SINK",
         severity: "medium",
-        pattern: r#"(?:subprocess\.\w+\([^)\n]*shell\s*=\s*True|\bos\.system\s*\(|Command::new\s*\(\s*"(?:sh|bash|cmd|powershell|pwsh)"\s*\)\s*\.arg\s*\(\s*"(?:-c|/c|/C)"|exec\.Command\s*\(\s*"(?:sh|bash|cmd)"\s*,\s*"(?:-c|/c|/C)"|\b(?:shell_exec|passthru|proc_open)\s*\(|Runtime\.getRuntime\s*\(\s*\)\s*\.exec\s*\()"#,
+        pattern: r#"(?:subprocess\.\w+\([^)\n]*shell\s*=\s*True|\bos\.system\s*\(|\b(?:child_process|cp)\.(?:exec|execSync)\s*\([^)\n]*(?:\+|\$\{)|Command::new\s*\(\s*"(?:sh|bash|cmd|powershell|pwsh)"\s*\)\s*\.arg\s*\(\s*"(?:-c|/c|/C)"|exec\.Command\s*\(\s*"(?:sh|bash|cmd)"\s*,\s*"(?:-c|/c|/C)"|\b(?:shell_exec|passthru|proc_open)\s*\(|Runtime\.getRuntime\s*\(\s*\)\s*\.exec\s*\()"#,
         message: "Shell execution sink; validate inputs strictly or pass argv array without shell=True.",
     },
     SastRule {
@@ -899,6 +1347,37 @@ const SAST_RULES: &[SastRule] = &[
         severity: "high",
         pattern: r"(?i)(?:except[^\n:]*:\s*return\s+True\b|\bcatch\s*(?:\([^)]*\))?\s*\{\s*(?:/\*[^*]*\*/\s*)*return\s+true\b|\bif\s+err\s*!=\s*nil\s*\{\s*(?:/\*[^*]*\*/\s*)*return\s+true\b)",
         message: "Exception/error handler returns true (potential fail-open security check).",
+    },
+    // Bandit + Gosec + Semgrep Deep SAST pack (Wave 10)
+    SastRule {
+        rule_id: "SAST_XXE_VULNERABLE",
+        severity: "high",
+        pattern: r"(?:resolve_entities\s*=\s*True\b|\bLIBXML_NOENT\b|setExpandEntityReferences\s*\(\s*true\s*\))",
+        message: "XML parser permits external entity expansion (XXE risk).",
+    },
+    SastRule {
+        rule_id: "SAST_INSECURE_JWT",
+        severity: "high",
+        pattern: r#"(?i)(?:verify_signature['"]?\s*[:=]\s*False\b|algorithms['"]?\s*[:=]\s*\[\s*['"]none['"]|SigningMethodNone\b)"#,
+        message: "JWT verification disabled or accepts unsigned 'none' algorithm.",
+    },
+    SastRule {
+        rule_id: "SAST_WEAK_TLS_VERSION",
+        severity: "high",
+        pattern: r"(?:\bPROTOCOL_TLSv1(?:_1)?\b|\bPROTOCOL_SSLv[23]\b|\bVersionTLS1[01]\b)",
+        message: "Deprecated weak SSL/TLS protocol version configured.",
+    },
+    SastRule {
+        rule_id: "SAST_WORLD_WRITABLE_PERM",
+        severity: "medium",
+        pattern: r"(?:\bos\.chmod\s*\([^,\n]+,\s*0o?777\b|\bos\.Chmod\s*\([^,\n]+,\s*0o?777\b|\bchmodSync\s*\([^,\n]+,\s*0o?777\b)",
+        message: "File permissions set to world-writable/executable (0777).",
+    },
+    SastRule {
+        rule_id: "SAST_NOSQL_WHERE_INJECTION",
+        severity: "high",
+        pattern: r#"(?i)\$where\s*:\s*(?:"[^"]*"\s*\+|'[^']*'\s*\+|`[^`]*\$\{)"#,
+        message: "Dynamic JavaScript expression inside MongoDB $where operator (NoSQL injection).",
     },
 ];
 
@@ -936,7 +1415,7 @@ fn is_text_scannable_ext(ext: &str) -> bool {
     is_code_ext(ext)
         || matches!(
             ext,
-            "json" | "map" | "yaml" | "yml" | "toml" | "env" | "txt" | "log" | "md" | "html" | "htm" | "xml" | "ini" | "cfg" | "conf" | "properties" | "pem" | "key" | "sh" | "ps1" | "bat" | "sql" | "csv" | "svg" | "tf" | "tfvars" | "hcl" | "dockerfile"
+            "json" | "map" | "yaml" | "yml" | "toml" | "env" | "txt" | "log" | "md" | "html" | "htm" | "xml" | "ini" | "cfg" | "conf" | "properties" | "pem" | "key" | "sh" | "ps1" | "bat" | "sql" | "csv" | "svg" | "tf" | "tfvars" | "hcl" | "tfstate" | "dockerfile"
         )
 }
 
@@ -980,6 +1459,34 @@ fn sniff_archive_kind(path: &Path, ext: &str, rel_low: &str) -> Option<(&'static
         || (n >= 6 && &magic[..6] == b"\xfd7zXZ\x00")
     {
         return Some(("tar", false));
+    }
+    // SEC-W9-05: Detect polyglot files (e.g. PNG/GIF/PDF with appended ZIP EOCD + valid CD signature)
+    use std::io::{Seek, SeekFrom};
+    if let Ok(meta) = f.metadata() {
+        let len = meta.len();
+        if len >= 22 {
+            let tail_len = len.min(65_557) as usize;
+            let tail_start = len - tail_len as u64;
+            if f.seek(SeekFrom::Start(tail_start)).is_ok() {
+                let mut tail = vec![0u8; tail_len];
+                if f.read_exact(&mut tail).is_ok() {
+                    for i in (0..=tail.len().saturating_sub(22)).rev() {
+                        if &tail[i..i + 4] == b"PK\x05\x06" {
+                            if let Some(cd_off) = read_u32_le(&tail, i + 16) {
+                                let cd_pos = cd_off as u64;
+                                if cd_pos + 4 <= len && f.seek(SeekFrom::Start(cd_pos)).is_ok() {
+                                    let mut sig = [0u8; 4];
+                                    if f.read_exact(&mut sig).is_ok() && &sig == b"PK\x01\x02" {
+                                        return Some(("zip", false));
+                                    }
+                                }
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
     }
     None
 }
@@ -1272,16 +1779,27 @@ fn is_pem_header_marker_constant(text: &str, line_1idx: usize) -> bool {
     if line.contains("-----END ") {
         return false;
     }
-    // W6-05: Single-line doc example with ellipsis (e.g. `- "-----BEGIN OPENSSH PRIVATE KEY----- ..."`).
+    // W6-05 + SEC-W8-06: Single-line doc example with ellipsis strictly inside the same quoted literal (or unquoted line).
     if let Some(b_pos) = line.find("-----BEGIN ") {
         if let Some(hdr_end_rel) = line[b_pos + 11..].find("-----") {
-            let after_hdr = &line[b_pos + 11 + hdr_end_rel + 5..];
+            let after_start = b_pos + 11 + hdr_end_rel + 5;
+            let after_hdr_full = &line[after_start..];
+            let open_quote = line[..b_pos]
+                .chars()
+                .next_back()
+                .filter(|c| *c == '"' || *c == '\'');
+            let after_hdr = if let Some(q) = open_quote {
+                after_hdr_full.split(q).next().unwrap_or(after_hdr_full)
+            } else {
+                after_hdr_full
+            };
             if (after_hdr.contains("...") || after_hdr.contains('…')) && !b64_re.is_match(after_hdr)
             {
                 let has_later_body = lines
                     .iter()
                     .skip(line_1idx)
-                    .take(20)
+                    .filter(|nl| !nl.trim().is_empty())
+                    .take(40)
                     .take_while(|nl| !nl.contains("-----BEGIN "))
                     .any(|nl| b64_re.is_match(nl));
                 if !has_later_body {
@@ -1292,16 +1810,21 @@ fn is_pem_header_marker_constant(text: &str, line_1idx: usize) -> bool {
     }
     static HDR_LIT_RE: OnceLock<Regex> = OnceLock::new();
     let lit_re = HDR_LIT_RE.get_or_init(|| {
-        Regex::new(r#"['"]-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----(?:\\r|\\n|\s)*['"]"#).unwrap()
+        Regex::new(r#"(?:b|r|br|rb)?['"]-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----(?:\\r|\\n|\s)*['"]"#).unwrap()
     });
     if !lit_re.is_match(line) {
         return false;
     }
     static END_LIT_RE: OnceLock<Regex> = OnceLock::new();
     let end_lit_re = END_LIT_RE.get_or_init(|| {
-        Regex::new(r#"['"]-----END (?:RSA |EC |OPENSSH |DSA |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----(?:\\r|\\n|\s)*['"]"#).unwrap()
+        Regex::new(r#"(?:b|r|br|rb)?['"]-----END (?:RSA |EC |OPENSSH |DSA |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----(?:\\r|\\n|\s)*['"]"#).unwrap()
     });
-    for nl in lines.iter().skip(line_1idx).take(40) {
+    for nl in lines
+        .iter()
+        .skip(line_1idx)
+        .filter(|nl| !nl.trim().is_empty())
+        .take(40)
+    {
         if nl.contains("-----BEGIN ") {
             if b64_re.is_match(nl) {
                 return false;
@@ -1320,25 +1843,8 @@ fn is_pem_header_marker_constant(text: &str, line_1idx: usize) -> bool {
             return false;
         }
     }
-    let up = line.to_uppercase();
-    [
-        "HEADER", "MARKER", "PREFIX", "START", "DELIMITER", "BOUNDARY", "LABEL",
-        "PATTERN", "REGEX", "PEM_",
-    ]
-    .iter()
-    .any(|k| up.contains(k))
-        || [
-            ".startsWith(",
-            ".endsWith(",
-            ".contains(",
-            ".indexOf(",
-            ".replace(",
-            ".split(",
-            ".strip_prefix(",
-            "re.compile(",
-        ]
-        .iter()
-        .any(|k| line.contains(k))
+    // W8-03: A bare quoted PEM header literal with zero base64 body or non-standalone END in the next 40 non-empty lines is a constant, not a key.
+    true
 }
 
 fn is_stub_pem_in_text(text: &str, line_1idx: usize) -> bool {
@@ -1453,8 +1959,21 @@ fn is_sensitive_filename(rel_lower: &str) -> bool {
             | "id_ed25519"
             | "id_dsa"
             | "id_ecdsa"
+            | "id_ecdsa_sk"
+            | "id_ed25519_sk"
             | "credentials.json"
             | "google-services.json"
+            | ".git-credentials"
+            | ".htpasswd"
+            | ".pgpass"
+            | ".my.cnf"
+            | ".s3cfg"
+            | ".boto"
+            | ".dockercfg"
+            | "terraform.tfstate"
+            | "terraform.tfstate.backup"
+            | ".vault-token"
+            | "kubeconfig"
             | ".npmrc"
             | ".pypirc"
             | ".netrc"
@@ -1521,15 +2040,22 @@ fn collect_json_strings(val: &Value, out: &mut Vec<String>) {
 }
 
 fn is_netrc_placeholder_pw(pw: &str) -> bool {
-    let clean_pw = pw
-        .split("\\n")
-        .next()
-        .unwrap_or(pw)
-        .split("\\r")
-        .next()
-        .unwrap_or("")
-        .trim_matches('"')
-        .trim_matches('\'');
+    is_netrc_placeholder_pw_opts(pw, true)
+}
+
+fn is_netrc_placeholder_pw_opts(pw: &str, allow_escaped_nl_split: bool) -> bool {
+    let clean_pw = if allow_escaped_nl_split {
+        pw.split("\\n")
+            .next()
+            .unwrap_or(pw)
+            .split("\\r")
+            .next()
+            .unwrap_or("")
+    } else {
+        pw
+    }
+    .trim_matches('"')
+    .trim_matches('\'');
     let inner_opt = clean_pw
         .strip_prefix("{{")
         .and_then(|s| s.strip_suffix("}}"))
@@ -1566,6 +2092,12 @@ fn is_netrc_placeholder_pw(pw: &str) -> bool {
         .any(|k| ilow.contains(k));
         return has_kw || is_placeholder_value(inner);
     }
+    if matches!(
+        clean_pw.to_ascii_lowercase().as_str(),
+        "pass" | "pwd" | "secret" | "token"
+    ) {
+        return true;
+    }
     is_placeholder_value(clean_pw)
 }
 
@@ -1580,6 +2112,7 @@ fn rust_cfg_test_line_set(lines: &[&str]) -> BTreeSet<usize> {
             let mut raw_hashes: Option<usize> = None;
             let mut quote: Option<char> = None;
             let mut prev_bs = false;
+            let mut block_comment_depth = 0usize;
             let mut j = i;
             while j < lines.len() {
                 let bytes = lines[j].as_bytes();
@@ -1588,6 +2121,20 @@ fn rust_cfg_test_line_set(lines: &[&str]) -> BTreeSet<usize> {
                 let mut k = 0usize;
                 while k < bytes.len() {
                     let b = bytes[k];
+                    if block_comment_depth > 0 {
+                        if b == b'/' && k + 1 < bytes.len() && bytes[k + 1] == b'*' {
+                            block_comment_depth += 1;
+                            k += 2;
+                            continue;
+                        }
+                        if b == b'*' && k + 1 < bytes.len() && bytes[k + 1] == b'/' {
+                            block_comment_depth -= 1;
+                            k += 2;
+                            continue;
+                        }
+                        k += 1;
+                        continue;
+                    }
                     if let Some(need_hashes) = raw_hashes {
                         if b == b'"' {
                             let mut h = 0usize;
@@ -1616,6 +2163,11 @@ fn rust_cfg_test_line_set(lines: &[&str]) -> BTreeSet<usize> {
                     }
                     if b == b'/' && k + 1 < bytes.len() && bytes[k + 1] == b'/' {
                         break;
+                    }
+                    if b == b'/' && k + 1 < bytes.len() && bytes[k + 1] == b'*' {
+                        block_comment_depth = 1;
+                        k += 2;
+                        continue;
                     }
                     // Detect Rust raw string literal r#"..."# / br#"..."# / cr#"..."#
                     if b == b'r'
@@ -1754,6 +2306,11 @@ fn scan_text_blob_inner(
     for (rule_id, severity, line, masked) in
         find_secret_matches_in_text_opts(text, is_test_non_output)
     {
+        if rule_id == "SECRET_PRIVATE_KEY"
+            && (is_pem_header_marker_constant(text, line) || is_stub_pem_in_text(text, line))
+        {
+            continue;
+        }
         let msg = format!("Detected {rule_id} in '{rel_file}' (redacted: {masked}).");
         out.push(SecurityFinding {
             rule_id: rule_id.to_string(),
@@ -1765,18 +2322,29 @@ fn scan_text_blob_inner(
             fingerprint: fingerprint_for(rule_id, rel_file, &masked),
         });
     }
-    // SEC-W6-09: Multiline `.netrc` parser (`machine ...\n  login ...\n  password <pw>`)
+    // SEC-W6-09 + SEC-W8-10: Multiline `.netrc` parser (`machine ...\n  login ...\n  password <pw>`), ignoring `macdef` blocks until blank line
     if fname_low == ".netrc" {
         static NETRC_PW_LINE_RE: OnceLock<Regex> = OnceLock::new();
         let pw_re = NETRC_PW_LINE_RE
             .get_or_init(|| Regex::new(r"(?i)^\s*password\s+([^\s]+)").unwrap());
         let mut in_machine = false;
+        let mut in_macdef = false;
         for (idx, line) in text.lines().enumerate() {
             let t = line.trim();
-            if t.is_empty() || t.starts_with('#') {
+            if t.is_empty() {
+                in_macdef = false;
                 continue;
             }
-            if t.to_ascii_lowercase().starts_with("machine ") || t.eq_ignore_ascii_case("default") {
+            if in_macdef || t.starts_with('#') {
+                continue;
+            }
+            let tl = t.to_ascii_lowercase();
+            if tl.starts_with("macdef ") {
+                in_macdef = true;
+                in_machine = false;
+                continue;
+            }
+            if tl.starts_with("machine ") || tl == "default" {
                 in_machine = true;
                 continue;
             }
@@ -1784,7 +2352,7 @@ fn scan_text_blob_inner(
                 if let Some(cap) = pw_re.captures(line) {
                     let pw = cap.get(1).map(|m| m.as_str()).unwrap_or("");
                     if !pw.is_empty()
-                        && !is_netrc_placeholder_pw(pw)
+                        && !is_netrc_placeholder_pw_opts(pw, false)
                         && !out.iter().any(|f| f.rule_id == "SECRET_NETRC_PASSWORD" && f.line == idx + 1)
                     {
                         let masked = mask_secret(pw);
@@ -1833,10 +2401,67 @@ fn scan_text_blob_inner(
             static WF_PR_HEAD_RE: OnceLock<Regex> = OnceLock::new();
             let perm_re = WF_PERM_RE.get_or_init(|| Regex::new(r"(?i)\bpermissions\s*:\s*write-all\b").unwrap());
             let inj_re = WF_INJ_RE.get_or_init(|| {
-                Regex::new(r"(?i)\$\{\{\s*(?:github\.event\.(?:issue|pull_request|comment|review|discussion|head_commit)\.(?:title|body|head\.ref|message)|github\.head_ref\b)").unwrap()
+                Regex::new(r"(?i)\$\{\{\s*(?:github\.event\.(?:issue|pull_request|comment|review|discussion|head_commit|commits\.\*|pages\.\*|client_payload\.\*)\.(?:title|body|head\.ref|message|page_name)|github\.event\.workflow_run\.head_branch|github\.head_ref\b)").unwrap()
             });
+            static WF_INSECURE_CMD_RE: OnceLock<Regex> = OnceLock::new();
+            static WF_SECRETS_INHERIT_RE: OnceLock<Regex> = OnceLock::new();
+            static WF_GH_ENV_RE: OnceLock<Regex> = OnceLock::new();
+            let insecure_cmd_re = WF_INSECURE_CMD_RE.get_or_init(|| {
+                Regex::new(r"(?i)ACTIONS_ALLOW_UNSECURE_COMMANDS\s*:\s*['\x22]?true\b").unwrap()
+            });
+            let secrets_inherit_re = WF_SECRETS_INHERIT_RE.get_or_init(|| {
+                Regex::new(r"(?i)^\s*secrets\s*:\s*inherit\b").unwrap()
+            });
+            let gh_env_re = WF_GH_ENV_RE.get_or_init(|| {
+                Regex::new(r"(?i)(?:>>?\s*|\btee\b[^\n]*)(?:['\x22]?\$\{?GITHUB_(?:ENV|PATH)\}?|%(?:GITHUB_(?:ENV|PATH))%|\$env:GITHUB_(?:ENV|PATH))").unwrap()
+            });
+            // zizmor: artipacked check (actions/checkout without persist-credentials: false + upload-artifact)
+            let has_upload_artifact = text.contains("actions/upload-artifact");
+            let mut checkout_missing_persist_line: Option<usize> = None;
+            if has_upload_artifact {
+                let wf_lines: Vec<&str> = text.lines().collect();
+                for (li, wl) in wf_lines.iter().enumerate() {
+                    let wt = wl.trim_start();
+                    if wt.starts_with('#') || !wt.contains("actions/checkout") {
+                        continue;
+                    }
+                    let base_indent = wl.len() - wt.len();
+                    let mut has_persist_false = false;
+                    for next_l in wf_lines.iter().skip(li + 1).take(12) {
+                        let nt = next_l.trim_start();
+                        if nt.is_empty() || nt.starts_with('#') {
+                            continue;
+                        }
+                        let ni = next_l.len() - nt.len();
+                        if ni <= base_indent && (nt.starts_with("- ") || nt.contains(':')) {
+                            break;
+                        }
+                        if nt.to_ascii_lowercase().contains("persist-credentials")
+                            && nt.to_ascii_lowercase().contains("false")
+                        {
+                            has_persist_false = true;
+                            break;
+                        }
+                    }
+                    if !has_persist_false {
+                        checkout_missing_persist_line = Some(li + 1);
+                        break;
+                    }
+                }
+            }
+            if let Some(cln) = checkout_missing_persist_line {
+                out.push(SecurityFinding {
+                    rule_id: "CI_ARTIPACKED".to_string(),
+                    severity: "medium".to_string(),
+                    file: rel_file.to_string(),
+                    line: cln,
+                    message: "actions/checkout omits persist-credentials: false in workflow using upload-artifact.".to_string(),
+                    masked_excerpt: "actions/checkout (persist-credentials)".to_string(),
+                    fingerprint: fingerprint_for("CI_ARTIPACKED", rel_file, "artipacked"),
+                });
+            }
             let unpinned_re = WF_UNPINNED_RE.get_or_init(|| {
-                Regex::new(r"(?i)^\s*(?:-\s*)?uses\s*:\s*[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@(?:(?:refs/heads/)?(?:main|master)|latest)\b").unwrap()
+                Regex::new(r#"(?i)^\s*(?:-\s*)?uses\s*:\s*['"]?(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@(?:(?:refs/heads/)?(?:main|master|develop|head)|latest)|docker://[^\s'"]+:latest)['"]?(?:\s|$|#)"#).unwrap()
             });
             let pr_head_re = WF_PR_HEAD_RE.get_or_init(|| {
                 Regex::new(r"(?i)github\.event\.pull_request\.head\b").unwrap()
@@ -1917,6 +2542,92 @@ fn scan_text_blob_inner(
                         fingerprint: fingerprint_for("CI_WORKFLOW_SCRIPT_INJECTION", rel_file, &ex),
                     });
                 }
+                if insecure_cmd_re.is_match(line) {
+                    out.push(SecurityFinding {
+                        rule_id: "CI_INSECURE_COMMANDS".to_string(),
+                        severity: "high".to_string(),
+                        file: rel_file.to_string(),
+                        line: idx + 1,
+                        message: "ACTIONS_ALLOW_UNSECURE_COMMANDS enables deprecated dangerous workflow commands.".to_string(),
+                        masked_excerpt: "ACTIONS_ALLOW_UNSECURE_COMMANDS: true".to_string(),
+                        fingerprint: fingerprint_for("CI_INSECURE_COMMANDS", rel_file, "insecure_cmds"),
+                    });
+                }
+                if secrets_inherit_re.is_match(line) {
+                    out.push(SecurityFinding {
+                        rule_id: "CI_SECRETS_INHERIT".to_string(),
+                        severity: "medium".to_string(),
+                        file: rel_file.to_string(),
+                        line: idx + 1,
+                        message: "Reusable workflow call uses secrets: inherit (overprivileged secrets exposure).".to_string(),
+                        masked_excerpt: "secrets: inherit".to_string(),
+                        fingerprint: fingerprint_for("CI_SECRETS_INHERIT", rel_file, "secrets_inherit"),
+                    });
+                }
+                if in_run_ctx && gh_env_re.is_match(line) && (line.contains("${{") || line.contains("$")) {
+                    let ex: String = t.chars().take(60).collect();
+                    out.push(SecurityFinding {
+                        rule_id: "CI_GITHUB_ENV_UNTRUSTED".to_string(),
+                        severity: "high".to_string(),
+                        file: rel_file.to_string(),
+                        line: idx + 1,
+                        message: "Dynamic value written to GITHUB_ENV/GITHUB_PATH (zizmor github-env risk).".to_string(),
+                        masked_excerpt: ex.clone(),
+                        fingerprint: fingerprint_for("CI_GITHUB_ENV_UNTRUSTED", rel_file, &ex),
+                    });
+                }
+            }
+        }
+    }
+    // SEC-W9-07: GitLab CI curl|sh & package.json lifecycle scripts
+    if fname_low == ".gitlab-ci.yml" || fname_low == ".gitlab-ci.yaml" {
+        static GL_PIPE_RE: OnceLock<Regex> = OnceLock::new();
+        let gl_re = GL_PIPE_RE.get_or_init(|| {
+            Regex::new(r"(?i)(?:curl|wget)\b[^\n|]*\|\s*(?:(?:sudo|env)\s+|/(?:usr/)?bin/)*(?:sh|bash)\b").unwrap()
+        });
+        for (idx, line) in text.lines().enumerate() {
+            let t = line.trim_start();
+            if t.starts_with('#') {
+                continue;
+            }
+            if gl_re.is_match(line) {
+                let ex: String = t.chars().take(60).collect();
+                out.push(SecurityFinding {
+                    rule_id: "SUPPLY_CHAIN_PIPE_SH".to_string(),
+                    severity: "high".to_string(),
+                    file: rel_file.to_string(),
+                    line: idx + 1,
+                    message: "GitLab CI pipes remote download directly into shell.".to_string(),
+                    masked_excerpt: ex.clone(),
+                    fingerprint: fingerprint_for("SUPPLY_CHAIN_PIPE_SH", rel_file, &ex),
+                });
+            }
+        }
+    }
+    if fname_low == "package.json" {
+        static PKG_LIFE_RE: OnceLock<Regex> = OnceLock::new();
+        let life_re = PKG_LIFE_RE.get_or_init(|| {
+            Regex::new(r#"(?i)"(?:preinstall|postinstall|prepare|prepublishonly)"\s*:\s*"([^"]+)""#).unwrap()
+        });
+        static PKG_DANG_RE: OnceLock<Regex> = OnceLock::new();
+        let dang_re = PKG_DANG_RE.get_or_init(|| {
+            Regex::new(r"(?i)(?:curl|wget)\b[^|]*\|\s*(?:sh|bash|zsh)\b|\b(?:powershell|pwsh)\b|\bbash\s+-c\b").unwrap()
+        });
+        for (idx, line) in text.lines().enumerate() {
+            if let Some(cap) = life_re.captures(line) {
+                let body = &cap[1];
+                if dang_re.is_match(body) {
+                    let ex: String = body.chars().take(60).collect();
+                    out.push(SecurityFinding {
+                        rule_id: "SUPPLY_CHAIN_LIFECYCLE_SCRIPT".to_string(),
+                        severity: "high".to_string(),
+                        file: rel_file.to_string(),
+                        line: idx + 1,
+                        message: "package.json lifecycle script executes risky shell/remote download command.".to_string(),
+                        masked_excerpt: ex.clone(),
+                        fingerprint: fingerprint_for("SUPPLY_CHAIN_LIFECYCLE_SCRIPT", rel_file, &ex),
+                    });
+                }
             }
         }
     }
@@ -1950,9 +2661,81 @@ fn scan_text_blob_inner(
                     stage_users.insert(alias, last_user.clone());
                 }
                 let base_img = cap[1].to_ascii_lowercase();
+                if base_img != "scratch" && !stage_users.contains_key(&base_img) && base_img.ends_with(":latest") {
+                    out.push(SecurityFinding {
+                        rule_id: "DOCKERFILE_UNPINNED_BASE".to_string(),
+                        severity: "medium".to_string(),
+                        file: rel_file.to_string(),
+                        line: idx + 1,
+                        message: "Dockerfile uses unpinned :latest base image (Hadolint DL3007).".to_string(),
+                        masked_excerpt: base_img.clone(),
+                        fingerprint: fingerprint_for("DOCKERFILE_UNPINNED_BASE", rel_file, &base_img),
+                    });
+                }
                 last_user = stage_users.get(&base_img).cloned().flatten();
                 cur_stage_alias = cap.get(2).map(|m| m.as_str().to_ascii_lowercase());
                 continue;
+            }
+            static DK_SUDO_RE: OnceLock<Regex> = OnceLock::new();
+            let sudo_re = DK_SUDO_RE.get_or_init(|| {
+                Regex::new(r"(?i)^\s*RUN\b[^\n]*\bsudo\b").unwrap()
+            });
+            static DK_COPY_SENS_RE: OnceLock<Regex> = OnceLock::new();
+            let copy_sens_re = DK_COPY_SENS_RE.get_or_init(|| {
+                Regex::new(r"(?i)^\s*(?:COPY|ADD)\s+(?:--\S+\s+)*([^\s]+)").unwrap()
+            });
+            if sudo_re.is_match(line) {
+                let ex: String = t.chars().take(60).collect();
+                out.push(SecurityFinding {
+                    rule_id: "DOCKERFILE_SUDO_USAGE".to_string(),
+                    severity: "medium".to_string(),
+                    file: rel_file.to_string(),
+                    line: idx + 1,
+                    message: "Dockerfile invokes sudo inside RUN (Hadolint DL3004).".to_string(),
+                    masked_excerpt: ex.clone(),
+                    fingerprint: fingerprint_for("DOCKERFILE_SUDO_USAGE", rel_file, &ex),
+                });
+            }
+            static DK_ENV_SECRET_RE: OnceLock<Regex> = OnceLock::new();
+            let env_secret_re = DK_ENV_SECRET_RE.get_or_init(|| {
+                Regex::new(r#"(?i)^\s*(?:ENV|ARG)\s+([A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|API_?KEY|ACCESS_?TOKEN|AUTH_?TOKEN|PRIVATE_?KEY|CLIENT_?SECRET)[A-Z0-9_]*)\s*[= ]\s*['"]?([^\s'"]+)"#).unwrap()
+            });
+            if let Some(ecap) = env_secret_re.captures(line) {
+                let val = ecap[2].trim();
+                if !val.is_empty() && !val.starts_with('$') && !is_placeholder_value(val) {
+                    let ex = format!("{}={}", &ecap[1], mask_secret(val));
+                    out.push(SecurityFinding {
+                        rule_id: "DOCKERFILE_SECRET_ENV_ARG".to_string(),
+                        severity: "high".to_string(),
+                        file: rel_file.to_string(),
+                        line: idx + 1,
+                        message: "Dockerfile ENV/ARG embeds hardcoded secret in image layer history (Trivy AVD-DS-0022).".to_string(),
+                        masked_excerpt: ex.clone(),
+                        fingerprint: fingerprint_for("DOCKERFILE_SECRET_ENV_ARG", rel_file, &ex),
+                    });
+                }
+            }
+            if let Some(ccap) = copy_sens_re.captures(line) {
+                let src_low = ccap[1].replace('\\', "/").to_ascii_lowercase();
+                let src_base = src_low.rsplit('/').next().unwrap_or(&src_low);
+                if !matches!(src_base, ".env.example" | ".env.sample" | ".env.template" | ".env.dist")
+                    && (src_base == ".env"
+                        || (src_base.starts_with(".env.") && !src_base.ends_with(".example"))
+                        || matches!(src_base, "id_rsa" | "id_ed25519" | ".netrc" | ".npmrc" | ".pypirc")
+                        || src_low.contains(".aws/")
+                        || src_low.contains(".ssh/"))
+                {
+                    let ex: String = t.chars().take(60).collect();
+                    out.push(SecurityFinding {
+                        rule_id: "DOCKERFILE_COPY_SENSITIVE".to_string(),
+                        severity: "high".to_string(),
+                        file: rel_file.to_string(),
+                        line: idx + 1,
+                        message: "Dockerfile COPY/ADD bundles sensitive credential file into image layer.".to_string(),
+                        masked_excerpt: ex.clone(),
+                        fingerprint: fingerprint_for("DOCKERFILE_COPY_SENSITIVE", rel_file, &ex),
+                    });
+                }
             }
             if let Some(cap) = user_re.captures(line) {
                 last_user = Some((idx + 1, cap[1].to_ascii_lowercase()));
@@ -1983,7 +2766,9 @@ fn scan_text_blob_inner(
             }
         }
         if let Some((ln, u)) = last_user {
-            if u == "root" || u == "0" {
+            let u_digits = u.strip_prefix('+').unwrap_or(&u);
+            let is_uid_zero = !u_digits.is_empty() && u_digits.chars().all(|c| c == '0');
+            if u == "root" || is_uid_zero {
                 out.push(SecurityFinding {
                     rule_id: "DOCKERFILE_USER_ROOT".to_string(),
                     severity: "medium".to_string(),
@@ -1992,6 +2777,148 @@ fn scan_text_blob_inner(
                     message: "Dockerfile final stage runs as USER root/0.".to_string(),
                     masked_excerpt: format!("USER {u}"),
                     fingerprint: fingerprint_for("DOCKERFILE_USER_ROOT", rel_file, "user_root"),
+                });
+            }
+        }
+    }
+    // Trivy-Checks / Checkov IaC pack (Wave 10): Kubernetes, Docker Compose, Terraform
+    if (rel_low.ends_with(".yml") || rel_low.ends_with(".yaml"))
+        && text.contains("apiVersion:")
+        && (text.contains("kind: Deployment")
+            || text.contains("kind: Pod")
+            || text.contains("kind: DaemonSet")
+            || text.contains("kind: StatefulSet")
+            || text.contains("kind: Job")
+            || text.contains("kind: CronJob"))
+    {
+        for (idx, line) in text.lines().enumerate() {
+            let t = line.trim();
+            if t.is_empty() || t.starts_with('#') {
+                continue;
+            }
+            let tl = t.to_ascii_lowercase();
+            let push_k8s = |out: &mut Vec<SecurityFinding>, rid: &str, sev: &str, msg: &str| {
+                let ex: String = t.chars().take(60).collect();
+                out.push(SecurityFinding {
+                    rule_id: rid.to_string(),
+                    severity: sev.to_string(),
+                    file: rel_file.to_string(),
+                    line: idx + 1,
+                    message: msg.to_string(),
+                    masked_excerpt: ex.clone(),
+                    fingerprint: fingerprint_for(rid, rel_file, &format!("{rid}:{}:{}", idx + 1, ex)),
+                });
+            };
+            if tl == "privileged: true" {
+                push_k8s(&mut out, "K8S_PRIVILEGED_CONTAINER", "high", "Kubernetes container runs privileged (Trivy KSV017).");
+            } else if tl == "hostnetwork: true" || tl == "hostpid: true" || tl == "hostipc: true" {
+                push_k8s(&mut out, "K8S_HOST_NAMESPACE", "medium", "Kubernetes pod shares host network/PID/IPC namespace.");
+            } else if tl.starts_with("path:") && ["/var/run/docker.sock", "/proc", "/sys", "/etc"].iter().any(|p| tl.contains(p)) {
+                push_k8s(&mut out, "K8S_HOST_PATH_SENSITIVE", "high", "Kubernetes mounts sensitive hostPath directory/socket.");
+            } else if tl.contains("sys_admin") || tl.contains("net_admin") || tl.contains("net_raw") {
+                push_k8s(&mut out, "K8S_DANGEROUS_CAPABILITIES", "high", "Kubernetes grants dangerous Linux capability.");
+            } else if tl == "runasuser: 0" {
+                push_k8s(&mut out, "K8S_RUN_AS_ROOT", "medium", "Kubernetes container runs as UID 0 (root).");
+            } else if tl == "allowprivilegeescalation: true" {
+                push_k8s(&mut out, "K8S_ALLOW_PRIV_ESCALATION", "medium", "Kubernetes container allows privilege escalation.");
+            }
+        }
+    }
+    if (fname_low.starts_with("docker-compose") || fname_low.starts_with("compose."))
+        && (fname_low.ends_with(".yml") || fname_low.ends_with(".yaml"))
+    {
+        for (idx, line) in text.lines().enumerate() {
+            let t = line.trim();
+            if t.is_empty() || t.starts_with('#') {
+                continue;
+            }
+            let tl = t.to_ascii_lowercase();
+            if tl == "privileged: true" || tl.contains("/var/run/docker.sock") {
+                let ex: String = t.chars().take(60).collect();
+                out.push(SecurityFinding {
+                    rule_id: "COMPOSE_PRIVILEGED_OR_DOCKER_SOCK".to_string(),
+                    severity: "high".to_string(),
+                    file: rel_file.to_string(),
+                    line: idx + 1,
+                    message: "Docker Compose enables privileged mode or mounts host docker.sock.".to_string(),
+                    masked_excerpt: ex.clone(),
+                    fingerprint: fingerprint_for("COMPOSE_PRIVILEGED_OR_DOCKER_SOCK", rel_file, &format!("{}:{}", idx + 1, ex)),
+                });
+            }
+        }
+    }
+    if rel_low.ends_with(".tf") {
+        let tf_lines: Vec<&str> = text.lines().collect();
+        for (idx, line) in tf_lines.iter().enumerate() {
+            let t = line.trim();
+            if t.is_empty() || t.starts_with('#') || t.starts_with("//") {
+                continue;
+            }
+            let tl = t.to_ascii_lowercase();
+            if (tl.contains("from_port") && (tl.contains("= 22") || tl.contains("= 3389") || tl.contains("= 5432") || tl.contains("= 3306") || tl.contains("= 0")))
+                && tf_lines
+                    .iter()
+                    .skip(idx)
+                    .take(6)
+                    .any(|nl| nl.contains("0.0.0.0/0") || nl.contains("::/0"))
+            {
+                let ex: String = t.chars().take(60).collect();
+                out.push(SecurityFinding {
+                    rule_id: "TF_OPEN_ADMIN_SG".to_string(),
+                    severity: "high".to_string(),
+                    file: rel_file.to_string(),
+                    line: idx + 1,
+                    message: "Terraform security group exposes admin/DB port to 0.0.0.0/0 or ::/0.".to_string(),
+                    masked_excerpt: ex.clone(),
+                    fingerprint: fingerprint_for("TF_OPEN_ADMIN_SG", rel_file, &ex),
+                });
+            }
+            if tl.contains("public-read-write")
+                || tl.contains("\"public-read\"")
+                || (tl.contains("publicly_accessible") && tl.contains("true"))
+            {
+                let ex: String = t.chars().take(60).collect();
+                out.push(SecurityFinding {
+                    rule_id: "TF_PUBLIC_STORAGE_OR_DB".to_string(),
+                    severity: "high".to_string(),
+                    file: rel_file.to_string(),
+                    line: idx + 1,
+                    message: "Terraform resource allows public storage or database exposure.".to_string(),
+                    masked_excerpt: ex.clone(),
+                    fingerprint: fingerprint_for("TF_PUBLIC_STORAGE_OR_DB", rel_file, &ex),
+                });
+            }
+            if (tl.contains("storage_encrypted") || tl.contains("encrypted"))
+                && tl.contains("= false")
+            {
+                let ex: String = t.chars().take(60).collect();
+                out.push(SecurityFinding {
+                    rule_id: "TF_UNENCRYPTED_STORAGE".to_string(),
+                    severity: "medium".to_string(),
+                    file: rel_file.to_string(),
+                    line: idx + 1,
+                    message: "Terraform disables storage encryption at rest.".to_string(),
+                    masked_excerpt: ex.clone(),
+                    fingerprint: fingerprint_for("TF_UNENCRYPTED_STORAGE", rel_file, &ex),
+                });
+            }
+            if (t.contains(r#""Action":"*""#)
+                || t.contains(r#""Action": "*""#)
+                || t.contains(r#"\"Action\":\"*\""#)
+                || t.contains(r#"\"Action\": \"*\""#))
+                && (t.contains(r#""Resource":"*""#)
+                    || t.contains(r#""Resource": "*""#)
+                    || t.contains(r#"\"Resource\":\"*\""#)
+                    || t.contains(r#"\"Resource\": \"*\""#))
+            {
+                out.push(SecurityFinding {
+                    rule_id: "TF_IAM_WILDCARD_ADMIN".to_string(),
+                    severity: "high".to_string(),
+                    file: rel_file.to_string(),
+                    line: idx + 1,
+                    message: "Terraform IAM policy grants wildcard Action:* on Resource:*.".to_string(),
+                    masked_excerpt: "Action:* Resource:*".to_string(),
+                    fingerprint: fingerprint_for("TF_IAM_WILDCARD_ADMIN", rel_file, "iam_star"),
                 });
             }
         }
@@ -2079,6 +3006,15 @@ fn scan_text_blob_inner(
                         if first_match_byte.is_none() {
                             first_match_byte = Some(m.start());
                         }
+                        if rule.rule_id == "SAST_NOSQL_WHERE_INJECTION"
+                            || (rule.rule_id == "SAST_INSECURE_JWT"
+                                && (m.as_str().to_ascii_lowercase().starts_with("verify_signature")
+                                    || m.as_str().to_ascii_lowercase().starts_with("algorithms"))
+                                && !line.trim_start().starts_with("pattern:"))
+                        {
+                            all_in_str = false;
+                            break;
+                        }
                         let off = if rule.rule_id == "SAST_SQL_INJECTION" {
                             0
                         } else {
@@ -2137,6 +3073,36 @@ fn scan_text_blob_inner(
                     if next_line.contains(')') {
                         break;
                     }
+                }
+            }
+        }
+        // Multiline CORS wildcard origin paired with credentials enabled (Bandit/Semgrep/Gosec)
+        {
+            static CORS_WILD_RE: OnceLock<Regex> = OnceLock::new();
+            static CORS_CRED_RE: OnceLock<Regex> = OnceLock::new();
+            let wild_re = CORS_WILD_RE.get_or_init(|| {
+                Regex::new(r#"(?i)(?:allow_origins\s*=\s*\[\s*['"]\*['"]|access-control-allow-origin['"]?\s*[,:]\s*['"]\*['"])"#).unwrap()
+            });
+            let cred_re = CORS_CRED_RE.get_or_init(|| {
+                Regex::new(r#"(?i)(?:allow_credentials\s*=\s*True\b|access-control-allow-credentials['"]?\s*[,:]\s*['"]?true\b)"#).unwrap()
+            });
+            for (idx, line) in lines.iter().enumerate() {
+                if is_comment_line(line.trim()) || !wild_re.is_match(line) {
+                    continue;
+                }
+                let lo = idx.saturating_sub(12);
+                let hi = (idx + 13).min(lines.len());
+                if lines[lo..hi].iter().any(|l| !is_comment_line(l.trim()) && cred_re.is_match(l)) {
+                    out.push(SecurityFinding {
+                        rule_id: "SAST_CORS_WILDCARD_CREDENTIALS".to_string(),
+                        severity: "high".to_string(),
+                        file: rel_file.to_string(),
+                        line: idx + 1,
+                        message: "CORS allows wildcard origin '*' combined with credentials enabled.".to_string(),
+                        masked_excerpt: "CORS origin=* + credentials=true".to_string(),
+                        fingerprint: fingerprint_for("SAST_CORS_WILDCARD_CREDENTIALS", rel_file, "cors_wild_cred"),
+                    });
+                    break;
                 }
             }
         }
@@ -2264,6 +3230,26 @@ fn insert_manifest_merged(
         merge_manifest_posture(existing, posture);
     } else {
         map.insert(key, posture);
+    }
+}
+
+fn archive_sensitive_severity(is_out: bool, norm_low: &str, base_low: &str) -> &'static str {
+    if !is_out
+        && (matches!(base_low, ".env.test" | ".env.local" | ".env.development")
+            || norm_low.starts_with("test/")
+            || norm_low.starts_with("tests/")
+            || norm_low.starts_with("fuzz/")
+            || norm_low.starts_with("fixture/")
+            || norm_low.starts_with("fixtures/")
+            || norm_low.contains("/test/")
+            || norm_low.contains("/tests/")
+            || norm_low.contains("/fuzz/")
+            || norm_low.contains("/fixture/")
+            || norm_low.contains("/fixtures/"))
+    {
+        "high"
+    } else {
+        "critical"
     }
 }
 
@@ -2398,7 +3384,7 @@ fn inspect_zip_archive(
         if is_sensitive_filename(&entry_norm_low) {
             findings.push(SecurityFinding {
                 rule_id: "ARCHIVE_SENSITIVE_FILE".to_string(),
-                severity: "critical".to_string(),
+                severity: archive_sensitive_severity(is_out, &entry_norm_low, entry_base_low).to_string(),
                 file: entry_label.clone(),
                 line: 0,
                 message: format!("Sensitive file '{entry_name}' bundled inside release archive."),
@@ -2453,6 +3439,40 @@ fn inspect_zip_archive(
         } else if method == 8 && is_nested_arch {
             has_deflate_text = true;
             continue;
+        }
+
+        // SEC-W9-06: Compare CD entry name vs Local File Header entry name (detect spoofed/mismatched headers)
+        if local_off + 30 <= bytes.len() && read_u32_le(&bytes, local_off) == Some(0x0403_4b50) {
+            let l_name_len = read_u16_le(&bytes, local_off + 26).unwrap_or(0) as usize;
+            let ln_start = local_off + 30;
+            let ln_end = ln_start.saturating_add(l_name_len).min(bytes.len());
+            if ln_start <= ln_end {
+                let lfh_name = String::from_utf8_lossy(&bytes[ln_start..ln_end]).to_string();
+                if lfh_name != entry_name {
+                    findings.push(SecurityFinding {
+                        rule_id: "ARCHIVE_HEADER_MISMATCH".to_string(),
+                        severity: "critical".to_string(),
+                        file: entry_label.clone(),
+                        line: 0,
+                        message: format!(
+                            "ZIP header mismatch: Central Directory '{entry_name}' != Local File Header '{lfh_name}'."
+                        ),
+                        masked_excerpt: format!("{entry_name} != {lfh_name}").chars().take(60).collect(),
+                        fingerprint: fingerprint_for("ARCHIVE_HEADER_MISMATCH", archive_rel, &format!("{entry_name}|{lfh_name}")),
+                    });
+                    if is_zip_slip_path(&lfh_name) {
+                        findings.push(SecurityFinding {
+                            rule_id: "ARCHIVE_ZIP_SLIP".to_string(),
+                            severity: "critical".to_string(),
+                            file: entry_label.clone(),
+                            line: 0,
+                            message: format!("ZIP Local File Header '{lfh_name}' escapes extraction root."),
+                            masked_excerpt: lfh_name.chars().take(60).collect(),
+                            fingerprint: fingerprint_for("ARCHIVE_ZIP_SLIP", archive_rel, &lfh_name),
+                        });
+                    }
+                }
+            }
         }
 
         if method == 0 && is_text && uncomp_size as usize <= MAX_ARCHIVE_ENTRY_BYTES {
@@ -2514,6 +3534,19 @@ fn inspect_zip_archive(
                     });
                     continue;
                 }
+                if kind == "__DEPTH_EXCEEDED__" {
+                    let label = format!("{archive_rel}!{ename}");
+                    findings.push(SecurityFinding {
+                        rule_id: "ARCHIVE_DEPTH_EXCEEDED".to_string(),
+                        severity: if is_out { "critical" } else { "high" }.to_string(),
+                        file: label,
+                        line: 0,
+                        message: format!("Nested archive '{ename}' exceeds max inspection depth (4)."),
+                        masked_excerpt: ename.chars().take(60).collect(),
+                        fingerprint: fingerprint_for("ARCHIVE_DEPTH_EXCEEDED", archive_rel, &ename),
+                    });
+                    continue;
+                }
                 if kind == "__ENCRYPTED__" {
                     let label = format!("{archive_rel}!{ename}");
                     findings.push(SecurityFinding {
@@ -2560,7 +3593,7 @@ fn inspect_zip_archive(
                     if is_sensitive_filename(&norm_low) {
                         findings.push(SecurityFinding {
                             rule_id: "ARCHIVE_SENSITIVE_FILE".to_string(),
-                            severity: "critical".to_string(),
+                            severity: archive_sensitive_severity(is_out, &norm_low, base_low).to_string(),
                             file: label.clone(),
                             line: 0,
                             message: format!("Sensitive file '{leaf}' bundled inside nested archive."),
@@ -2649,9 +3682,15 @@ def scan_zf(zf, prefix, depth):
         if info.flag_bits & 0x1:
             out.append(["__ENCRYPTED__", name, ""])
             continue
-        if (ext in zip_exts or is_tar_name(low)) and depth < 4:
+        if ext in zip_exts or is_tar_name(low):
+            if depth >= 4:
+                out.append(["__DEPTH_EXCEEDED__", name, ""])
+                continue
             if info.file_size > max_entry or total + info.file_size > max_total:
-                out.append(["__ZIP_BOMB__", name, ""])
+                if (info.compress_size > 0 and (info.file_size / info.compress_size) > max_ratio) or info.file_size > 64 * 1024 * 1024 or total + info.file_size > 256 * 1024 * 1024:
+                    out.append(["__ZIP_BOMB__", name, ""])
+                else:
+                    out.append(["__META__", name, ""])
                 continue
             try:
                 with zf.open(info, "r") as fp:
@@ -2660,7 +3699,10 @@ def scan_zf(zf, prefix, depth):
                 out.append(["__ENCRYPTED__", name, ""])
                 continue
             if len(zraw) > max_entry:
-                out.append(["__ZIP_BOMB__", name, ""])
+                if info.compress_size > 0 and (len(zraw) / info.compress_size) > max_ratio:
+                    out.append(["__ZIP_BOMB__", name, ""])
+                else:
+                    out.append(["__META__", name, ""])
                 continue
             try:
                 if ext in zip_exts or zraw[:4] in (b"PK\x03\x04", b"PK\x05\x06"):
@@ -2677,7 +3719,10 @@ def scan_zf(zf, prefix, depth):
             out.append(["__ZIP_BOMB__", name, ""])
             continue
         if info.file_size > max_entry or total + info.file_size > max_total:
-            out.append(["__ZIP_BOMB__", name, ""])
+            if info.file_size > 64 * 1024 * 1024 or total + info.file_size > 256 * 1024 * 1024:
+                out.append(["__ZIP_BOMB__", name, ""])
+            else:
+                out.append(["__META__", name, ""])
             continue
         if not is_txt and info.file_size > max_bin:
             out.append(["__META__", name, ""])
@@ -2689,9 +3734,26 @@ def scan_zf(zf, prefix, depth):
             out.append(["__ENCRYPTED__", name, ""])
             continue
         if len(raw) > max_entry or (info.compress_size > 0 and (len(raw) / info.compress_size) > max_ratio):
-            out.append(["__ZIP_BOMB__", name, ""])
+            if info.compress_size > 0 and (len(raw) / info.compress_size) > max_ratio:
+                out.append(["__ZIP_BOMB__", name, ""])
+            else:
+                out.append(["__META__", name, ""])
             continue
         if total + len(raw) > max_total:
+            continue
+        if not is_txt and len(raw) >= 4 and (raw[:4] in (b"PK\x03\x04", b"PK\x05\x06") or raw[:2] == b"\x1f\x8b" or raw[:3] == b"BZh" or raw[:6] == b"\xfd7zXZ\x00"):
+            if depth >= 4:
+                out.append(["__DEPTH_EXCEEDED__", name, ""])
+                continue
+            try:
+                if raw[:4] in (b"PK\x03\x04", b"PK\x05\x06"):
+                    with zipfile.ZipFile(io.BytesIO(raw), "r") as inner:
+                        scan_zf(inner, name + "!", depth + 1)
+                else:
+                    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:*") as itf:
+                        scan_tf(itf, name + "!", depth + 1)
+            except Exception:
+                out.append(["__CORRUPT__", name, ""])
             continue
         total += len(raw)
         out.append(["__TEXT__" if is_txt else "__BIN__", name, dec(raw)])
@@ -2714,7 +3776,10 @@ def scan_tf(tf, prefix, depth):
         if m.size > max_entry or total + m.size > max_total:
             out.append(["__META__", name, ""])
             continue
-        if (ext in zip_exts or is_tar_name(low)) and depth < 4:
+        if ext in zip_exts or is_tar_name(low):
+            if depth >= 4:
+                out.append(["__DEPTH_EXCEEDED__", name, ""])
+                continue
             f = tf.extractfile(m)
             if f is None:
                 continue
@@ -2797,6 +3862,18 @@ print(json.dumps(out))
                 }
                 continue;
             }
+            if kind == "__DEPTH_EXCEEDED__" {
+                findings.push(SecurityFinding {
+                    rule_id: "ARCHIVE_DEPTH_EXCEEDED".to_string(),
+                    severity: if is_out { "critical" } else { "high" }.to_string(),
+                    file: label,
+                    line: 0,
+                    message: format!("Nested archive '{leaf}' exceeds max inspection depth (4)."),
+                    masked_excerpt: leaf.chars().take(60).collect(),
+                    fingerprint: fingerprint_for("ARCHIVE_DEPTH_EXCEEDED", archive_rel, &ename),
+                });
+                continue;
+            }
             if kind == "__ENCRYPTED__" {
                 findings.push(SecurityFinding {
                     rule_id: "ARCHIVE_ENCRYPTED_ENTRY".to_string(),
@@ -2847,7 +3924,7 @@ print(json.dumps(out))
             if is_sensitive_filename(&norm_low) {
                 findings.push(SecurityFinding {
                     rule_id: "ARCHIVE_SENSITIVE_FILE".to_string(),
-                    severity: "critical".to_string(),
+                    severity: archive_sensitive_severity(is_out, &norm_low, base_low).to_string(),
                     file: label.clone(),
                     line: 0,
                     message: format!("Sensitive file '{leaf}' bundled inside release archive."),
@@ -2936,15 +4013,21 @@ def scan_tf(tf, prefix, depth):
         base = low.rsplit("/", 1)[-1]
         ext = base.rsplit(".", 1)[-1] if "." in base else ""
         if m.size > max_entry or total + m.size > max_total:
-            out.append(["__ZIP_BOMB__", name, ""])
+            if m.size > 64 * 1024 * 1024 or total + m.size > 256 * 1024 * 1024:
+                out.append(["__ZIP_BOMB__", name, ""])
+            else:
+                out.append(["__META__", name, ""])
             continue
-        if (ext in zip_exts or is_tar_name(low)) and depth < 4:
+        if ext in zip_exts or is_tar_name(low):
+            if depth >= 4:
+                out.append(["__DEPTH_EXCEEDED__", name, ""])
+                continue
             f = tf.extractfile(m)
             if f is None:
                 continue
             zraw = f.read(max_entry + 1)
             if len(zraw) > max_entry:
-                out.append(["__ZIP_BOMB__", name, ""])
+                out.append(["__META__", name, ""])
                 continue
             try:
                 if ext in zip_exts or zraw[:4] in (b"PK\x03\x04", b"PK\x05\x06"):
@@ -2965,7 +4048,7 @@ def scan_tf(tf, prefix, depth):
             continue
         raw = f.read(max_entry + 1)
         if len(raw) > max_entry:
-            out.append(["__ZIP_BOMB__", name, ""])
+            out.append(["__META__", name, ""])
             continue
         total += len(raw)
         out.append(["__TEXT__" if is_txt else "__BIN__", name, dec(raw)])
@@ -2985,9 +4068,15 @@ def scan_zf(zf, prefix, depth):
         if info.flag_bits & 0x1:
             out.append(["__ENCRYPTED__", name, ""])
             continue
-        if (ext in zip_exts or is_tar_name(low)) and depth < 4:
+        if ext in zip_exts or is_tar_name(low):
+            if depth >= 4:
+                out.append(["__DEPTH_EXCEEDED__", name, ""])
+                continue
             if info.file_size > max_entry or total + info.file_size > max_total:
-                out.append(["__ZIP_BOMB__", name, ""])
+                if (info.compress_size > 0 and (info.file_size / info.compress_size) > max_ratio) or info.file_size > 64 * 1024 * 1024 or total + info.file_size > 256 * 1024 * 1024:
+                    out.append(["__ZIP_BOMB__", name, ""])
+                else:
+                    out.append(["__META__", name, ""])
                 continue
             try:
                 with zf.open(info, "r") as fp:
@@ -2996,7 +4085,10 @@ def scan_zf(zf, prefix, depth):
                 out.append(["__ENCRYPTED__", name, ""])
                 continue
             if len(zraw) > max_entry:
-                out.append(["__ZIP_BOMB__", name, ""])
+                if info.compress_size > 0 and (len(zraw) / info.compress_size) > max_ratio:
+                    out.append(["__ZIP_BOMB__", name, ""])
+                else:
+                    out.append(["__META__", name, ""])
                 continue
             try:
                 if ext in zip_exts or zraw[:4] in (b"PK\x03\x04", b"PK\x05\x06"):
@@ -3019,7 +4111,10 @@ def scan_zf(zf, prefix, depth):
             out.append(["__ZIP_BOMB__", name, ""])
             continue
         if info.file_size > max_entry or total + info.file_size > max_total:
-            out.append(["__ZIP_BOMB__", name, ""])
+            if info.file_size > 64 * 1024 * 1024 or total + info.file_size > 256 * 1024 * 1024:
+                out.append(["__ZIP_BOMB__", name, ""])
+            else:
+                out.append(["__META__", name, ""])
             continue
         try:
             with zf.open(info, "r") as fp:
@@ -3031,6 +4126,20 @@ def scan_zf(zf, prefix, depth):
             out.append(["__ZIP_BOMB__", name, ""])
             continue
         if total + len(raw) > max_total:
+            continue
+        if not is_txt and len(raw) >= 4 and (raw[:4] in (b"PK\x03\x04", b"PK\x05\x06") or raw[:2] == b"\x1f\x8b" or raw[:3] == b"BZh" or raw[:6] == b"\xfd7zXZ\x00"):
+            if depth >= 4:
+                out.append(["__DEPTH_EXCEEDED__", name, ""])
+                continue
+            try:
+                if raw[:4] in (b"PK\x03\x04", b"PK\x05\x06"):
+                    with zipfile.ZipFile(io.BytesIO(raw), "r") as inner:
+                        scan_zf(inner, name + "!", depth + 1)
+                else:
+                    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:*") as itf:
+                        scan_tf(itf, name + "!", depth + 1)
+            except Exception:
+                out.append(["__CORRUPT__", name, ""])
             continue
         total += len(raw)
         out.append(["__TEXT__" if is_txt else "__BIN__", name, dec(raw)])
@@ -3358,35 +4467,59 @@ fn is_fixture_like_path(rel_low: &str) -> bool {
         || rel_low.ends_with(".example")
 }
 
-fn is_build_scratch_dir(path: &Path, name_low: &str) -> bool {
-    let Some(parent) = path.parent() else {
-        return false;
-    };
-    let parent_name = parent.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase());
-    if parent_name.as_deref() == Some("build")
-        && matches!(
-            name_low,
-            "intermediates"
-                | "generated"
-                | "tmp"
-                | "kotlin"
-                | "cmakefiles"
-                | "obj"
-                | "deriveddata"
-                | "caches"
-                | "reports"
-        )
-    {
+fn is_path_in_build_scratch(rel_low: &str) -> bool {
+    let segs: Vec<&str> = rel_low
+        .trim_start_matches("./")
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect();
+    for (i, seg) in segs.iter().enumerate() {
+        if matches!(*seg, "dist" | "release" | "public" | "out" | "artifacts" | "src") {
+            return false;
+        }
+        if *seg == "build" {
+            if let Some(next) = segs.get(i + 1) {
+                if matches!(
+                    *next,
+                    "intermediates"
+                        | "generated"
+                        | "tmp"
+                        | "kotlin"
+                        | "cmakefiles"
+                        | "obj"
+                        | "deriveddata"
+                        | "caches"
+                ) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn is_build_dev_path_exempt(rel_low: &str) -> bool {
+    if is_path_in_build_scratch(rel_low) {
         return true;
     }
-    if parent_name.as_deref() == Some("outputs") && matches!(name_low, "logs" | "mapping") {
-        let gp_is_build = parent
-            .parent()
-            .and_then(|gp| gp.file_name())
-            .map(|n| n.to_string_lossy().eq_ignore_ascii_case("build"))
-            .unwrap_or(false);
-        if gp_is_build {
-            return true;
+    let segs: Vec<&str> = rel_low
+        .trim_start_matches("./")
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect();
+    for (i, seg) in segs.iter().enumerate() {
+        if matches!(*seg, "dist" | "release" | "public" | "out" | "artifacts" | "src") {
+            return false;
+        }
+        if *seg == "build" {
+            if segs.get(i + 1) == Some(&"reports") {
+                return true;
+            }
+            if segs.get(i + 1) == Some(&"outputs")
+                && matches!(segs.get(i + 2).copied(), Some("logs" | "mapping"))
+            {
+                return true;
+            }
         }
     }
     false
@@ -3465,9 +4598,6 @@ pub fn scan_output_internal(
                 let name = e.file_name().to_string_lossy();
                 let name_low = name.to_ascii_lowercase();
                 if e.file_type().is_dir() {
-                    if is_build_scratch_dir(e.path(), &name_low) {
-                        return false;
-                    }
                     if !matches!(name_low.as_str(), "dist" | "build" | "out" | "release")
                         && is_ignored_dir(&name)
                     {
@@ -3530,16 +4660,18 @@ pub fn scan_output_internal(
             let mut archives = 0usize;
             let mut deflate_ok = false;
 
-            if let Some((arch_kind, is_declared)) = sniff_archive_kind(p, &ext, &rel_low) {
-                archives = 1;
-                let (af, dok, _, am) = if arch_kind == "tar" {
-                    inspect_tar_gz_archive(p, &rel, *is_out, is_declared)
-                } else {
-                    inspect_zip_archive(p, &rel, *is_out, is_declared)
-                };
-                deflate_ok = dok;
-                fs_findings.extend(af);
-                return (fs_findings, scanned, archives, deflate_ok, am);
+            if !is_path_in_build_scratch(&rel_low) {
+                if let Some((arch_kind, is_declared)) = sniff_archive_kind(p, &ext, &rel_low) {
+                    archives = 1;
+                    let (af, dok, _, am) = if arch_kind == "tar" {
+                        inspect_tar_gz_archive(p, &rel, *is_out, is_declared)
+                    } else {
+                        inspect_zip_archive(p, &rel, *is_out, is_declared)
+                    };
+                    deflate_ok = dok;
+                    fs_findings.extend(af);
+                    return (fs_findings, scanned, archives, deflate_ok, am);
+                }
             }
 
             let is_test = crate::scanner::is_test_file(p);
@@ -3574,7 +4706,26 @@ pub fn scan_output_internal(
                 .to_lowercase();
             let should_scan_text = is_text_scannable_ext(&ext)
                 || fname_low.starts_with(".env")
-                || matches!(fname_low.as_str(), ".npmrc" | ".pypirc" | ".netrc" | "dockerfile")
+                || matches!(
+                    fname_low.as_str(),
+                    ".npmrc"
+                        | ".pypirc"
+                        | ".netrc"
+                        | "dockerfile"
+                        | "credentials"
+                        | ".git-credentials"
+                        | "kubeconfig"
+                        | ".htpasswd"
+                        | ".pgpass"
+                        | ".my.cnf"
+                        | ".s3cfg"
+                        | ".boto"
+                        | ".dockercfg"
+                        | ".vault-token"
+                        | "secrets"
+                        | "id_ecdsa_sk"
+                        | "id_ed25519_sk"
+                )
                 || fname_low.starts_with("dockerfile.");
             if should_scan_text {
                 if let Ok(meta) = fs::metadata(p) {
@@ -3589,7 +4740,7 @@ pub fn scan_output_internal(
                                 && is_code_ext(&ext)
                                 && !is_test_or_fixture
                                 && !is_large_minified;
-                            let check_dev_paths = *is_out;
+                            let check_dev_paths = *is_out && !is_build_dev_path_exempt(&rel_low);
                             let mut hits = scan_text_blob(
                                 &rel,
                                 &txt,
@@ -3608,7 +4759,16 @@ pub fn scan_output_internal(
                                 !(h.rule_id == "SECRET_PRIVATE_KEY"
                                     && is_stub_pem_in_text(&txt, h.line))
                             });
-                            // Non-output tests, fixtures, gitleaks:allow, Rust #[cfg(test)], and .env.example
+                            // W9-04: Firebase client API keys in google-services.json / GoogleService-Info.plist
+                            // are public client identifiers (restricted by package name + SHA-1), not server secrets.
+                            if matches!(fname_low.as_str(), "google-services.json" | "googleservice-info.plist") {
+                                for h in &mut hits {
+                                    if h.rule_id == "SECRET_GOOGLE_API_KEY" && h.severity == "critical" {
+                                        h.severity = "high".to_string();
+                                    }
+                                }
+                            }
+                            // Non-output tests, fixtures, gitleaks:allow / trufflehog:ignore, Rust #[cfg(test)], and .env.example
                             // downgrade critical secret hits to high (warn in Standard, block in Strict/output).
                             if !*is_out {
                                 let txt_lines: Vec<&str> = txt.lines().collect();
@@ -3620,7 +4780,10 @@ pub fn scan_output_internal(
                                 for h in &mut hits {
                                     let has_gitleaks_allow = (h.line.saturating_sub(3)..h.line)
                                         .filter_map(|li| txt_lines.get(li))
-                                        .any(|l| l.to_lowercase().contains("gitleaks:allow"));
+                                        .any(|l| {
+                                            let ll = l.to_lowercase();
+                                            ll.contains("gitleaks:allow") || ll.contains("trufflehog:ignore")
+                                        });
                                     let in_rs_cfg_test = rs_cfg_test_lines.contains(&h.line);
                                     let in_scanner_test_ctx = is_test_or_fixture
                                         && matches!(
@@ -3929,12 +5092,46 @@ fn resolve_git_config_path(project_root: &Path) -> Option<PathBuf> {
     None
 }
 
-fn encode_hex_lower(input: &[u8]) -> String {
-    let mut out = String::with_capacity(input.len() * 2);
-    for b in input {
-        out.push_str(&format!("{b:02x}"));
+fn encode_b32(input: &[u8]) -> String {
+    const T: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let mut out = String::new();
+    let mut buf: u32 = 0;
+    let mut bits = 0;
+    for &b in input {
+        buf = (buf << 8) | b as u32;
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            out.push(T[((buf >> bits) & 31) as usize] as char);
+        }
+    }
+    if bits > 0 {
+        out.push(T[((buf << (5 - bits)) & 31) as usize] as char);
+    }
+    while out.len() % 8 != 0 {
+        out.push('=');
     }
     out
+}
+
+fn percent_decode_simple(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hx) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(v) = u8::from_str_radix(hx, 16) {
+                    out.push(v);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn encode_b64_url(input: &[u8]) -> String {
@@ -3979,6 +5176,9 @@ pub fn run_canary_check(
             let b64 = encode_b64(c.as_bytes());
             let b64_unpad = b64.trim_end_matches('=').to_string();
             let b64_url = encode_b64_url(c.as_bytes());
+            let b64_rev: String = b64.chars().rev().collect();
+            let b32 = encode_b32(c.as_bytes());
+            let b32_unpad = b32.trim_end_matches('=').to_string();
             let mut v = vec![(c.clone(), masked.clone(), "plain")];
             if c.len() >= 8 {
                 let rev: String = c.chars().rev().collect();
@@ -4002,11 +5202,23 @@ pub fn run_canary_check(
             if b64_url != b64 && b64_url != b64_unpad {
                 v.push((b64_url, masked.clone(), "base64url"));
             }
+            if b64_rev != b64 {
+                v.push((b64_rev, masked.clone(), "reversed_base64"));
+            }
+            v.push((b32.clone(), masked.clone(), "base32"));
+            if b32_unpad != b32 {
+                v.push((b32_unpad, masked.clone(), "base32_unpadded"));
+            }
             if c.len() >= 6 {
-                let hex_lo = encode_hex_lower(c.as_bytes());
+                let hex_parts: Vec<String> = c.bytes().map(|b| format!("{b:02x}")).collect();
+                let hex_lo = hex_parts.join("");
                 let hex_hi = hex_lo.to_uppercase();
+                let hex_colon = hex_parts.join(":");
+                let hex_space = hex_parts.join(" ");
                 v.push((hex_lo, masked.clone(), "hex_lower"));
                 v.push((hex_hi, masked.clone(), "hex_upper"));
+                v.push((hex_colon, masked.clone(), "hex_colon"));
+                v.push((hex_space, masked.clone(), "hex_space"));
             }
             let dbl_url = url_encode_simple(&url_enc);
             if dbl_url != url_enc {
@@ -4074,6 +5286,7 @@ pub fn run_canary_check(
 
     let mut leaks: Vec<Value> = Vec::new();
     let check_blob = |src: &str, text: &str, out: &mut Vec<Value>| {
+        let mut hit_any = false;
         for (needle, masked, enc) in &variants {
             if text.contains(needle.as_str()) {
                 out.push(json!({
@@ -4081,10 +5294,25 @@ pub fn run_canary_check(
                     "encoding": enc,
                     "canary_masked": masked
                 }));
+                hit_any = true;
             }
         }
         let compact: String = text.chars().filter(|ch| !ch.is_ascii_whitespace()).collect();
         if compact.len() != text.len() {
+            for (needle, masked, enc) in &variants {
+                if matches!(
+                    *enc,
+                    "base64" | "base64_unpadded" | "base64url" | "reversed_base64" | "base32" | "base32_unpadded" | "hex_lower" | "hex_upper" | "hex_colon"
+                ) && compact.contains(needle.as_str())
+                {
+                    out.push(json!({
+                        "source": src,
+                        "encoding": format!("{enc}_wrapped"),
+                        "canary_masked": masked
+                    }));
+                    hit_any = true;
+                }
+            }
             for c in canaries.iter().filter(|c| c.len() >= 10 && !c.chars().any(char::is_whitespace)) {
                 if compact.contains(c.as_str()) {
                     out.push(json!({
@@ -4092,6 +5320,21 @@ pub fn run_canary_check(
                         "encoding": "whitespace_split",
                         "canary_masked": mask_secret(c)
                     }));
+                    hit_any = true;
+                }
+            }
+        }
+        if !hit_any && text.contains('%') {
+            let pdec = percent_decode_simple(text);
+            if pdec != text {
+                for (needle, masked, enc) in &variants {
+                    if *enc == "plain" && pdec.contains(needle.as_str()) {
+                        out.push(json!({
+                            "source": src,
+                            "encoding": "percent_decoded_full",
+                            "canary_masked": masked
+                        }));
+                    }
                 }
             }
         }
@@ -4153,9 +5396,6 @@ pub fn run_canary_check(
                         return false;
                     }
                     if e.file_type().is_dir() {
-                        if is_build_scratch_dir(e.path(), &name_low) {
-                            return false;
-                        }
                         if matches!(name_low.as_str(), "dist" | "build" | "out" | "release") {
                             return true;
                         }
@@ -4171,7 +5411,12 @@ pub fn run_canary_check(
             let rel = normalize_rel_path(project_root, &p);
             let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
             let rel_low = rel.to_lowercase();
-            if let Some((arch_kind, is_declared)) = sniff_archive_kind(&p, &ext, &rel_low) {
+            let arch_opt = if is_path_in_build_scratch(&rel_low) {
+                None
+            } else {
+                sniff_archive_kind(&p, &ext, &rel_low)
+            };
+            if let Some((arch_kind, is_declared)) = arch_opt {
                 let (_, _, texts, _) = if arch_kind == "tar" {
                     inspect_tar_gz_archive(&p, &rel, is_output_like_target(&rel), is_declared)
                 } else {

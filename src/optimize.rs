@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -107,13 +107,19 @@ pub fn measure_command(
         .min(samples.len() - 1);
     let p95 = samples[p95_idx];
 
-    let artifact_bytes = artifact_path
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .and_then(|rel| {
-            let p = project_root.join(rel);
-            fs::metadata(p).ok().map(|m| m.len())
-        });
+    let artifact_bytes = if let Some(rel) = artifact_path.map(str::trim).filter(|s| !s.is_empty()) {
+        let p = if Path::new(rel).is_absolute() {
+            PathBuf::from(rel)
+        } else {
+            project_root.join(rel)
+        };
+        if !crate::storage::is_path_inside_root(project_root, &p) {
+            bail!("PATH_OUTSIDE_ROOT: artifact_path '{}' escapes project root", rel);
+        }
+        fs::metadata(p).ok().map(|m| m.len())
+    } else {
+        None
+    };
 
     Ok(PerfMetrics {
         p50_ms: (p50 * 100.0).round() / 100.0,

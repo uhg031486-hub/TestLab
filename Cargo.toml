@@ -1,6 +1,6 @@
 [package]
 name = "testlab"
-version = "2.0.2"
+version = "2.0.3"
 edition = "2021"
 description = "TestLab: Agent-agnostic Rust testing laboratory, MCP server, anti-cheat lifecycle hooks, and high-speed parallel variant engine."
 license = "MIT"

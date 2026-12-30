@@ -1374,6 +1374,9 @@ fn handle_optimize_tool(root: &Path, args: &Value) -> Result<String> {
     require_lab(root)?;
     let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
     let hub_override = args.get("hub_dir").and_then(|v| v.as_str());
+    if let Some(hd) = hub_override.map(str::trim).filter(|s| !s.is_empty()) {
+        crate::hub::validate_hub_dir_path(Path::new(hd))?;
+    }
     match action {
         "record_baseline" => {
             let target = args.get("target").and_then(|v| v.as_str()).unwrap_or("");
@@ -1414,7 +1417,7 @@ fn handle_optimize_tool(root: &Path, args: &Value) -> Result<String> {
 }
 
 fn handle_hub_tool(args: &Value) -> Result<String> {
-    let hub_dir = crate::hub::resolve_hub_dir(args.get("hub_dir").and_then(|v| v.as_str()));
+    let hub_dir = crate::hub::resolve_hub_dir_checked(args.get("hub_dir").and_then(|v| v.as_str()))?;
     let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
     match action {
         "report" => {

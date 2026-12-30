@@ -479,6 +479,17 @@ pub fn normalize_for_match(input: &str) -> NormalizedText {
     let mut last_was_space = true; // trims leading spaces
 
     for (idx, &ch) in chars.iter().enumerate() {
+        if ch == '\u{00AD}' {
+            anomalies.insert("zero_width".to_string());
+            if let Some(&next_ch) = chars.get(idx + 1) {
+                if next_ch.is_uppercase() && !last_was_space {
+                    normalized.push(' ');
+                    ascii_folded.push(' ');
+                    last_was_space = true;
+                }
+            }
+            continue;
+        }
         if is_zero_width(ch) {
             anomalies.insert("zero_width".to_string());
             continue;
@@ -512,7 +523,10 @@ pub fn normalize_for_match(input: &str) -> NormalizedText {
         }
         let mapped = if allow_fold {
             if let Some(h) = map_homoglyph(ch) {
-                anomalies.insert("homoglyph".to_string());
+                let is_cjk_fw_punct = matches!(ch, '！' | '（' | '）' | '，' | '：' | '；' | '？');
+                if !is_cjk_fw_punct || token_has_latin[idx] {
+                    anomalies.insert("homoglyph".to_string());
+                }
                 h
             } else {
                 ch
@@ -624,7 +638,9 @@ fn find_token_boundary_spans(haystack: &str, needle: &str) -> Vec<(usize, usize)
 }
 
 fn is_span_draft_negated(haystack_folded: &str, start: usize, end: usize) -> bool {
-    let prefix = haystack_folded[..start].trim_end();
+    let prefix = haystack_folded[..start].trim_end_matches(|c: char| {
+        c.is_whitespace() || matches!(c, ':' | '-' | ',' | '—')
+    });
     const DRAFT_CUES: &[&str] = &[
         // Spanish
         "borrador sin firmar de",
@@ -637,6 +653,7 @@ fn is_span_draft_negated(haystack_folded: &str, start: usize, end: usize) -> boo
         "anulado",
         "anulada",
         // French
+        "faux",
         "projet de",
         "brouillon de",
         "projet",
@@ -648,7 +665,10 @@ fn is_span_draft_negated(haystack_folded: &str, start: usize, end: usize) -> boo
         "черновик",
         "отменен",
         "отменён",
+        // Korean
+        "가짜",
         // Arabic
+        "لا يوجد",
         "غير موقع",
         "مسودة",
         "ملغى",
@@ -697,14 +717,31 @@ fn is_span_draft_negated(haystack_folded: &str, start: usize, end: usize) -> boo
         "anulado",
         "cancelado",
         "недействительный",
+        "не подписана",
+        "не подписано",
+        "не подписан",
+        "не имеет юридической силы",
         "фиктивный",
         "forged",
         "fictitious",
         "non-binding",
+        // Japanese
+        "(案)",
+        "（案）",
+        // Korean
+        "이 아닙니다",
+        "가 아닙니다",
+        "아닙니다",
     ];
     for cue in DRAFT_SUFFIX_CUES {
         if let Some(rest) = suffix.strip_prefix(cue) {
-            if rest.is_empty()
+            let cue_ends_punct = cue
+                .chars()
+                .next_back()
+                .map(|c| !c.is_alphanumeric())
+                .unwrap_or(false);
+            if cue_ends_punct
+                || rest.is_empty()
                 || rest
                     .chars()
                     .next()
@@ -724,11 +761,19 @@ fn is_contextual_homograph_or_place_fp(
     end: usize,
     term_folded: &str,
 ) -> bool {
-    let _ = start;
     if term_folded.is_empty() {
         return false;
     }
+    let before = &haystack_folded[..start];
     let after = haystack_folded.get(end..).unwrap_or("");
+    if (term_folded == "灵石" || term_folded == "靈石")
+        && (after.starts_with('矿') || after.starts_with('礦'))
+    {
+        return true;
+    }
+    if term_folded == "마석" && before.ends_with('연') {
+        return true;
+    }
     let is_hangul = term_folded
         .chars()
         .all(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c));
@@ -755,6 +800,9 @@ fn is_contextual_homograph_or_place_fp(
         if KO_SPACE_SFX.iter().any(|s| after_ws.starts_with(s)) {
             return true;
         }
+    }
+    if term_folded == "สัญญา" && after.starts_with('ณ') {
+        return true;
     }
     if term_folded == "عقد" {
         let win: String = after.trim_start().chars().take(24).collect();
@@ -790,6 +838,13 @@ fn is_span_negated(haystack_folded: &str, start: usize) -> bool {
         "絕非",
         "不属于",
         "不屬於",
+        "没有",
+        "沒有",
+        "并没有任何",
+        "並沒有任何",
+        "不含",
+        "不包含",
+        "不存在",
         "非",
         "ではない",
         "じゃない",
@@ -826,6 +881,13 @@ fn is_span_negated(haystack_folded: &str, start: usize) -> bool {
         "no longer",
         "never",
         // French
+        "n'est pas une",
+        "n'est pas un",
+        "n'est pas la",
+        "n'est pas le",
+        "n'est pas",
+        "non une",
+        "non un",
         "pas un",
         "pas une",
         "pas de",
@@ -837,6 +899,9 @@ fn is_span_negated(haystack_folded: &str, start: usize) -> bool {
         "pas",
         "non",
         // German
+        "nicht an die",
+        "nicht an den",
+        "nicht an der",
         "nicht eine",
         "nicht ein",
         "keinen",
@@ -880,7 +945,10 @@ fn is_span_negated(haystack_folded: &str, start: usize) -> bool {
         "вовсе не",
         "нет",
         "не",
+        // Korean
+        "가짜",
         // Arabic
+        "لا يوجد",
         "غير موقع",
         "مسودة",
         "ملغى",
@@ -902,6 +970,15 @@ fn is_span_negated(haystack_folded: &str, start: usize) -> bool {
             {
                 return true;
             }
+        }
+    }
+    // W9-08: Allow optional 1-word modifier gap for `aucun` / `а не` / `не` before nouns
+    // (e.g. "а не подписанный договор", "aucun faux contrat").
+    let words: Vec<&str> = prefix.split_whitespace().collect();
+    if words.len() >= 2 {
+        let prev = words[words.len() - 2];
+        if matches!(prev, "aucun" | "aucune" | "не") {
+            return true;
         }
     }
     false
@@ -1065,6 +1142,7 @@ pub fn classify_text(store: &GlossaryStore, input: &str) -> ClassificationResult
             _ => cyrillic_folded.as_deref().unwrap_or(norm.folded_case.as_str()),
         };
         let mut trap_spans: Vec<(usize, usize)> = Vec::new();
+        let mut negated_trap_spans: Vec<(usize, usize)> = Vec::new();
         let mut first_neg: Option<String> = None;
         for neg in &entry.negative_examples {
             let neg_norm = normalize_for_match(neg);
@@ -1077,10 +1155,14 @@ pub fn classify_text(store: &GlossaryStore, input: &str) -> ClassificationResult
             if neg_needle.is_empty() {
                 continue;
             }
-            let hits: Vec<(usize, usize)> = find_token_boundary_spans(pos_hay, &neg_needle)
-                .into_iter()
-                .filter(|(s, _)| !is_span_negated(pos_hay, *s))
-                .collect();
+            let mut hits: Vec<(usize, usize)> = Vec::new();
+            for (s, e) in find_token_boundary_spans(pos_hay, &neg_needle) {
+                if is_span_negated(pos_hay, s) {
+                    negated_trap_spans.push((s, e));
+                } else {
+                    hits.push((s, e));
+                }
+            }
             if !hits.is_empty() {
                 if first_neg.is_none() {
                     first_neg = Some(neg.clone());
@@ -1133,13 +1215,16 @@ pub fn classify_text(store: &GlossaryStore, input: &str) -> ClassificationResult
             ));
             continue;
         }
-        // Reject when every positive occurrence is directly qualified as an unsigned/cancelled/draft/forged item.
+        // Reject when every positive occurrence is directly negated or qualified as draft/fake/cancelled
+        // (unless part of a double-negated trap).
         if !pos_spans.is_empty()
-            && pos_spans
-                .iter()
-                .all(|(ps, pe)| is_span_draft_negated(pos_hay, *ps, *pe))
+            && pos_spans.iter().all(|(ps, pe)| {
+                let in_neg_trap = negated_trap_spans.iter().any(|(ns, ne)| *ns <= *ps && *pe <= *ne);
+                (is_span_negated(pos_hay, *ps) && !in_neg_trap)
+                    || is_span_draft_negated(pos_hay, *ps, *pe)
+            })
         {
-            rejected_negative_hits.push(format!("{}: draft_negation", entry.term));
+            rejected_negative_hits.push(format!("{}: negation_or_draft", entry.term));
             continue;
         }
         // Reject Hangul place/station nouns and Arabic homograph collocates (e.g. pearl necklace / decade).

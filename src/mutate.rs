@@ -435,6 +435,12 @@ fn run_cmd_with_timeout(cwd: &Path, cmd: &str, timeout_ms: u64) -> Result<Option
         .stdout(Stdio::null())
         .stderr(Stdio::null());
 
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+
     let mut child = match command.spawn() {
         Ok(c) => c,
         Err(e) if cfg!(windows) && e.kind() == std::io::ErrorKind::NotFound => {
@@ -456,12 +462,33 @@ fn run_cmd_with_timeout(cwd: &Path, cmd: &str, timeout_ms: u64) -> Result<Option
             return Ok(Some(status.success()));
         }
         if Instant::now() >= deadline {
-            let _ = child.kill();
+            kill_process_tree(&mut child);
             let _ = child.wait();
             return Ok(None);
         }
         std::thread::sleep(Duration::from_millis(15));
     }
+}
+
+fn kill_process_tree(child: &mut std::process::Child) {
+    let pid = child.id();
+    #[cfg(windows)]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(unix)]
+    {
+        let _ = Command::new("kill")
+            .args(["-9", &format!("-{pid}")])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
 }
 
 pub fn run_mutation_testing(project_root: &Path, opts: &MutationOptions) -> Result<MutationSummary> {

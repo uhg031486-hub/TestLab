@@ -4040,7 +4040,7 @@ pub fn eval_test_file_mock_flags(rel_low: &str, content: &str) -> (bool, bool, b
 
     let mock_re = MOCK_TEST_RE.get_or_init(|| {
         Regex::new(
-            r"\b(?:vi|jest)\.(?:mock|doMock|spyOn)\s*\(|\bvi\.hoisted\s*\(|global(?:This)?\.fetch\s*=|global(?:This)?\[\s*['\x22]fetch['\x22]\s*\]\s*=|\b[a-zA-Z_$][\w$]*\s*\[\s*['\x22]fetch['\x22]\s*\]\s*=|\bObject\.defineProperty\s*\(\s*(?:globalThis|global|window|self)\s*,\s*['\x22]fetch['\x22]|\bReflect\.(?:set|defineProperty|get)\s*\(\s*(?:globalThis|global|window|self)\s*,|new\s+Proxy\s*\(\s*(?:orig|fetch|realFetch|global(?:This)?\.fetch|Reflect\.get\s*\()|window\.fetch\s*=|\bmockResolvedValue\b|\bmockImplementation\b|\bstubGlobal\s*\(|\bunittest\.mock\b|\bpatch\.object\s*\(|\bmocker\.(?:patch|spy|stub)\b|@patch\b|\bMagicMock\b|\bAsyncMock\b|\bmonkeypatch\.setattr\b|\bgetattr\s*\(\s*monkeypatch\s*,\s*['\x22]setattr['\x22]|\bsetattr\s*\([^,]+,\s*['\x22](?:urlopen|get|post|put|delete|patch|request|send)['\x22]|\bresponses\.add\b|\brespx\.|\bfrom\s+respx\s+import\b|\bMockTransport\b|\bhttpx\.BaseTransport\b|\bhttptest\.New(?:TLS)?Server\s*\(|\bMockWebServer\b|\bMockEngine\b|\bmockk\s*[<(]|\bco?every\s*\{|\bMockito\.mock\b|\bmockito::(?:Server|mock)\b|\bwiremock\b|\bhttpmock\b|\bnock\s*\(|\bMockAgent\b|\bsetGlobalDispatcher\s*\(|\bsetup(?:Server|Worker)\s*\(|\b(?:http|rest)\.(?:get|post|put|patch|delete|all)\s*\(|\b(?:fetchImpl|mockFetch|fakeFetch|stubFetch)\b|\bfetch\s*:\s*(?:async\s*)?\(|\bvm\.(?:createContext|runInNewContext)\s*\(|\bgomock\.NewController\b|\bRoundTrip\s*\(|\bNewMock[A-Z]\w*|\bnew\s+Mock<|\bSubstitute\.For<|\bMockURLProtocol\b|#\[automock\]|\bMockServer::start\b",
+            r"\b(?:vi|jest)\.(?:mock|doMock|spyOn)\s*\(|\bvi\.hoisted\s*\(|global(?:This)?\.fetch\s*=|global(?:This)?\[\s*['\x22]fetch['\x22]\s*\]\s*=|\b[a-zA-Z_$][\w$]*\s*\[\s*['\x22]fetch['\x22]\s*\]\s*=|\bObject\.defineProperty\s*\(\s*(?:globalThis|global|window|self)\s*,\s*['\x22]fetch['\x22]|\bReflect\.(?:set|defineProperty|get)\s*\(\s*(?:globalThis|global|window|self)\s*,|new\s+Proxy\s*\(\s*(?:orig|fetch|realFetch|global(?:This)?\.fetch|Reflect\.get\s*\()|window\.fetch\s*=|\bmockResolvedValue\b|\bmockImplementation\b|\bstubGlobal\s*\(|\bunittest\.mock\b|\bpatch\.object\s*\(|\bmocker\.(?:patch|spy|stub)\b|@patch\b|\bMagicMock\b|\bAsyncMock\b|\bmonkeypatch\.setattr\b|\bgetattr\s*\(\s*monkeypatch\s*,\s*['\x22]setattr['\x22]|\bsetattr\s*\([^,]+,\s*['\x22](?:urlopen|get|post|put|delete|patch|request|send)['\x22]|\bresponses\.add\b|\brespx\.|\bfrom\s+respx\s+import\b|\bhttpx_mock\b|\bMockTransport\b|\bhttpx\.BaseTransport\b|\bhttptest\.New(?:TLS)?Server\s*\(|\bMockWebServer\b|\bMockEngine\b|\bmockk\s*[<(]|\bco?every\s*\{|\bMockito\.mock\b|\bmockito::(?:Server|mock)\b|\bwiremock\b|\bhttpmock\b|\bnock\s*\(|\bMockAgent\b|\bsetGlobalDispatcher\s*\(|\bsetup(?:Server|Worker)\s*\(|\b(?:http|rest)\.(?:get|post|put|patch|delete|all)\s*\(|\b(?:fetchImpl|mockFetch|fakeFetch|stubFetch)\b|\bfetch\s*:\s*(?:async\s*)?\(|\bvm\.(?:createContext|runInNewContext)\s*\(|\bgomock\.NewController\b|\bRoundTrip\s*\(|\bNewMock[A-Z]\w*|\bnew\s+Mock<|\bSubstitute\.For<|\bMockURLProtocol\b|#\[automock\]|\bMockServer::start\b",
         )
         .unwrap()
     });
@@ -4085,6 +4085,41 @@ pub fn eval_test_file_mock_flags(rel_low: &str, content: &str) -> (bool, bool, b
     let is_non_network_patch_target = |t: &str| -> bool {
         let low = t.to_lowercase();
         let segs: Vec<&str> = low.split('.').collect();
+        let is_obs_leaf = |s: &str| {
+            matches!(
+                s,
+                "logger"
+                    | "log"
+                    | "logging"
+                    | "metrics"
+                    | "tracer"
+                    | "telemetry"
+                    | "analytics"
+                    | "clock"
+                    | "timer"
+                    | "time"
+                    | "datetime"
+                    | "now"
+                    | "get_now"
+                    | "utcnow"
+                    | "today"
+                    | "sleep"
+                    | "monotonic"
+                    | "perf_counter"
+                    | "uuid"
+                    | "random"
+                    | "environ"
+                    | "getenv"
+                    | "print"
+                    | "stdout"
+                    | "stderr"
+            )
+        };
+        if let Some(last) = segs.last() {
+            if is_obs_leaf(last) {
+                return true;
+            }
+        }
         let has_net = segs.iter().any(|s| {
             matches!(
                 *s,
@@ -4094,37 +4129,51 @@ pub fn eval_test_file_mock_flags(rel_low: &str, content: &str) -> (bool, bool, b
         if has_net {
             return false;
         }
-        segs.iter().any(|s| {
-            matches!(
-                *s,
-                "logger"
-                    | "logging"
-                    | "time"
-                    | "datetime"
-                    | "environ"
-                    | "getenv"
-                    | "uuid"
-                    | "random"
-                    | "print"
-                    | "stdout"
-                    | "stderr"
-                    | "analytics"
-                    | "telemetry"
-                    | "metrics"
-            )
-        })
+        segs.iter().any(|s| is_obs_leaf(s))
     };
 
     let is_live_or_contract_path = ["e2e", "integration", "contract", "live"]
         .iter()
         .any(|k| rel_low.contains(k));
-    let is_msw_pt = content.contains("passthrough(")
+    static JS_REL_HELPER_MOCK_RE: OnceLock<Regex> = OnceLock::new();
+    let js_rel_helper_mock_re = JS_REL_HELPER_MOCK_RE.get_or_init(|| {
+        Regex::new(r#"\b(?:vi|jest)\.(?:mock|doMock)\s*\(\s*['\x22](\.{1,2}/[^'\x22]+)['\x22]"#).unwrap()
+    });
+    let is_msw_bypass_unmatched = {
+        let has_bypass = content.contains("onUnhandledRequest")
+            && (content.contains("'bypass'") || content.contains("\"bypass\""));
+        if has_bypass {
+            static MSW_HANDLER_URL_RE: OnceLock<Regex> = OnceLock::new();
+            static FETCH_URL_RE: OnceLock<Regex> = OnceLock::new();
+            let h_re = MSW_HANDLER_URL_RE.get_or_init(|| {
+                Regex::new(r#"\b(?:http|rest)\.(?:get|post|put|patch|delete|all)\s*\(\s*['\x22]([^'\x22]+)['\x22]"#).unwrap()
+            });
+            let f_re = FETCH_URL_RE.get_or_init(|| {
+                Regex::new(r#"\bfetch\s*\(\s*['\x22]([^'\x22]+)['\x22]"#).unwrap()
+            });
+            let h_paths: Vec<String> = h_re
+                .captures_iter(content)
+                .map(|c| c[1].to_string())
+                .collect();
+            let f_paths: Vec<String> = f_re
+                .captures_iter(content)
+                .map(|c| c[1].to_string())
+                .collect();
+            !h_paths.is_empty()
+                && !f_paths.is_empty()
+                && f_paths.iter().any(|fp| !h_paths.iter().any(|hp| hp == fp))
+        } else {
+            false
+        }
+    };
+    let is_msw_pt = (content.contains("passthrough(")
         && !content.contains("HttpResponse.")
         && !content.contains("Response.json")
         && !content.contains("new Response(")
         && !content.contains("ctx.json(")
         && !content.contains("ctx.text(")
-        && !content.contains("return res(");
+        && !content.contains("return res("))
+        || is_msw_bypass_unmatched;
     let go_only_obs_mock = if content.contains("NewMock") {
         let names: Vec<&str> = nm_re
             .captures_iter(content)
@@ -4132,10 +4181,14 @@ pub fn eval_test_file_mock_flags(rel_low: &str, content: &str) -> (bool, bool, b
             .collect();
         !names.is_empty()
             && names.iter().all(|n| {
-                matches!(
-                    *n,
-                    "Logger" | "Log" | "Clock" | "Timer" | "Metrics" | "Tracer" | "Analytics" | "Telemetry"
-                )
+                let nl = n.to_lowercase();
+                let is_net = ["http", "client", "transport", "api", "fetch", "net", "socket", "doer"]
+                    .iter()
+                    .any(|k| nl.contains(k));
+                let is_obs = ["logger", "log", "clock", "timer", "metrics", "tracer", "analytics", "telemetry"]
+                    .iter()
+                    .any(|k| nl.contains(k));
+                is_obs && !is_net
             })
     } else {
         false
@@ -4172,6 +4225,16 @@ pub fn eval_test_file_mock_flags(rel_low: &str, content: &str) -> (bool, bool, b
                 .any(|k| line.to_lowercase().contains(k))
         {
             return false;
+        }
+        if let Some(rcap) = js_rel_helper_mock_re.captures(line) {
+            let mod_low = rcap[1].to_lowercase();
+            let line_low = line.to_lowercase();
+            let touches_net = ["fetch", "axios", "http", "request", "client", "api", "socket", "transport"]
+                .iter()
+                .any(|k| mod_low.contains(k) || line_low.contains(k));
+            if !touches_net {
+                return false;
+            }
         }
         if cs_obs_mock_re.is_match(line)
             && !["httpmessagehandler", "httpclient", "fetch", "axios", "http", "request"]
