@@ -387,7 +387,7 @@ pub fn blake3_file(path: &Path) -> Result<String> {
     Ok(blake3_bytes(&bytes))
 }
 
-fn strip_windows_verbatim(path: &Path) -> PathBuf {
+pub(crate) fn strip_windows_verbatim(path: &Path) -> PathBuf {
     let s = path.to_string_lossy();
     if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
         PathBuf::from(format!(r"\\{rest}"))
@@ -415,7 +415,7 @@ fn lexical_normalize(path: &Path) -> PathBuf {
     out
 }
 
-fn resolve_canonicalish(path: &Path) -> PathBuf {
+pub(crate) fn resolve_canonicalish(path: &Path) -> PathBuf {
     let lex = lexical_normalize(path);
     let mut cur = lex.as_path();
     let mut tail = Vec::new();

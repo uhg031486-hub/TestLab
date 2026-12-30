@@ -668,6 +668,12 @@ pub fn generate_corpus_jsonl(
     let out_path = lab_root(project_root)
         .join(crate::models::CORPUS_DIR)
         .join(&final_name);
+    if !crate::storage::is_path_inside_root(project_root, &out_path) {
+        bail!(
+            "PATH_OUTSIDE_ROOT: corpus output '{}' escapes project root",
+            out_path.display()
+        );
+    }
 
     let ctx = VariantContext::load(project_root, domain_or_target);
     let mut writer = open_corpus_writer(&out_path)?;
@@ -719,30 +725,56 @@ pub fn generate_corpus_jsonl(
     })
 }
 
-fn resolve_corpus_path(project_root: &Path, rel_or_name: &str) -> PathBuf {
+fn resolve_corpus_path(project_root: &Path, rel_or_name: &str) -> Result<PathBuf> {
     let p = Path::new(rel_or_name);
-    if p.is_absolute() && p.is_file() {
-        return p.to_path_buf();
+    if p.is_absolute() {
+        if !crate::storage::is_path_inside_root(project_root, p) {
+            bail!(
+                "PATH_OUTSIDE_ROOT: corpus path '{}' escapes project root",
+                rel_or_name
+            );
+        }
+        if p.is_file() {
+            return Ok(p.to_path_buf());
+        }
     }
     let proj_rel = project_root.join(p);
+    if !crate::storage::is_path_inside_root(project_root, &proj_rel) {
+        bail!(
+            "PATH_OUTSIDE_ROOT: corpus path '{}' escapes project root",
+            rel_or_name
+        );
+    }
     if proj_rel.is_file() {
-        return proj_rel;
+        return Ok(proj_rel);
     }
     let in_corpus = lab_root(project_root)
         .join(crate::models::CORPUS_DIR)
         .join(p);
+    if !crate::storage::is_path_inside_root(project_root, &in_corpus) {
+        bail!(
+            "PATH_OUTSIDE_ROOT: corpus path '{}' escapes project root",
+            rel_or_name
+        );
+    }
     if in_corpus.is_file() {
-        return in_corpus;
+        return Ok(in_corpus);
     }
     if !rel_or_name.ends_with(".jsonl") {
         let with_ext = lab_root(project_root)
             .join(crate::models::CORPUS_DIR)
             .join(format!("{rel_or_name}.jsonl"));
+        if !crate::storage::is_path_inside_root(project_root, &with_ext) {
+            bail!(
+                "PATH_OUTSIDE_ROOT: corpus path '{}' escapes project root",
+                rel_or_name
+            );
+        }
         if with_ext.is_file() {
-            return with_ext;
+            return Ok(with_ext);
         }
     }
-    proj_rel
+    Ok(proj_rel)
 }
 
 fn extract_text_for_classify(val: &Value, out: &mut String) {
@@ -875,7 +907,7 @@ pub fn fuzz_corpus_stream(
     command_opt: Option<&str>,
 ) -> Result<StressSummary> {
     let start = Instant::now();
-    let corpus_path = resolve_corpus_path(project_root, corpus_rel_path);
+    let corpus_path = resolve_corpus_path(project_root, corpus_rel_path)?;
     if !corpus_path.is_file() {
         bail!("Corpus file not found: {}", corpus_path.display());
     }
@@ -1067,7 +1099,7 @@ pub fn fuzz_corpus_stream(
 }
 
 pub fn inspect_corpus_jsonl(project_root: &Path, corpus_rel_path: &str) -> Result<CorpusInspectSummary> {
-    let corpus_path = resolve_corpus_path(project_root, corpus_rel_path);
+    let corpus_path = resolve_corpus_path(project_root, corpus_rel_path)?;
     if !corpus_path.is_file() {
         bail!("Corpus file not found: {}", corpus_path.display());
     }

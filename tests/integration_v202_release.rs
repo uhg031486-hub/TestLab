@@ -8,7 +8,7 @@ use testlab::scanner::{scan_content_anti_cheat_tiered, scan_inline_rust_tests_co
 use testlab::security::find_secret_matches_in_text;
 
 fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("testlab_v201_{name}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("testlab_v202_{name}_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
@@ -219,6 +219,29 @@ fn glossary_arabic_tashkeel_kashida_and_multilingual_draft_negations() {
 }
 
 #[test]
-fn version_is_201() {
-    assert_eq!(env!("CARGO_PKG_VERSION"), "2.0.1");
+fn version_is_202_and_all_manifests_match() {
+    let expected = "2.0.2";
+    assert_eq!(env!("CARGO_PKG_VERSION"), expected);
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for rel in [
+        "plugin/plugin.json",
+        ".antigravity-plugin/plugin.json",
+        ".claude-plugin/plugin.json",
+        ".codex-plugin/plugin.json",
+        ".cursor-plugin/plugin.json",
+        "gemini-extension.json",
+    ] {
+        let raw = fs::read_to_string(root.join(rel)).unwrap();
+        let val: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(val["version"].as_str(), Some(expected), "version mismatch in {rel}");
+    }
+
+    let mp_raw = fs::read_to_string(root.join(".claude-plugin/marketplace.json")).unwrap();
+    let mp: Value = serde_json::from_str(&mp_raw).unwrap();
+    assert_eq!(
+        mp["plugins"][0]["version"].as_str(),
+        Some(expected),
+        "version mismatch in .claude-plugin/marketplace.json"
+    );
 }

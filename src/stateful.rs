@@ -583,6 +583,12 @@ pub fn verify_machine(
         let shrunk_len = shrunk.len();
         let repro_rel = format!(".testlab/corpus/stateful_{}_repro.jsonl", safe_id_slug(&spec.id));
         let repro_abs = project_root.join(&repro_rel);
+        if !crate::storage::is_path_inside_root(project_root, &repro_abs) {
+            bail!(
+                "PATH_OUTSIDE_ROOT: stateful repro path '{}' escapes project root",
+                repro_abs.display()
+            );
+        }
         let mut writer = open_corpus_writer(&repro_abs)?;
         let line = json!({
             "machine_id": spec.id,

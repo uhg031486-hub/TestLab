@@ -78,10 +78,11 @@ pub fn redact_sensitive(input: &str) -> String {
                 .unwrap()
         })
         .replace_all(&s2, "<REDACTED_TOKEN>");
-    RE_BEARER
+    let s4 = RE_BEARER
         .get_or_init(|| Regex::new(r"(?i)Bearer\s+[A-Za-z0-9._\-]{12,}").unwrap())
         .replace_all(&s3, "Bearer <REDACTED>")
-        .into_owned()
+        .into_owned();
+    crate::security::redact_secrets_in_snippet(&s4)
 }
 
 fn next_id(prefix: &str) -> String {
@@ -141,7 +142,7 @@ pub fn report_finding(
         id: next_id("hf"),
         ts: Utc::now().to_rfc3339(),
         from_project: redact_sensitive(from_project.trim()),
-        target_project: target_project.trim().to_string(),
+        target_project: redact_sensitive(target_project.trim()),
         severity: if severity.trim().is_empty() {
             "med".to_string()
         } else {
@@ -228,17 +229,17 @@ pub fn publish_lesson(
         domain: if domain.trim().is_empty() {
             "*".to_string()
         } else {
-            domain.trim().to_string()
+            redact_sensitive(domain.trim())
         },
         stack: if stack.trim().is_empty() {
             "*".to_string()
         } else {
-            stack.trim().to_string()
+            redact_sensitive(stack.trim())
         },
         kind: if kind.trim().is_empty() {
             "optimization".to_string()
         } else {
-            kind.trim().to_string()
+            redact_sensitive(kind.trim())
         },
         title: redact_sensitive(title.trim()),
         technique: redact_sensitive(technique.trim()),
@@ -316,6 +317,57 @@ pub fn sync_hub(
     let local_lessons = load_jsonl::<HubLesson>(&hub_dir.join(LESSONS_FILE));
 
     if let Some(rdir) = remote_dir {
+        if rdir
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+            || rdir.parent().is_none()
+        {
+            bail!(
+                "HUB_REMOTE_DIR_UNSAFE: remote_dir must not contain '..' or be a filesystem root ({})",
+                rdir.display()
+            );
+        }
+        let canon = crate::storage::resolve_canonicalish(rdir);
+        let rlow = canon
+            .to_string_lossy()
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_lowercase();
+        let blocked_exact = [
+            "/etc",
+            "/usr",
+            "/bin",
+            "/sbin",
+            "/proc",
+            "/sys",
+            "/boot",
+            "c:/windows",
+            "c:/program files",
+            "c:/program files (x86)",
+        ];
+        let blocked_pfx = [
+            "/etc/",
+            "/usr/",
+            "/bin/",
+            "/sbin/",
+            "/proc/",
+            "/sys/",
+            "/boot/",
+            "c:/windows/",
+            "c:/program files/",
+            "c:/program files (x86)/",
+        ];
+        if blocked_exact.iter().any(|b| rlow == *b)
+            || blocked_pfx.iter().any(|p| rlow.starts_with(p))
+            || rlow == ".testlab"
+            || rlow.ends_with("/.testlab")
+            || rlow.contains("/.testlab/")
+        {
+            bail!(
+                "HUB_REMOTE_DIR_UNSAFE: remote_dir targets a protected system or .testlab directory ({})",
+                rdir.display()
+            );
+        }
         fs::create_dir_all(hub_dir)?;
         fs::create_dir_all(rdir)?;
         let remote_findings = load_jsonl::<HubFinding>(&rdir.join(INBOX_FILE));
@@ -335,11 +387,37 @@ pub fn sync_hub(
     }
 
     if let Some(url) = sync_url.map(str::trim).filter(|s| !s.is_empty()) {
+        if !url.to_ascii_lowercase().starts_with("https://")
+            || crate::redteam::is_internal_or_metadata_url(url)
+        {
+            let sanitized = {
+                let no_frag = url.split('#').next().unwrap_or(url);
+                let no_query = no_frag.split('?').next().unwrap_or(no_frag);
+                if let Some((scheme, rest)) = no_query.split_once("://") {
+                    let host_and_path = if let Some((auth, path_part)) = rest.split_once('/') {
+                        let host = auth.rsplit('@').next().unwrap_or(auth);
+                        format!("{host}/{path_part}")
+                    } else {
+                        rest.rsplit('@').next().unwrap_or(rest).to_string()
+                    };
+                    format!("{scheme}://{host_and_path}")
+                } else {
+                    no_query.to_string()
+                }
+            };
+            bail!(
+                "HUB_SYNC_URL_UNSAFE: sync_url must use https:// and must not target loopback, private, or metadata hosts ({sanitized})"
+            );
+        }
         let payload = json!({
             "findings": local_findings,
             "lessons": local_lessons
         });
-        let mut req = ureq::post(url).timeout(std::time::Duration::from_secs(15));
+        let agent = ureq::AgentBuilder::new()
+            .timeout(std::time::Duration::from_secs(15))
+            .redirects(0)
+            .build();
+        let mut req = agent.post(url);
         if let Some(tok) = token.map(str::trim).filter(|s| !s.is_empty()) {
             req = req.set("Authorization", &format!("Bearer {tok}"));
         }

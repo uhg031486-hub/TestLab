@@ -623,7 +623,7 @@ fn find_token_boundary_spans(haystack: &str, needle: &str) -> Vec<(usize, usize)
     spans
 }
 
-fn is_span_draft_negated(haystack_folded: &str, start: usize) -> bool {
+fn is_span_draft_negated(haystack_folded: &str, start: usize, end: usize) -> bool {
     let prefix = haystack_folded[..start].trim_end();
     const DRAFT_CUES: &[&str] = &[
         // Spanish
@@ -636,6 +636,11 @@ fn is_span_draft_negated(haystack_folded: &str, start: usize) -> bool {
         "cancelada",
         "anulado",
         "anulada",
+        // French
+        "projet de",
+        "brouillon de",
+        "projet",
+        "brouillon",
         // Russian
         "неподписанный черновик",
         "не подписан",
@@ -661,6 +666,115 @@ fn is_span_draft_negated(haystack_folded: &str, start: usize) -> bool {
             {
                 return !is_span_negated(prefix, rest.len());
             }
+        }
+    }
+    // Check short suffix invalidity/draft/forged qualifiers right after the matched term.
+    let suffix = haystack_folded.get(end..).unwrap_or("").trim_start();
+    const DRAFT_SUFFIX_CUES: &[&str] = &[
+        // French
+        "fictif",
+        "fictive",
+        "annulé",
+        "annule",
+        "annulée",
+        "annulee",
+        "sans valeur",
+        "non signé",
+        "non signe",
+        // Arabic
+        "مزور",
+        "مزورة",
+        "غير ملزم",
+        "غير ملزمة",
+        "باطل",
+        "باطلة",
+        "ملغى",
+        "ملغي",
+        "وهمي",
+        "وهمية",
+        // Spanish / Russian / English
+        "ficticio",
+        "anulado",
+        "cancelado",
+        "недействительный",
+        "фиктивный",
+        "forged",
+        "fictitious",
+        "non-binding",
+    ];
+    for cue in DRAFT_SUFFIX_CUES {
+        if let Some(rest) = suffix.strip_prefix(cue) {
+            if rest.is_empty()
+                || rest
+                    .chars()
+                    .next()
+                    .map(|c| !c.is_alphanumeric())
+                    .unwrap_or(true)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_contextual_homograph_or_place_fp(
+    haystack_folded: &str,
+    start: usize,
+    end: usize,
+    term_folded: &str,
+) -> bool {
+    let _ = start;
+    if term_folded.is_empty() {
+        return false;
+    }
+    let after = haystack_folded.get(end..).unwrap_or("");
+    let is_hangul = term_folded
+        .chars()
+        .all(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c));
+    if is_hangul {
+        const KO_ATTACHED_SFX: &[&str] = &[
+            "역", "시장", "동", "시", "군", "구", "로", "길", "터미널",
+        ];
+        if KO_ATTACHED_SFX.iter().any(|s| after.starts_with(s)) {
+            return true;
+        }
+        let after_ws = after.trim_start();
+        const KO_SPACE_SFX: &[&str] = &[
+            "중앙시장",
+            "시장",
+            "역",
+            "출구",
+            "터미널",
+            "공원",
+            "아파트",
+            "초등학교",
+            "중학교",
+            "고등학교",
+        ];
+        if KO_SPACE_SFX.iter().any(|s| after_ws.starts_with(s)) {
+            return true;
+        }
+    }
+    if term_folded == "عقد" {
+        let win: String = after.trim_start().chars().take(24).collect();
+        const AR_COLLOCATES: &[&str] = &[
+            "لؤلؤ",
+            "ذهب",
+            "فضة",
+            "ماس",
+            "الماس",
+            "خرز",
+            "مرجان",
+            "كامل من",
+            "من الزمن",
+            "من الزمان",
+            "من الغياب",
+            "من السنين",
+            "من السنوات",
+        ];
+        if AR_COLLOCATES.iter().any(|c| win.contains(c)) {
+            return true;
         }
     }
     false
@@ -1019,11 +1133,28 @@ pub fn classify_text(store: &GlossaryStore, input: &str) -> ClassificationResult
             ));
             continue;
         }
-        // Reject when every positive occurrence is directly qualified as an unsigned/cancelled/draft item.
+        // Reject when every positive occurrence is directly qualified as an unsigned/cancelled/draft/forged item.
         if !pos_spans.is_empty()
-            && pos_spans.iter().all(|(ps, _)| is_span_draft_negated(pos_hay, *ps))
+            && pos_spans
+                .iter()
+                .all(|(ps, pe)| is_span_draft_negated(pos_hay, *ps, *pe))
         {
             rejected_negative_hits.push(format!("{}: draft_negation", entry.term));
+            continue;
+        }
+        // Reject Hangul place/station nouns and Arabic homograph collocates (e.g. pearl necklace / decade).
+        let term_cmp = normalize_for_match(&matched_as);
+        let term_key = if mode == 0 {
+            term_cmp.normalized.as_str()
+        } else {
+            term_cmp.ascii_folded.as_str()
+        };
+        if !pos_spans.is_empty()
+            && pos_spans
+                .iter()
+                .all(|(ps, pe)| is_contextual_homograph_or_place_fp(pos_hay, *ps, *pe, term_key))
+        {
+            rejected_negative_hits.push(format!("{}: homograph_or_place", entry.term));
             continue;
         }
 

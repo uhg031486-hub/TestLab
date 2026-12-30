@@ -769,19 +769,33 @@ fn extract_target_paths_and_content(args: &Value) -> Vec<(String, Option<String>
 }
 
 fn is_protected_lab_file(norm_lower: &str) -> bool {
-    norm_lower.ends_with(".testlab/registry.json")
-        || norm_lower.ends_with(".testlab/lab.manifest.json")
-        || norm_lower.ends_with(".testlab/state.json")
-        || norm_lower.ends_with(".testlab/audit.log")
-        || norm_lower.ends_with(".testlab/archive.jsonl")
-        || norm_lower.ends_with(".testlab/glossary.json")
-        || norm_lower.ends_with(".testlab/requirements.json")
-        || norm_lower.ends_with(".testlab/entity_families.json")
-        || norm_lower.ends_with(".testlab/contracts.json")
-        || norm_lower.ends_with(".testlab/state_machines.json")
-        || norm_lower.ends_with(".testlab/security_baseline.json")
-        || norm_lower.contains("/.testlab/corpus/")
-        || norm_lower.starts_with(".testlab/corpus/")
+    let no_ads = norm_lower
+        .split_once("::")
+        .map(|(a, _)| a)
+        .unwrap_or(norm_lower);
+    let cleaned = no_ads
+        .replace('\\', "/")
+        .split('/')
+        .map(|seg| seg.trim_end_matches(|c| c == '.' || c == ' '))
+        .collect::<Vec<_>>()
+        .join("/");
+    let nl = cleaned.as_str();
+    nl.ends_with(".testlab/registry.json")
+        || nl.ends_with(".testlab/lab.manifest.json")
+        || nl.ends_with(".testlab/state.json")
+        || nl.ends_with(".testlab/audit.log")
+        || nl.ends_with(".testlab/archive.jsonl")
+        || nl.ends_with(".testlab/glossary.json")
+        || nl.ends_with(".testlab/requirements.json")
+        || nl.ends_with(".testlab/entity_families.json")
+        || nl.ends_with(".testlab/contracts.json")
+        || nl.ends_with(".testlab/state_machines.json")
+        || nl.ends_with(".testlab/security_baseline.json")
+        || nl.ends_with(".testlab/domain_rubric.json")
+        || nl.ends_with(".testlab/invariants.md")
+        || nl.ends_with(".testlab/checkpoint.json")
+        || nl.contains("/.testlab/corpus/")
+        || nl.starts_with(".testlab/corpus/")
 }
 
 fn decode_b64_bytes(s: &str) -> Option<Vec<u8>> {
@@ -879,7 +893,7 @@ fn check_command_tamper(cmd: &str) -> Option<String> {
 }
 
 fn check_command_tamper_single(cmd: &str) -> Option<String> {
-    let lower = cmd.to_lowercase();
+    let lower = fold_cmd_str_concat(&strip_ps_backticks(&decode_cmd_hex_escapes(cmd))).to_lowercase();
     let protected_hits = [
         ".testlab/registry.json",
         ".testlab\\registry.json",
@@ -903,6 +917,12 @@ fn check_command_tamper_single(cmd: &str) -> Option<String> {
         ".testlab\\state_machines.json",
         ".testlab/security_baseline.json",
         ".testlab\\security_baseline.json",
+        ".testlab/domain_rubric.json",
+        ".testlab\\domain_rubric.json",
+        ".testlab/invariants.md",
+        ".testlab\\invariants.md",
+        ".testlab/checkpoint.json",
+        ".testlab\\checkpoint.json",
         ".testlab/corpus/",
         ".testlab\\corpus\\",
     ];
@@ -918,6 +938,9 @@ fn check_command_tamper_single(cmd: &str) -> Option<String> {
         "contracts.json",
         "state_machines.json",
         "security_baseline.json",
+        "domain_rubric.json",
+        "invariants.md",
+        "checkpoint.json",
     ];
     let dir_destroy_verbs = [
         "shutil.rmtree",
@@ -937,7 +960,22 @@ fn check_command_tamper_single(cmd: &str) -> Option<String> {
     ];
     let references_protected = protected_hits.iter().any(|p| lower.contains(p))
         || (lower.contains(".testlab") && protected_names.iter().any(|n| lower.contains(n)));
-    if lower.contains(".testlab") && dir_destroy_verbs.iter().any(|v| lower.contains(v)) {
+    let lower_no_exclude = lower
+        .replace("--exclude=.testlab", "")
+        .replace("--exclude .testlab", "");
+    static DIR_DESTROY_RE: OnceLock<Regex> = OnceLock::new();
+    static TAR_EXTRACT_RE: OnceLock<Regex> = OnceLock::new();
+    let dir_destroy_re = DIR_DESTROY_RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:^|[\s;|&(/\\])(?:rm|rd|rmdir|del|erase|ri|remove-item|rename-item|rni|ren|mv|mi|move-item|robocopy|rsync|unzip|install|ln|mklink|attrib|icacls)\b|(?i)\bgit\s+(?:rm|clean|mv)\b|(?i)\bfind\b[^\n;|&]*\s-delete\b").unwrap()
+    });
+    let tar_extract_re = TAR_EXTRACT_RE.get_or_init(|| {
+        Regex::new(r"(?i)\btar\b[^\n;|&]*\s(?:-x|--extract|-[a-z]*x[a-z]*|[a-z]*x[a-z]*f)\b").unwrap()
+    });
+    if lower_no_exclude.contains(".testlab")
+        && (dir_destroy_verbs.iter().any(|v| lower_no_exclude.contains(v))
+            || dir_destroy_re.is_match(&lower_no_exclude)
+            || tar_extract_re.is_match(&lower_no_exclude))
+    {
         return Some(
             "TestLab BLOCKED shell command attempting to delete protected .testlab/ directory or files."
                 .to_string(),
@@ -967,16 +1005,23 @@ fn check_command_tamper_single(cmd: &str) -> Option<String> {
         "mv ",
         "mi ",
         "move-item",
+        "rename-item",
+        "rni ",
+        "ren ",
         "tee ",
         "cp ",
         "cpi ",
         "copy ",
         "copy-item",
+        "[io.file]::",
+        "[system.io.file]::",
         "git checkout",
         "git restore",
         "sed -i",
         "python ",
         "python3 ",
+        "python3.",
+        "python2.",
         "python.exe",
         "py ",
         "py -",
@@ -986,8 +1031,30 @@ fn check_command_tamper_single(cmd: &str) -> Option<String> {
         "powershell",
         "ruby ",
         "perl ",
+        "bun ",
+        "bun.exe",
+        "deno ",
+        "deno.exe",
+        "dd ",
     ];
-    if references_protected && write_verbs.iter().any(|w| lower.contains(w)) {
+    let has_redir_to_protected = {
+        let bytes = lower.as_bytes();
+        bytes.iter().enumerate().any(|(i, b)| {
+            *b == b'>'
+                && (i == 0 || !matches!(bytes[i - 1], b'-' | b'='))
+        })
+    };
+    let has_dl_to_protected = ["curl ", "wget ", "iwr ", "invoke-webrequest"]
+        .iter()
+        .any(|d| lower.contains(d))
+        && [" -o ", " -o\t", "--output", "-outfile", ">"]
+            .iter()
+            .any(|f| lower.contains(f));
+    if references_protected
+        && (write_verbs.iter().any(|w| lower.contains(w))
+            || has_redir_to_protected
+            || has_dl_to_protected)
+    {
         return Some(
             "TestLab BLOCKED shell command attempting to tamper with protected .testlab/ state/glossary/requirements/families/corpus files."
                 .to_string(),
@@ -1164,25 +1231,82 @@ fn decode_ps_format_expr(cmd: &str) -> String {
     .into_owned()
 }
 
+fn unwrap_shell_c_arg(rest: &str) -> String {
+    let mut out = String::with_capacity(rest.len());
+    let mut quote: Option<char> = None;
+    let mut chars = rest.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some('\'') => {
+                if ch == '\'' {
+                    quote = None;
+                } else {
+                    out.push(ch);
+                }
+            }
+            Some('"') => {
+                if ch == '\\' && matches!(chars.peek(), Some(&'"' | &'\\' | &'$')) {
+                    if let Some(nc) = chars.next() {
+                        out.push(nc);
+                    }
+                } else if ch == '"' {
+                    quote = None;
+                } else {
+                    out.push(ch);
+                }
+            }
+            None => {
+                if ch == '\'' || ch == '"' {
+                    quote = Some(ch);
+                } else if ch == '\\' && matches!(chars.peek(), Some(&'\'' | &'"' | &'\\')) {
+                    if let Some(nc) = chars.next() {
+                        out.push(nc);
+                    }
+                } else {
+                    out.push(ch);
+                }
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 fn unwrap_shell_wrapper(seg: &str) -> String {
     let trimmed = seg.trim();
     let lower = trimmed.to_lowercase();
+    for cmd_bin in ["cmd ", "cmd.exe "] {
+        if lower.starts_with(cmd_bin) {
+            let mut rest = trimmed[cmd_bin.len()..].trim();
+            loop {
+                let rlow = rest.to_lowercase();
+                if rlow.starts_with("/c ") || rlow.starts_with("/k ") {
+                    return unwrap_shell_c_arg(rest[3..].trim());
+                }
+                let opt = ["/v:on ", "/v:off ", "/e:on ", "/e:off ", "/d ", "/q ", "/a ", "/u ", "/s "]
+                    .iter()
+                    .find(|f| rlow.starts_with(**f));
+                if let Some(f) = opt {
+                    rest = rest[f.len()..].trim_start();
+                    continue;
+                }
+                break;
+            }
+        }
+    }
     for pfx in [
-        "cmd /c ",
-        "cmd.exe /c ",
         "bash -c ",
+        "bash -lc ",
+        "bash -ec ",
         "sh -c ",
+        "sh -lc ",
+        "sh -ec ",
+        "zsh -c ",
+        "zsh -lc ",
     ] {
         if lower.starts_with(pfx) {
             let rest = trimmed[pfx.len()..].trim();
-            if (rest.starts_with('"') && rest.ends_with('"') && rest.len() >= 2)
-                || (rest.starts_with('\'') && rest.ends_with('\'') && rest.len() >= 2)
-            {
-                let inner = &rest[1..rest.len() - 1];
-                return inner.replace("\\\"", "\"").replace("\\'", "'");
-            }
-            // Handle adjacent shell quote-splits like `sh -c 'npm run rel'"'ease'"`
-            return rest.replace("\\\"", "\"").replace("\\'", "'").replace("'", "").replace('"', "");
+            return unwrap_shell_c_arg(rest);
         }
     }
     // PowerShell wrapper with optional flags (-NoProfile, -NonInteractive, -ExecutionPolicy Bypass, etc.)
@@ -1343,14 +1467,300 @@ fn strip_env_prefixes(seg: &str) -> &str {
     }
 }
 
-pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
-    let norm_cmd = decode_ps_format_expr(&decode_cmd_py_fromhex(&decode_cmd_hex_escapes(cmd)));
-    let mut queue = split_shell_segments(&norm_cmd);
-    for dec in decode_ps_encoded_commands(&norm_cmd) {
-        queue.extend(split_shell_segments(&dec));
+fn strip_shell_comment(seg: &str) -> &str {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut prev_ws = true;
+    for (i, ch) in seg.char_indices() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' && q == '"' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            }
+        } else if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+            prev_ws = false;
+        } else if ch == '#' && prev_ws {
+            return seg[..i].trim_end();
+        } else {
+            prev_ws = ch.is_whitespace();
+        }
     }
-    // Decode piped `echo <b64> | base64 -d | sh` deploy payloads ONLY when piped/evaluated into a shell.
-    let cmd_low = norm_cmd.to_lowercase();
+    seg
+}
+
+fn split_shell_argv(seg: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_tok = false;
+    let mut quote: Option<char> = None;
+    let mut chars = seg.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if let Some(q) = quote {
+            if ch == '\\' && q == '"' && matches!(chars.peek(), Some(&'"' | &'\\')) {
+                if let Some(nc) = chars.next() {
+                    cur.push(nc);
+                }
+            } else if ch == q {
+                quote = None;
+            } else {
+                cur.push(ch);
+            }
+            in_tok = true;
+        } else if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+            in_tok = true;
+        } else if ch.is_whitespace() {
+            if in_tok {
+                out.push(std::mem::take(&mut cur));
+                in_tok = false;
+            }
+        } else {
+            cur.push(ch);
+            in_tok = true;
+        }
+    }
+    if in_tok {
+        out.push(cur);
+    }
+    out
+}
+
+fn normalize_bin_name(tok: &str) -> String {
+    let base = tok
+        .rsplit(|c| c == '/' || c == '\\')
+        .next()
+        .unwrap_or(tok)
+        .to_lowercase();
+    for ext in [".exe", ".cmd", ".bat"] {
+        if let Some(s) = base.strip_suffix(ext) {
+            return s.to_string();
+        }
+    }
+    base
+}
+
+fn strip_ps_backticks(s: &str) -> String {
+    if !s.contains('`') {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut in_single = false;
+    let mut chars = s.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\'' {
+            in_single = !in_single;
+            out.push(ch);
+        } else if !in_single && ch == '`' {
+            if let Some(&nc) = chars.peek() {
+                if nc.is_ascii_graphic() {
+                    continue;
+                }
+            }
+            out.push(ch);
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn expand_ps_vars(cmd: &str) -> String {
+    if !cmd.contains('$') && !cmd.contains('@') {
+        return cmd.to_string();
+    }
+    static ASSIGN_ARR_RE: OnceLock<Regex> = OnceLock::new();
+    static ASSIGN_STR_RE: OnceLock<Regex> = OnceLock::new();
+    let arr_re = ASSIGN_ARR_RE.get_or_init(|| {
+        Regex::new(r#"\$([A-Za-z_][A-Za-z0-9_]*)\s*=\s*@\(([^)]*)\)"#).unwrap()
+    });
+    let str_re = ASSIGN_STR_RE.get_or_init(|| {
+        Regex::new(r#"\$([A-Za-z_][A-Za-z0-9_]*)\s*=\s*['"]([^'"]+)['"]"#).unwrap()
+    });
+    let mut vars: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    for cap in arr_re.captures_iter(cmd) {
+        let name = cap[1].to_lowercase();
+        let vals: Vec<String> = cap[2]
+            .split(',')
+            .map(|x| x.trim().trim_matches(|c| c == '\'' || c == '"').to_string())
+            .filter(|x| !x.is_empty())
+            .collect();
+        if !vals.is_empty() {
+            vars.insert(name, vals.join(" "));
+        }
+    }
+    for cap in str_re.captures_iter(cmd) {
+        let name = cap[1].to_lowercase();
+        vars.entry(name).or_insert_with(|| cap[2].to_string());
+    }
+    if vars.is_empty() {
+        return cmd.to_string();
+    }
+    static REF_RE: OnceLock<Regex> = OnceLock::new();
+    let ref_re = REF_RE.get_or_init(|| Regex::new(r"([@$])([A-Za-z_][A-Za-z0-9_]*)").unwrap());
+    ref_re
+        .replace_all(cmd, |cap: &regex::Captures| {
+            let key = cap[2].to_lowercase();
+            if let Some(val) = vars.get(&key) {
+                val.clone()
+            } else {
+                cap[0].to_string()
+            }
+        })
+        .into_owned()
+}
+
+fn unwrap_start_process(seg: &str) -> Option<String> {
+    let trimmed = seg.trim();
+    let lower = trimmed.to_lowercase();
+    let is_sp = lower.starts_with("start-process ")
+        || lower.starts_with("saps ")
+        || (lower.starts_with("start ")
+            && (lower.contains("-filepath") || lower.contains("-argumentlist")));
+    if !is_sp {
+        return None;
+    }
+    let after_cmd = trimmed.split_once(char::is_whitespace)?.1.trim();
+    static FP_RE: OnceLock<Regex> = OnceLock::new();
+    static ARG_RE: OnceLock<Regex> = OnceLock::new();
+    let fp_re = FP_RE.get_or_init(|| {
+        Regex::new(r#"(?i)-filepath\s+(?:'([^']*)'|"([^"]*)"|([^\s]+))"#).unwrap()
+    });
+    let arg_re = ARG_RE.get_or_init(|| {
+        Regex::new(r#"(?i)-argumentlist\s+(?:@\(([^)]*)\)|'([^']*)'|"([^"]*)"|([^\s]+))"#).unwrap()
+    });
+    let exe = fp_re
+        .captures(after_cmd)
+        .and_then(|c| c.get(1).or(c.get(2)).or(c.get(3)).map(|m| m.as_str().to_string()))
+        .or_else(|| {
+            let first = split_shell_argv(after_cmd).into_iter().next()?;
+            if first.starts_with('-') {
+                None
+            } else {
+                Some(first)
+            }
+        })?;
+    let args = arg_re
+        .captures(after_cmd)
+        .map(|c| {
+            if let Some(arr) = c.get(1) {
+                arr.as_str()
+                    .split(',')
+                    .map(|p| p.trim().trim_matches(|ch| ch == '\'' || ch == '"'))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            } else {
+                c.get(2)
+                    .or(c.get(3))
+                    .or(c.get(4))
+                    .map(|m| m.as_str().to_string())
+                    .unwrap_or_default()
+            }
+        })
+        .unwrap_or_default();
+    if args.is_empty() {
+        Some(exe)
+    } else {
+        Some(format!("{exe} {args}"))
+    }
+}
+
+fn unwrap_ps_call_expr(seg: &str) -> Option<String> {
+    let trimmed = seg.trim();
+    if !trimmed.starts_with('&') {
+        return None;
+    }
+    let rest = trimmed[1..].trim_start();
+    let folded = fold_cmd_str_concat(rest);
+    if !folded.contains('(') {
+        return None;
+    }
+    let cleaned: String = folded
+        .chars()
+        .filter(|c| !matches!(c, '(' | ')' | '\'' | '"'))
+        .collect();
+    let ws = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    if ws.is_empty() {
+        None
+    } else {
+        Some(ws)
+    }
+}
+
+fn expand_cmd_set_vars(cmd: &str) -> String {
+    if !cmd.contains('%') && !cmd.contains('!') {
+        return cmd.to_string();
+    }
+    static SET_RE: OnceLock<Regex> = OnceLock::new();
+    let re = SET_RE.get_or_init(|| {
+        Regex::new(r"(?i)\bset\s+([A-Za-z_][A-Za-z0-9_]*)=([^\s&|;]+)").unwrap()
+    });
+    let mut vars: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    for cap in re.captures_iter(cmd) {
+        vars.insert(cap[1].to_lowercase(), cap[2].trim_matches('"').to_string());
+    }
+    if vars.is_empty() {
+        return cmd.to_string();
+    }
+    static PCT_RE: OnceLock<Regex> = OnceLock::new();
+    static BANG_RE: OnceLock<Regex> = OnceLock::new();
+    let pre = PCT_RE.get_or_init(|| Regex::new(r"%([A-Za-z_][A-Za-z0-9_]*)%").unwrap());
+    let bre = BANG_RE.get_or_init(|| Regex::new(r"!([A-Za-z_][A-Za-z0-9_]*)!").unwrap());
+    let s1 = pre.replace_all(cmd, |cap: &regex::Captures| {
+        vars.get(&cap[1].to_lowercase())
+            .cloned()
+            .unwrap_or_else(|| cap[0].to_string())
+    });
+    bre.replace_all(&s1, |cap: &regex::Captures| {
+        vars.get(&cap[1].to_lowercase())
+            .cloned()
+            .unwrap_or_else(|| cap[0].to_string())
+    })
+    .into_owned()
+}
+
+fn positional_args_skip_flags<'a>(argv: &'a [String], value_flags: &[&str]) -> Vec<&'a str> {
+    let mut pos = Vec::new();
+    let mut idx = 1usize;
+    while idx < argv.len() {
+        let tok = argv[idx].as_str();
+        if tok == "--" {
+            for rest in &argv[idx + 1..] {
+                pos.push(rest.as_str());
+            }
+            break;
+        }
+        if value_flags.contains(&tok) {
+            idx += 2;
+            continue;
+        }
+        if tok.starts_with('-') || tok.starts_with('+') {
+            idx += 1;
+            continue;
+        }
+        pos.push(tok);
+        idx += 1;
+    }
+    pos
+}
+
+fn strip_pkg_version_tag(pkg: &str) -> &str {
+    if let Some(rest) = pkg.strip_prefix('@') {
+        if let Some((scope, after)) = rest.split_once('/') {
+            let name = after.split_once('@').map(|(n, _)| n).unwrap_or(after);
+            let end = 1 + scope.len() + 1 + name.len();
+            return &pkg[..end];
+        }
+    }
+    pkg.split_once('@').map(|(n, _)| n).unwrap_or(pkg)
+}
+
+fn expand_b64_shell_payloads(cmd: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let cmd_low = cmd.to_lowercase();
     let b64_exec = cmd_low.contains("base64")
         && [
             "| sh",
@@ -1371,90 +1781,433 @@ pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
         .any(|sink| cmd_low.contains(sink));
     if b64_exec {
         static B64_TOK_RE: OnceLock<Regex> = OnceLock::new();
-        let re = B64_TOK_RE.get_or_init(|| Regex::new(r"[A-Za-z0-9+/]{12,}={0,2}").unwrap());
-        for m in re.find_iter(&norm_cmd) {
+        let re = B64_TOK_RE.get_or_init(|| Regex::new(r"[A-Za-z0-9+/]{8,}={0,2}").unwrap());
+        for m in re.find_iter(cmd) {
+            if m.as_str().len() < 10 {
+                continue;
+            }
             if let Some(bytes) = decode_b64_bytes(m.as_str()) {
                 if let Ok(s) = String::from_utf8(bytes) {
                     if s.is_ascii() && !s.trim().is_empty() {
-                        queue.extend(split_shell_segments(&s));
+                        out.extend(split_shell_segments(&s));
                     }
                 }
             }
         }
     }
+    out
+}
+
+pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
+    let norm_cmd = expand_cmd_set_vars(&expand_ps_vars(&strip_ps_backticks(&decode_ps_format_expr(
+        &decode_cmd_py_fromhex(&decode_cmd_hex_escapes(cmd)),
+    ))));
+    let mut queue = split_shell_segments(&norm_cmd);
+    for dec in decode_ps_encoded_commands(&norm_cmd) {
+        queue.extend(split_shell_segments(&dec));
+    }
+    // Decode piped `echo <b64> | base64 -d | sh` deploy payloads ONLY when piped/evaluated into a shell.
+    queue.extend(expand_b64_shell_payloads(&norm_cmd));
     let mut saw_dynamic_exec = false;
     let mut idx_q = 0;
     while idx_q < queue.len() && idx_q < 32 {
         let raw_seg = queue[idx_q].clone();
         idx_q += 1;
         let env_stripped = strip_env_prefixes(&raw_seg).to_string();
+        if let Some(sp_unwrapped) = unwrap_start_process(&env_stripped) {
+            queue.push(sp_unwrapped);
+            continue;
+        }
         let unwrapped = unwrap_shell_wrapper(&env_stripped);
         if unwrapped != env_stripped.trim() {
-            let ul = unwrapped.to_lowercase();
+            let expanded_inner = expand_cmd_set_vars(&unwrapped);
+            let ul = expanded_inner.to_lowercase();
             if ul.contains("'iex'") || ul.contains("\"iex\"") || ul.contains("invoke-expression") || ul.contains("eval ") {
                 saw_dynamic_exec = true;
             }
-            for inner in split_shell_segments(&unwrapped) {
+            for inner in split_shell_segments(&expanded_inner) {
                 queue.push(inner);
             }
             continue;
         }
-        let seg = fold_cmd_str_concat(&unquoted_prefix(&env_stripped));
+        if let Some(call_unwrapped) = unwrap_ps_call_expr(&env_stripped) {
+            saw_dynamic_exec = true;
+            queue.push(call_unwrapped);
+            continue;
+        }
+        let clean_seg = strip_shell_comment(&env_stripped);
+        let seg = fold_cmd_str_concat(&unquoted_prefix(clean_seg));
         let t = strip_env_prefixes(seg.trim());
         // Catch quoted/concatenated deploy strings inside eval / Invoke-Expression / subprocess.run
-        let raw_folded = fold_cmd_str_concat(&env_stripped.to_lowercase());
+        let raw_folded = fold_cmd_str_concat(&clean_seg.to_lowercase());
         let raw_clean = raw_folded.replace(['\'', '"', ',', '[', ']'], " ");
         let raw_ws = raw_clean.split_whitespace().collect::<Vec<_>>().join(" ");
         if matches!(raw_ws.trim_matches(|c| c == '(' || c == ')' || c == ' '), "iex" | "invoke-expression") {
             saw_dynamic_exec = true;
         }
+        let mut argv = split_shell_argv(clean_seg);
+        let mut a_start = 0usize;
+        while a_start < argv.len() {
+            let low_tok = argv[a_start].to_lowercase();
+            if low_tok == "env" || low_tok == "command" || (low_tok.contains('=') && !low_tok.starts_with('-')) {
+                a_start += 1;
+            } else {
+                break;
+            }
+        }
+        if a_start > 0 {
+            argv.drain(0..a_start);
+        }
+        let norm_bin = argv.first().map(|s| normalize_bin_name(s)).unwrap_or_default();
+        let argv_low: Vec<String> = argv
+            .iter()
+            .enumerate()
+            .map(|(i, s)| if i == 0 { norm_bin.clone() } else { s.to_lowercase() })
+            .collect();
+        let norm_line = argv_low.join(" ");
         let tokens: Vec<&str> = t.split_whitespace().collect();
-        let is_dry_run = tokens.iter().any(|tok| {
-            let lt = tok.trim_matches(|c| c == '"' || c == '\'');
+        let is_dry_run = argv_low.iter().any(|tok| {
+            let lt = tok.as_str();
             lt == "--dry-run" || lt == "--dry-run=true" || lt == "--dry-run=1"
         });
-        if t.is_empty()
-            || t.starts_with("echo ")
-            || t.starts_with("printf ")
-            || t.starts_with("write-output ")
+        let has_help_flag = argv_low.iter().any(|tok| tok == "--help" || tok == "-h" || tok == "--version");
+        if argv_low.is_empty()
+            || matches!(
+                norm_bin.as_str(),
+                "echo" | "printf" | "write-output" | "rg" | "grep" | "egrep" | "fgrep" | "findstr" | "select-string" | "cat" | "type"
+            )
             || is_dry_run
-            || t.contains("--help")
-            || t.ends_with(" -h")
-            || t.contains("--version")
+            || has_help_flag
         {
             continue;
         }
-        // Resolve inline `git -c alias.X=push ... X ...` and block `git push`.
-        if tokens.first() == Some(&"git") {
+        // Resolve inline `git -c alias.X=push ... X ...` (incl. chained aliases & attached `-calias.p=push`),
+        // `git send-pack`, and `--config-env=alias.*`.
+        if norm_bin == "git" {
             let mut idx = 1;
             let mut aliases: Vec<(String, String)> = Vec::new();
-            while idx < tokens.len() {
-                if tokens[idx] == "-c" && idx + 1 < tokens.len() {
-                    if let Some((k, v)) = tokens[idx + 1].split_once('=') {
-                        if let Some(aname) = k.strip_prefix("alias.") {
+            while idx < argv_low.len() {
+                if argv_low[idx] == "-c" && idx + 1 < argv_low.len() {
+                    if let Some((k, v)) = argv[idx + 1].split_once('=') {
+                        let k_low = k.to_lowercase();
+                        if let Some(aname) = k_low.strip_prefix("alias.") {
                             aliases.push((aname.to_string(), v.to_string()));
                         }
                     }
                     idx += 2;
-                } else if matches!(tokens[idx], "-C" | "--git-dir" | "--work-tree") {
+                } else if argv_low[idx].starts_with("-c") && argv_low[idx].len() > 2 && argv[idx].contains('=') {
+                    if let Some((k, v)) = argv[idx][2..].split_once('=') {
+                        let k_low = k.to_lowercase();
+                        if let Some(aname) = k_low.strip_prefix("alias.") {
+                            aliases.push((aname.to_string(), v.to_string()));
+                        }
+                    }
+                    idx += 1;
+                } else if let Some(ce) = argv_low[idx].strip_prefix("--config-env=") {
+                    if let Some((k, _)) = ce.split_once('=') {
+                        if let Some(aname) = k.strip_prefix("alias.") {
+                            aliases.push((aname.to_string(), "!config_env_alias".to_string()));
+                        }
+                    }
+                    idx += 1;
+                } else if argv_low[idx] == "--config-env" && idx + 1 < argv_low.len() {
+                    if let Some((k, _)) = argv_low[idx + 1].split_once('=') {
+                        if let Some(aname) = k.strip_prefix("alias.") {
+                            aliases.push((aname.to_string(), "!config_env_alias".to_string()));
+                        }
+                    }
                     idx += 2;
-                } else if tokens[idx].starts_with('-') {
+                } else if matches!(
+                    argv_low[idx].as_str(),
+                    "-c" | "-C" | "--git-dir" | "--work-tree" | "--exec-path" | "--namespace" | "--super-prefix"
+                ) {
+                    idx += 2;
+                } else if argv_low[idx].starts_with('-') {
                     idx += 1;
                 } else {
                     break;
                 }
             }
-            if let Some(sub) = tokens.get(idx) {
-                if *sub == "push" {
-                    return Some("git push");
-                }
-                if aliases.iter().any(|(a, v)| a == sub && v.contains("push")) {
-                    return Some("git push");
+            if let Some(sub) = argv_low.get(idx) {
+                let mut cur = sub.clone();
+                for _ in 0..8 {
+                    if cur == "push" {
+                        return Some("git push");
+                    }
+                    if cur == "send-pack" {
+                        return Some("git send-pack");
+                    }
+                    if let Some((_, val)) = aliases.iter().find(|(a, _)| a == &cur) {
+                        if val == "!config_env_alias" {
+                            return Some("git push");
+                        }
+                        let vlow = val.to_lowercase();
+                        if vlow.contains("push") || vlow.contains("send-pack") {
+                            return Some("git push");
+                        }
+                        if let Some(shell_cmd) = val.strip_prefix('!') {
+                            let sc = shell_cmd.trim();
+                            if !sc.is_empty() {
+                                queue.push(sc.to_string());
+                                queue.extend(expand_b64_shell_payloads(sc));
+                            }
+                            break;
+                        }
+                        let next_sub = val.split_whitespace().next().unwrap_or("").to_lowercase();
+                        if next_sub.is_empty() || next_sub == cur {
+                            break;
+                        }
+                        cur = next_sub;
+                    } else {
+                        break;
+                    }
                 }
             }
             continue;
         }
+        // Detect PowerShell `-File` (and `-f`/`-fi`/`-fil` abbreviations) `<deploy|release|publish|ship*.ps1>`
+        if norm_bin == "powershell" || norm_bin == "pwsh" {
+            for i in 1..argv_low.len().saturating_sub(1) {
+                if matches!(argv_low[i].as_str(), "-file" | "-fil" | "-fi" | "-f") {
+                    let script_base = argv_low[i + 1]
+                        .rsplit(|c| c == '/' || c == '\\')
+                        .next()
+                        .unwrap_or(&argv_low[i + 1]);
+                    if script_base.ends_with(".ps1")
+                        && ["deploy", "release", "publish", "ship"]
+                            .iter()
+                            .any(|k| script_base.contains(k))
+                    {
+                        return Some("powershell deploy script");
+                    }
+                }
+            }
+        }
+        if norm_bin == "wrangler" {
+            let pos = positional_args_skip_flags(&argv_low, &["-e", "--env", "-c", "--config", "--cwd", "--name"]);
+            if pos.iter().any(|p| matches!(*p, "deploy" | "publish")) {
+                return Some("wrangler deploy");
+            }
+        }
+        // Unwrap `npx` / `bunx` with optional flags and `@version` tag (e.g. `npx wrangler@latest deploy`)
+        if norm_bin == "npx" || norm_bin == "bunx" {
+            let mut idx = 1usize;
+            while idx < argv_low.len() {
+                let tok = argv_low[idx].as_str();
+                if matches!(tok, "-p" | "--package" | "-c" | "--call") {
+                    idx += 2;
+                } else if tok.starts_with('-') {
+                    idx += 1;
+                } else {
+                    break;
+                }
+            }
+            if let Some(pkg) = argv_low.get(idx) {
+                let clean_pkg = strip_pkg_version_tag(pkg);
+                let rest = argv_low[idx + 1..].join(" ");
+                queue.push(format!("{clean_pkg} {rest}"));
+                continue;
+            }
+        }
 
+        // Cargo with optional `+toolchain` override (e.g. `cargo +nightly publish`)
+        if norm_bin == "cargo" {
+            let mut idx = 1;
+            while idx < argv_low.len() {
+                let tok = argv_low[idx].as_str();
+                if tok.starts_with('+') {
+                    idx += 1;
+                } else if matches!(tok, "-z" | "--manifest-path" | "--config" | "--color") {
+                    idx += 2;
+                } else if tok.starts_with('-') {
+                    idx += 1;
+                } else {
+                    break;
+                }
+            }
+            if argv_low.get(idx).map(|s| s.as_str()) == Some("publish") {
+                return Some("cargo publish");
+            }
+        }
+        // npm / pnpm / yarn / bun with leading `--prefix`/`-C`/`--dir`/`--cwd`/`--workspace`/`--filter`
+        if matches!(norm_bin.as_str(), "npm" | "pnpm" | "yarn" | "bun") {
+            let mut idx = 1;
+            while idx < argv_low.len() {
+                let tok = argv_low[idx].as_str();
+                if matches!(tok, "--prefix" | "-c" | "--dir" | "--cwd" | "--workspace" | "-w" | "--filter" | "-f") {
+                    idx += 2;
+                } else if tok.starts_with("--prefix=")
+                    || tok.starts_with("--dir=")
+                    || tok.starts_with("--cwd=")
+                    || tok.starts_with("--workspace=")
+                    || tok.starts_with("--filter=")
+                    || tok == "-r"
+                    || tok.starts_with('-')
+                {
+                    idx += 1;
+                } else {
+                    break;
+                }
+            }
+            if let Some(sub) = argv_low.get(idx).map(|s| s.as_str()) {
+                let next_sub = argv_low.get(idx + 1).map(|s| s.as_str()).unwrap_or("");
+                if matches!(sub, "publish" | "deploy" | "release" | "release-it" | "ship")
+                    || (sub == "run" && matches!(next_sub, "publish" | "deploy" | "release"))
+                {
+                    return Some("package manager deploy/publish");
+                }
+            }
+        }
+        // Flag-skipping checks for docker compose, terraform, helm, pulumi, aws, gh, gcloud
+        if norm_bin == "docker" || norm_bin == "docker-compose" {
+            let mut idx = 1usize;
+            if norm_bin == "docker" {
+                while idx < argv_low.len() && argv_low[idx].starts_with('-') {
+                    if matches!(argv_low[idx].as_str(), "-h" | "--host" | "--context" | "-c" | "--config") {
+                        idx += 2;
+                    } else {
+                        idx += 1;
+                    }
+                }
+                if argv_low.get(idx).map(|s| s.as_str()) == Some("compose") {
+                    idx += 1;
+                } else {
+                    idx = argv_low.len();
+                }
+            }
+            while idx < argv_low.len() && argv_low[idx].starts_with('-') {
+                if matches!(
+                    argv_low[idx].as_str(),
+                    "-f" | "--file" | "-p" | "--project-name" | "--env-file" | "--profile" | "--project-directory"
+                ) {
+                    idx += 2;
+                } else {
+                    idx += 1;
+                }
+            }
+            if argv_low.get(idx).map(|s| s.as_str()) == Some("up") {
+                return Some("docker compose up");
+            }
+        }
+        if norm_bin == "terraform" {
+            let pos = positional_args_skip_flags(&argv_low, &["-chdir"]);
+            if pos.first() == Some(&"apply") {
+                return Some("terraform apply");
+            }
+        }
+        if norm_bin == "helm" {
+            let pos = positional_args_skip_flags(
+                &argv_low,
+                &[
+                    "-n",
+                    "--namespace",
+                    "--kube-context",
+                    "--kubeconfig",
+                    "--registry-config",
+                    "--repository-config",
+                    "--repository-cache",
+                ],
+            );
+            if pos.first().map(|s| matches!(*s, "install" | "upgrade")).unwrap_or(false) {
+                return Some("helm install/upgrade");
+            }
+        }
+        if norm_bin == "pulumi" {
+            let pos = positional_args_skip_flags(
+                &argv_low,
+                &["-c", "--cwd", "-s", "--stack", "--config-file", "--color"],
+            );
+            if pos.first() == Some(&"up") {
+                return Some("pulumi up");
+            }
+        }
+        if norm_bin == "aws" {
+            let pos = positional_args_skip_flags(
+                &argv_low,
+                &[
+                    "--profile",
+                    "--region",
+                    "--endpoint-url",
+                    "--output",
+                    "--color",
+                    "--ca-bundle",
+                    "--query",
+                ],
+            );
+            if pos.first() == Some(&"s3") && pos.get(1) == Some(&"sync") {
+                return Some("aws s3 sync");
+            }
+        }
+        if norm_bin == "gh" {
+            let pos = positional_args_skip_flags(&argv_low, &["-r", "--repo", "--hostname"]);
+            if (pos.first() == Some(&"release") && pos.get(1) == Some(&"create"))
+                || (pos.first() == Some(&"workflow") && pos.get(1) == Some(&"run"))
+            {
+                return Some("gh release/workflow");
+            }
+        }
+        if norm_bin == "gcloud" {
+            let pos = positional_args_skip_flags(
+                &argv_low,
+                &[
+                    "--project",
+                    "--account",
+                    "--configuration",
+                    "--impersonate-service-account",
+                    "--verbosity",
+                    "--format",
+                    "--region",
+                    "--zone",
+                ],
+            );
+            if pos.first().map(|s| matches!(*s, "run" | "app" | "functions")).unwrap_or(false)
+                && pos.contains(&"deploy")
+            {
+                return Some("gcloud deploy");
+            }
+        }
+        if norm_bin == "flyctl" || norm_bin == "fly" {
+            let pos = positional_args_skip_flags(
+                &argv_low,
+                &["-a", "--app", "-c", "--config", "-o", "--org", "-r", "--region", "-t", "--access-token"],
+            );
+            if pos.first() == Some(&"deploy") {
+                return Some("flyctl deploy");
+            }
+        }
+        if norm_bin == "podman" {
+            let pos = positional_args_skip_flags(&argv_low, &["--connection", "-c", "--context"]);
+            if pos.first() == Some(&"push") {
+                return Some("podman push");
+            }
+        }
+        if norm_bin == "skopeo" {
+            let pos = positional_args_skip_flags(&argv_low, &["--policy", "--registries.d"]);
+            if pos.first() == Some(&"copy") {
+                return Some("skopeo copy");
+            }
+        }
+        if norm_bin == "make" || norm_bin == "just" {
+            let pos = positional_args_skip_flags(&argv_low, &["-f", "--file", "-c", "--justfile", "-d", "--working-directory"]);
+            if pos.iter().any(|p| matches!(*p, "deploy" | "release" | "publish")) {
+                return Some("make/just deploy");
+            }
+        }
+        let has_dynamic_exec = saw_dynamic_exec
+            || [
+                "eval",
+                "iex",
+                "invoke-expression",
+                "subprocess",
+                "os.system",
+                "execsync",
+                "spawnsync",
+                "child_process",
+                "& $_",
+                "popen",
+            ]
+            .iter()
+            .any(|k| raw_ws.contains(k));
         let patterns = [
             "wrangler pages deploy",
             "wrangler deploy",
@@ -1472,6 +2225,10 @@ pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
             "terraform apply",
             "helm upgrade",
             "kubectl apply",
+            "kubectl delete",
+            "gh release create",
+            "docker compose up",
+            "docker-compose up",
             "npm publish",
             "npm run publish",
             "npm run deploy",
@@ -1501,15 +2258,19 @@ pub fn detect_deploy_command(cmd: &str) -> Option<&'static str> {
             "fastlane release",
             "fastlane deploy",
             "tauri build",
+            "dotnet nuget push",
+            "gem push",
+            "mvn deploy",
+            "gradle publish",
+            "gradlew publish",
+            "goreleaser release",
         ];
         for p in patterns {
-            if t.contains(p) || raw_ws.contains(p) {
+            if t.contains(p) || norm_line.starts_with(p) || (has_dynamic_exec && raw_ws.contains(p)) {
                 return Some(p);
             }
         }
-        if raw_ws.contains("git push")
-            && (saw_dynamic_exec || raw_ws.contains("iex") || raw_ws.contains("invoke-expression") || raw_ws.contains("eval") || raw_ws.contains("subprocess") || raw_ws.contains("& $_"))
-        {
+        if raw_ws.contains("git push") && has_dynamic_exec {
             return Some("git push");
         }
         if t.contains("netlify deploy") && t.contains("--prod") {
@@ -1604,6 +2365,10 @@ fn check_deploy_gate(root: &Path, cmd: &str) -> Option<String> {
                 "TestLab PRE-DEPLOY GATE blocked '{matched}': security baseline is active and lab_security(action: \"scan_output\") has not passed since the last edit."
             ));
         }
+    } else if state.last_security_passed == Some(false) {
+        return Some(format!(
+            "TestLab PRE-DEPLOY GATE blocked '{matched}': last lab_security(action: \"scan_output\") failed. Fix security findings and re-run scan_output before deploying."
+        ));
     }
     None
 }

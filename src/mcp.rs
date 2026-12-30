@@ -815,6 +815,12 @@ pub fn dispatch_tool(name: &str, args: &Value) -> Result<String> {
                 );
             }
             let abs = resolve_path(&root, file_arg);
+            if !crate::storage::is_path_inside_root(&root, &abs) {
+                bail!(
+                    "PATH_OUTSIDE_ROOT: test file '{}' escapes project root",
+                    file_arg
+                );
+            }
             let (scan, _) = scan_test_file_with_profile(&root, &abs, manifest.strict_anti_cheat)?;
             if let Err(errs) = validate_new_case(&manifest.ratchet, &declared_facets, &scan, false) {
                 bail!("CASE_REJECTED: {}", errs.join(" | "));
@@ -996,6 +1002,12 @@ pub fn dispatch_tool(name: &str, args: &Value) -> Result<String> {
             }
 
             let abs = resolve_path(&root, new_file);
+            if !crate::storage::is_path_inside_root(&root, &abs) {
+                bail!(
+                    "PATH_OUTSIDE_ROOT: replacement file '{}' escapes project root",
+                    new_file
+                );
+            }
             let (scan, _) = scan_test_file_with_profile(&root, &abs, manifest.strict_anti_cheat)?;
             let replacement_passed = verify_replacement_execution(&root, &manifest, &scan.file)?;
             let decision = validate_supersede(

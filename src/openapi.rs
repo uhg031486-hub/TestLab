@@ -27,6 +27,8 @@ pub struct OpenApiEndpoint {
     pub has_body: bool,
     pub body_required_keys: Vec<String>,
     pub body_properties: BTreeMap<String, String>,
+    #[serde(default)]
+    pub requires_auth: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,6 +40,8 @@ pub struct OpenApiCase {
     pub query: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<Value>,
+    #[serde(default)]
+    pub requires_auth: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -104,11 +108,33 @@ fn url_encode_value(s: &str) -> String {
     out
 }
 
+fn resolve_json_ref<'a>(doc: &'a Value, val: &'a Value) -> &'a Value {
+    let mut cur = val;
+    for _ in 0..4 {
+        let Some(ptr) = cur.get("$ref").and_then(|v| v.as_str()) else {
+            break;
+        };
+        if let Some(rest) = ptr.strip_prefix("#/") {
+            if let Some(target) = doc.pointer(&format!("/{rest}")) {
+                cur = target;
+                continue;
+            }
+        }
+        break;
+    }
+    cur
+}
+
 fn parse_openapi_json(raw: &str) -> Result<Vec<OpenApiEndpoint>> {
     let doc: Value = serde_json::from_str(raw).context("invalid OpenAPI JSON")?;
     let Some(paths) = doc.get("paths").and_then(|v| v.as_object()) else {
         bail!("OpenAPI JSON missing 'paths' object");
     };
+    let root_has_security = doc
+        .get("security")
+        .and_then(|v| v.as_array())
+        .map(|a| !a.is_empty())
+        .unwrap_or(false);
     let mut out = Vec::new();
     for (route, ops_val) in paths {
         let Some(ops) = ops_val.as_object() else { continue };
@@ -117,14 +143,20 @@ fn parse_openapi_json(raw: &str) -> Result<Vec<OpenApiEndpoint>> {
             if !matches!(m_low.as_str(), "get" | "post" | "put" | "patch" | "delete") {
                 continue;
             }
+            let requires_auth = match op.get("security").and_then(|v| v.as_array()) {
+                Some(arr) => !arr.is_empty(),
+                None => root_has_security,
+            };
             let mut parameters = Vec::new();
             if let Some(arr) = op.get("parameters").and_then(|v| v.as_array()) {
-                for p in arr {
+                for raw_p in arr {
+                    let p = resolve_json_ref(&doc, raw_p);
                     let Some(name) = p.get("name").and_then(|v| v.as_str()) else { continue };
                     let loc = p.get("in").and_then(|v| v.as_str()).unwrap_or("query").to_string();
                     let req = p.get("required").and_then(|v| v.as_bool()).unwrap_or(false);
                     let stype = p
                         .get("schema")
+                        .map(|s| resolve_json_ref(&doc, s))
                         .and_then(|s| s.get("type"))
                         .and_then(|v| v.as_str())
                         .or_else(|| p.get("type").and_then(|v| v.as_str()))
@@ -143,9 +175,11 @@ fn parse_openapi_json(raw: &str) -> Result<Vec<OpenApiEndpoint>> {
             let mut body_properties = BTreeMap::new();
             if let Some(schema) = op
                 .get("requestBody")
+                .map(|rb| resolve_json_ref(&doc, rb))
                 .and_then(|rb| rb.get("content"))
                 .and_then(|c| c.get("application/json"))
                 .and_then(|j| j.get("schema"))
+                .map(|s| resolve_json_ref(&doc, s))
             {
                 has_body = true;
                 if let Some(req_arr) = schema.get("required").and_then(|v| v.as_array()) {
@@ -171,15 +205,160 @@ fn parse_openapi_json(raw: &str) -> Result<Vec<OpenApiEndpoint>> {
                 has_body,
                 body_required_keys,
                 body_properties,
+                requires_auth,
             });
         }
     }
     Ok(out)
 }
 
-/// Minimal pure-Rust YAML subset parser for common OpenAPI specs (`paths:` / methods / `parameters:`).
+/// Minimal pure-Rust YAML subset parser for common OpenAPI specs (`components:`, `paths:`, `$ref`, `parameters:`, `security:`, `requestBody:`).
 fn parse_openapi_yaml(raw: &str) -> Result<Vec<OpenApiEndpoint>> {
+    // Pre-pass: extract local `#/components/parameters/<Name>` and `#/components/schemas/<Name>`.
+    let mut comp_params: BTreeMap<String, OpenApiParam> = BTreeMap::new();
+    let mut comp_schemas: BTreeMap<String, (Vec<String>, BTreeMap<String, String>)> = BTreeMap::new();
+    {
+        let mut in_comp = false;
+        let mut comp_indent = 0usize;
+        let mut section: &str = "";
+        let mut sec_indent = 0usize;
+        let mut cur_name: Option<String> = None;
+        let mut item_indent = 0usize;
+        let mut in_req = false;
+        let mut in_props = false;
+        let mut props_indent = 0usize;
+        let mut cur_prop: Option<String> = None;
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let indent = line.chars().take_while(|c| *c == ' ').count();
+            if !in_comp {
+                if trimmed == "components:" {
+                    in_comp = true;
+                    comp_indent = indent;
+                }
+                continue;
+            }
+            if indent <= comp_indent {
+                break;
+            }
+            if indent == comp_indent + 2 && trimmed.ends_with(':') {
+                section = match trimmed {
+                    "parameters:" => "parameters",
+                    "schemas:" => "schemas",
+                    _ => "",
+                };
+                sec_indent = indent;
+                cur_name = None;
+                in_req = false;
+                in_props = false;
+                cur_prop = None;
+                continue;
+            }
+            if section.is_empty() {
+                continue;
+            }
+            if indent == sec_indent + 2 && trimmed.ends_with(':') {
+                let nm = trimmed.trim_end_matches(':').trim().trim_matches(|c| c == '"' || c == '\'').to_string();
+                item_indent = indent;
+                in_req = false;
+                in_props = false;
+                cur_prop = None;
+                if section == "parameters" {
+                    comp_params.insert(
+                        nm.clone(),
+                        OpenApiParam {
+                            name: nm.clone(),
+                            location: "query".into(),
+                            required: false,
+                            schema_type: "string".into(),
+                        },
+                    );
+                } else {
+                    comp_schemas.insert(nm.clone(), (vec![], BTreeMap::new()));
+                }
+                cur_name = Some(nm);
+                continue;
+            }
+            if indent <= item_indent {
+                continue;
+            }
+            let Some(ref nm) = cur_name else { continue };
+            if section == "parameters" {
+                if let Some(p) = comp_params.get_mut(nm) {
+                    if let Some((k, v)) = trimmed.split_once(':') {
+                        let cv = v.trim().trim_matches(|c| c == '"' || c == '\'');
+                        match k.trim() {
+                            "name" => p.name = cv.to_string(),
+                            "in" => p.location = cv.to_string(),
+                            "required" => p.required = cv == "true",
+                            "type" => p.schema_type = cv.to_string(),
+                            _ => {}
+                        }
+                    }
+                }
+            } else if section == "schemas" {
+                if let Some((reqs, props)) = comp_schemas.get_mut(nm) {
+                    if let Some(rr) = trimmed.strip_prefix("required:") {
+                        in_props = false;
+                        cur_prop = None;
+                        let r = rr.trim();
+                        if r.starts_with('[') && r.ends_with(']') {
+                            for item in r[1..r.len() - 1].split(',') {
+                                let clean = item.trim().trim_matches(|c| c == '"' || c == '\'');
+                                if !clean.is_empty() {
+                                    reqs.push(clean.to_string());
+                                }
+                            }
+                            in_req = false;
+                        } else {
+                            in_req = true;
+                        }
+                        continue;
+                    }
+                    if trimmed == "properties:" {
+                        in_req = false;
+                        in_props = true;
+                        props_indent = indent;
+                        cur_prop = None;
+                        continue;
+                    }
+                    if in_req {
+                        if let Some(item) = trimmed.strip_prefix("- ") {
+                            let clean = item.trim().trim_matches(|c| c == '"' || c == '\'');
+                            if !clean.is_empty() {
+                                reqs.push(clean.to_string());
+                            }
+                            continue;
+                        } else {
+                            in_req = false;
+                        }
+                    }
+                    if in_props {
+                        if indent <= props_indent {
+                            in_props = false;
+                            cur_prop = None;
+                        } else if indent == props_indent + 2 && trimmed.ends_with(':') {
+                            let pn = trimmed.trim_end_matches(':').trim().trim_matches(|c| c == '"' || c == '\'').to_string();
+                            props.entry(pn.clone()).or_insert_with(|| "string".to_string());
+                            cur_prop = Some(pn);
+                        } else if let Some(ref pn) = cur_prop {
+                            if let Some(tv) = trimmed.strip_prefix("type:") {
+                                let clean = tv.trim().trim_matches(|c| c == '"' || c == '\'');
+                                props.insert(pn.clone(), clean.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     let mut endpoints = Vec::new();
+    let mut root_has_security = false;
+    let mut in_root_security = false;
     let mut in_paths = false;
     let mut paths_indent = 0usize;
     let mut cur_path: Option<String> = None;
@@ -187,6 +366,12 @@ fn parse_openapi_yaml(raw: &str) -> Result<Vec<OpenApiEndpoint>> {
     let mut cur_ep: Option<OpenApiEndpoint> = None;
     let mut method_indent = 0usize;
     let mut in_params = false;
+    let mut in_op_security = false;
+    let mut in_req_body = false;
+    let mut in_body_required = false;
+    let mut in_body_props = false;
+    let mut props_indent = 0usize;
+    let mut cur_prop_name: Option<String> = None;
     let mut cur_param: Option<OpenApiParam> = None;
 
     let flush_param = |ep: &mut Option<OpenApiEndpoint>, param: &mut Option<OpenApiParam>| {
@@ -211,9 +396,28 @@ fn parse_openapi_yaml(raw: &str) -> Result<Vec<OpenApiEndpoint>> {
         let indent = line.chars().take_while(|c| *c == ' ').count();
 
         if !in_paths {
+            if indent == 0 {
+                in_root_security = false;
+            }
+            if indent == 0 && trimmed.starts_with("security:") {
+                let rest = trimmed["security:".len()..].trim();
+                if rest == "[]" {
+                    root_has_security = false;
+                } else if !rest.is_empty() {
+                    root_has_security = true;
+                } else {
+                    in_root_security = true;
+                }
+                continue;
+            }
+            if in_root_security && indent > 0 && trimmed.starts_with("- ") {
+                root_has_security = true;
+                continue;
+            }
             if trimmed == "paths:" {
                 in_paths = true;
                 paths_indent = indent;
+                in_root_security = false;
             }
             continue;
         }
@@ -227,6 +431,11 @@ fn parse_openapi_yaml(raw: &str) -> Result<Vec<OpenApiEndpoint>> {
             cur_path = Some(trimmed.trim_end_matches(':').trim().trim_matches(|c| c == '"' || c == '\'').to_string());
             path_indent = indent;
             in_params = false;
+            in_op_security = false;
+            in_req_body = false;
+            in_body_required = false;
+            in_body_props = false;
+            cur_prop_name = None;
             continue;
         }
 
@@ -237,6 +446,11 @@ fn parse_openapi_yaml(raw: &str) -> Result<Vec<OpenApiEndpoint>> {
                     flush_ep(&mut endpoints, &mut cur_ep, &mut cur_param);
                     method_indent = indent;
                     in_params = false;
+                    in_op_security = false;
+                    in_req_body = false;
+                    in_body_required = false;
+                    in_body_props = false;
+                    cur_prop_name = None;
                     cur_ep = Some(OpenApiEndpoint {
                         method: key.to_uppercase(),
                         path: route.clone(),
@@ -244,6 +458,7 @@ fn parse_openapi_yaml(raw: &str) -> Result<Vec<OpenApiEndpoint>> {
                         has_body: false,
                         body_required_keys: vec![],
                         body_properties: BTreeMap::new(),
+                        requires_auth: root_has_security,
                     });
                     continue;
                 }
@@ -251,14 +466,126 @@ fn parse_openapi_yaml(raw: &str) -> Result<Vec<OpenApiEndpoint>> {
         }
 
         if cur_ep.is_some() && indent > method_indent {
+            if let Some(sec_rest) = trimmed.strip_prefix("security:") {
+                in_params = false;
+                in_req_body = false;
+                in_body_required = false;
+                in_body_props = false;
+                let rest = sec_rest.trim();
+                if let Some(e) = cur_ep.as_mut() {
+                    if rest == "[]" {
+                        e.requires_auth = false;
+                        in_op_security = false;
+                    } else if !rest.is_empty() {
+                        e.requires_auth = true;
+                        in_op_security = false;
+                    } else {
+                        in_op_security = true;
+                    }
+                }
+                continue;
+            }
+            if in_op_security && trimmed.starts_with("- ") {
+                if let Some(e) = cur_ep.as_mut() {
+                    e.requires_auth = true;
+                }
+                continue;
+            }
             if trimmed == "parameters:" {
                 in_params = true;
+                in_op_security = false;
+                in_req_body = false;
+                in_body_required = false;
+                in_body_props = false;
                 continue;
             }
             if trimmed == "requestBody:" {
                 in_params = false;
+                in_op_security = false;
+                in_req_body = true;
+                in_body_required = false;
+                in_body_props = false;
                 if let Some(e) = cur_ep.as_mut() {
                     e.has_body = true;
+                }
+                continue;
+            }
+            if in_req_body {
+                if let Some(ref_rest) = trimmed.strip_prefix("$ref:") {
+                    let rf = ref_rest.trim().trim_matches(|c| c == '"' || c == '\'');
+                    if let Some(sname) = rf.strip_prefix("#/components/schemas/") {
+                        if let (Some(e), Some((reqs, props))) = (cur_ep.as_mut(), comp_schemas.get(sname)) {
+                            for rk in reqs {
+                                if !e.body_required_keys.contains(rk) {
+                                    e.body_required_keys.push(rk.clone());
+                                }
+                            }
+                            for (pk, pt) in props {
+                                e.body_properties.entry(pk.clone()).or_insert_with(|| pt.clone());
+                            }
+                        }
+                    }
+                    continue;
+                }
+                if let Some(req_rest) = trimmed.strip_prefix("required:") {
+                    let r = req_rest.trim();
+                    in_body_props = false;
+                    cur_prop_name = None;
+                    if r.starts_with('[') && r.ends_with(']') {
+                        if let Some(e) = cur_ep.as_mut() {
+                            for item in r[1..r.len() - 1].split(',') {
+                                let clean = item.trim().trim_matches(|c| c == '"' || c == '\'');
+                                if !clean.is_empty() {
+                                    e.body_required_keys.push(clean.to_string());
+                                }
+                            }
+                        }
+                        in_body_required = false;
+                    } else {
+                        in_body_required = true;
+                    }
+                    continue;
+                }
+                if trimmed == "properties:" {
+                    in_body_required = false;
+                    in_body_props = true;
+                    props_indent = indent;
+                    cur_prop_name = None;
+                    continue;
+                }
+                if in_body_required {
+                    if let Some(item) = trimmed.strip_prefix("- ") {
+                        let clean = item.trim().trim_matches(|c| c == '"' || c == '\'');
+                        if let Some(e) = cur_ep.as_mut() {
+                            if !clean.is_empty() {
+                                e.body_required_keys.push(clean.to_string());
+                            }
+                        }
+                        continue;
+                    } else {
+                        in_body_required = false;
+                    }
+                }
+                if in_body_props {
+                    if indent <= props_indent {
+                        in_body_props = false;
+                        cur_prop_name = None;
+                    } else if indent == props_indent + 2 && trimmed.ends_with(':') {
+                        let pname = trimmed.trim_end_matches(':').trim().trim_matches(|c| c == '"' || c == '\'').to_string();
+                        if let Some(e) = cur_ep.as_mut() {
+                            e.body_properties.entry(pname.clone()).or_insert_with(|| "string".to_string());
+                        }
+                        cur_prop_name = Some(pname);
+                        continue;
+                    } else if let Some(ref pn) = cur_prop_name {
+                        if let Some(tv) = trimmed.strip_prefix("type:") {
+                            let clean = tv.trim().trim_matches(|c| c == '"' || c == '\'');
+                            if let Some(e) = cur_ep.as_mut() {
+                                e.body_properties.insert(pn.clone(), clean.to_string());
+                            }
+                        }
+                        continue;
+                    }
                 }
                 continue;
             }
@@ -273,12 +600,26 @@ fn parse_openapi_yaml(raw: &str) -> Result<Vec<OpenApiEndpoint>> {
                     };
                     if let Some(v) = after_dash.strip_prefix("name:") {
                         p.name = v.trim().trim_matches(|c| c == '"' || c == '\'').to_string();
+                    } else if let Some(rf) = after_dash.strip_prefix("$ref:") {
+                        let key = rf.trim().trim_matches(|c| c == '"' || c == '\'');
+                        if let Some(pname) = key.strip_prefix("#/components/parameters/") {
+                            if let Some(cp) = comp_params.get(pname) {
+                                p = cp.clone();
+                            }
+                        }
                     }
                     cur_param = Some(p);
                 } else if let Some(p) = cur_param.as_mut() {
                     if let Some((k, v)) = trimmed.split_once(':') {
                         let clean_v = v.trim().trim_matches(|c| c == '"' || c == '\'');
                         match k.trim() {
+                            "$ref" => {
+                                if let Some(pname) = clean_v.strip_prefix("#/components/parameters/") {
+                                    if let Some(cp) = comp_params.get(pname) {
+                                        *p = cp.clone();
+                                    }
+                                }
+                            }
                             "name" => p.name = clean_v.to_string(),
                             "in" => p.location = clean_v.to_string(),
                             "required" => p.required = clean_v == "true",
@@ -299,6 +640,9 @@ fn parse_openapi_yaml(raw: &str) -> Result<Vec<OpenApiEndpoint>> {
 
 pub fn load_openapi_endpoints(project_root: &Path, spec_rel: &str) -> Result<Vec<OpenApiEndpoint>> {
     let abs = project_root.join(spec_rel);
+    if !crate::storage::is_path_inside_root(project_root, &abs) {
+        bail!("PATH_OUTSIDE_ROOT: spec '{}' escapes project root", spec_rel);
+    }
     let raw = fs::read_to_string(&abs)
         .with_context(|| format!("failed to read OpenAPI spec {}", abs.display()))?;
     let trimmed = raw.trim_start();
@@ -368,6 +712,7 @@ fn build_cases(endpoints: &[OpenApiEndpoint], max_cases: usize, seed: u64) -> Ve
             kind: "happy".into(),
             query: q_happy.clone(),
             body: body_happy.clone(),
+            requires_auth: ep.requires_auth,
         });
         idx += 1;
         if out.len() >= cap { break 'outer; }
@@ -381,6 +726,7 @@ fn build_cases(endpoints: &[OpenApiEndpoint], max_cases: usize, seed: u64) -> Ve
                 kind: "missing_required".into(),
                 query: BTreeMap::new(),
                 body: if ep.has_body { Some(json!({})) } else { None },
+                requires_auth: ep.requires_auth,
             });
             idx += 1;
             if out.len() >= cap { break 'outer; }
@@ -411,6 +757,7 @@ fn build_cases(endpoints: &[OpenApiEndpoint], max_cases: usize, seed: u64) -> Ve
             kind: "boundary_negative".into(),
             query: q_bad,
             body: body_bad,
+            requires_auth: ep.requires_auth,
         });
         idx += 1;
         if out.len() >= cap { break 'outer; }
@@ -440,6 +787,7 @@ fn build_cases(endpoints: &[OpenApiEndpoint], max_cases: usize, seed: u64) -> Ve
             kind: "naughty_string".into(),
             query: q_naughty,
             body: body_naughty,
+            requires_auth: ep.requires_auth,
         });
         idx += 1;
         if out.len() >= cap { break 'outer; }
@@ -502,6 +850,7 @@ pub fn fuzz_openapi_live(
             kind: "xss_probe".into(),
             query: qx,
             body: if ep.has_body { Some(json!({ "input": xss_marker })) } else { None },
+            requires_auth: ep.requires_auth,
         });
         cases.push(OpenApiCase {
             id: format!("oa_sec_{probe_idx:02}_alg_none"),
@@ -510,10 +859,12 @@ pub fn fuzz_openapi_live(
             kind: "auth_alg_none".into(),
             query: BTreeMap::new(),
             body: None,
+            requires_auth: ep.requires_auth,
         });
         probe_idx += 1;
     }
     let agent = ureq::AgentBuilder::new()
+        .redirects(0)
         .timeout(Duration::from_millis(timeout_ms.clamp(200, 30_000)))
         .build();
 
@@ -575,7 +926,12 @@ pub fn fuzz_openapi_live(
     };
 
     let check_info_disclosure = |body: &str| -> bool {
+        use std::sync::OnceLock;
+        static UNIX_HOME_RE: OnceLock<regex::Regex> = OnceLock::new();
         let low = body.to_lowercase();
+        let home_re = UNIX_HOME_RE.get_or_init(|| {
+            regex::Regex::new(r#"(?i)(?:^|[\s"'(:=])(?:/users/|/home/)[a-z0-9._-]+/"#).unwrap()
+        });
         low.contains("traceback (most recent call last)")
             || low.contains("exception in thread")
             || low.contains("system.nullreferenceexception")
@@ -584,19 +940,26 @@ pub fn fuzz_openapi_live(
             || low.contains("sql syntax")
             || low.contains("psycopg2.errors")
             || low.contains("c:\\users\\")
-            || low.contains("/users/")
-            || low.contains("/home/")
+            || home_re.is_match(body)
     };
 
     let is_auth_sensitive_path = |p: &str| -> bool {
         let pl = p.to_lowercase();
-        ["/admin", "/me", "/profile", "/account", "/orders", "/users", "/settings", "/billing"]
-            .iter()
-            .any(|seg| pl.contains(seg))
+        [
+            "/admin", "/me", "/profile", "/account", "/orders", "/users", "/settings", "/billing",
+            "/tokens", "/keys", "/secrets", "/payments", "/invoices", "/private", "/dashboard",
+            "/internal",
+        ]
+        .iter()
+        .any(|seg| pl.contains(seg))
     };
 
+    let path_param_re = regex::Regex::new(r"\{[^}/]+\}").unwrap();
+    let probe_origin = "https://evil.testlab.invalid";
+
     for c in &cases {
-        let mut url = format!("{clean_base}{}", c.path);
+        let resolved_path = path_param_re.replace_all(&c.path, "1");
+        let mut url = format!("{clean_base}{resolved_path}");
         if !c.query.is_empty() {
             let qs: Vec<String> = c
                 .query
@@ -608,6 +971,9 @@ pub fn fuzz_openapi_live(
         }
 
         let mut req = agent.request(&c.method, &url);
+        if c.kind == "xss_probe" {
+            req = req.set("Origin", probe_origin);
+        }
         if c.kind == "auth_alg_none" {
             // Standard unsigned JWT with {"alg":"none","typ":"JWT"}.{"sub":"admin"}.
             req = req.set(
@@ -621,7 +987,7 @@ pub fn fuzz_openapi_live(
             req.call()
         };
 
-        let mut inspect_resp = |st: u16, ct: &str, acao: Option<&str>, acac: Option<&str>, xcto: Option<&str>, csp: Option<&str>, body_str: &str| {
+        let mut inspect_resp = |st: u16, ct: &str, acao: Option<&str>, acac: Option<&str>, xcto: Option<&str>, csp: Option<&str>, location: Option<&str>, set_cookies: &[String], body_str: &str| {
             if st == 429 {
                 rate_limited_429 += 1;
             }
@@ -629,6 +995,44 @@ pub fn fuzz_openapi_live(
             if st >= 500 {
                 unexpected_5xx += 1;
                 found_reasons.push(("5XX", format!("server returned HTTP {st}")));
+            }
+            if (300..400).contains(&st) {
+                if let Some(loc) = location.map(str::trim).filter(|s| !s.is_empty()) {
+                    let loc_low = loc.to_lowercase();
+                    let extract_origin = |u: &str| -> String {
+                        if let Some((sch, rest)) = u.split_once("://") {
+                            let auth = rest.split(&['/', '?', '#'][..]).next().unwrap_or(rest);
+                            format!("{sch}://{auth}")
+                        } else {
+                            String::new()
+                        }
+                    };
+                    let dangerous_scheme = loc_low.starts_with("//")
+                        || loc_low.starts_with("javascript:")
+                        || loc_low.starts_with("vbscript:")
+                        || loc_low.starts_with("data:");
+                    if dangerous_scheme {
+                        security_findings += 1;
+                        found_reasons.push((
+                            "SEC",
+                            format!("OPEN_REDIRECT_OR_SSRF: HTTP {st} unsafe redirect to '{loc}'"),
+                        ));
+                    } else if loc_low.starts_with("http://") || loc_low.starts_with("https://") {
+                        let loc_origin = extract_origin(&loc_low);
+                        let base_origin = extract_origin(&clean_base.to_lowercase());
+                        let internal_admin_hop = crate::redteam::is_internal_or_metadata_url(loc)
+                            && (loc_low.contains("/internal/")
+                                || loc_low.contains("/meta-data")
+                                || loc_low.contains("169.254.169.254"));
+                        if (!loc_origin.is_empty() && loc_origin != base_origin) || internal_admin_hop {
+                            security_findings += 1;
+                            found_reasons.push((
+                                "SEC",
+                                format!("OPEN_REDIRECT_OR_SSRF: HTTP {st} redirected to '{loc}'"),
+                            ));
+                        }
+                    }
+                }
             }
             let ct_low = ct.to_lowercase();
             let parsed_json = if ct_low.contains("application/json") && !body_str.trim().is_empty() {
@@ -650,13 +1054,34 @@ pub fn fuzz_openapi_live(
                 security_findings += 1;
                 found_reasons.push(("SEC", "REFLECTED_XSS: raw XSS probe reflected unescaped".to_string()));
             }
-            if c.kind == "auth_alg_none" && (200..300).contains(&st) && is_auth_sensitive_path(&c.path) {
+            if c.kind == "happy" && c.requires_auth && (200..300).contains(&st) {
+                security_findings += 1;
+                found_reasons.push((
+                    "SEC",
+                    format!("AUTH_MISSING_BYPASS: protected route returned HTTP {st} without Authorization header"),
+                ));
+            }
+            if c.kind == "auth_alg_none"
+                && (200..300).contains(&st)
+                && (c.requires_auth || is_auth_sensitive_path(&c.path))
+            {
                 security_findings += 1;
                 found_reasons.push(("SEC", format!("AUTH_ALG_NONE_BYPASS: forged unsigned JWT accepted with HTTP {st}")));
             }
             if check_info_disclosure(body_str) {
                 security_findings += 1;
                 found_reasons.push(("SEC", "INFO_DISCLOSURE: stack trace, SQL error, or local path leaked in response".to_string()));
+            }
+            for (rule_id, _sev, _line, masked) in crate::security::find_secret_matches_in_text(body_str) {
+                if c.kind == "auth_alg_none" && rule_id == "SECRET_JWT_TOKEN" {
+                    continue;
+                }
+                security_findings += 1;
+                found_reasons.push((
+                    "SEC",
+                    format!("SECRET_LEAK_IN_RESPONSE: {rule_id} (redacted: {masked})"),
+                ));
+                break;
             }
             if let Some(ref jv) = parsed_json {
                 if let Some(field) = has_sensitive_json_field(jv) {
@@ -670,6 +1095,19 @@ pub fn fuzz_openapi_live(
                 security_findings += 1;
                 found_reasons.push(("SEC", "CORS_WILDCARD_WITH_CREDENTIALS: ACAO=* combined with Allow-Credentials=true".to_string()));
             }
+            if c.kind == "xss_probe"
+                && acao
+                    .map(|s| s.trim().eq_ignore_ascii_case(probe_origin))
+                    .unwrap_or(false)
+                && acac.map(|s| s.eq_ignore_ascii_case("true")).unwrap_or(false)
+            {
+                security_findings += 1;
+                found_reasons.push((
+                    "SEC",
+                    "CORS_ORIGIN_REFLECTION_WITH_CREDENTIALS: untrusted Origin reflected with Allow-Credentials=true"
+                        .to_string(),
+                ));
+            }
             if ct_low.contains("text/html") && (200..300).contains(&st) {
                 if xcto.is_none() && security_warnings.len() < 10 {
                     let w = "MISSING_HEADER: X-Content-Type-Options: nosniff".to_string();
@@ -678,6 +1116,41 @@ pub fn fuzz_openapi_live(
                 if csp.is_none() && security_warnings.len() < 10 {
                     let w = "MISSING_HEADER: Content-Security-Policy".to_string();
                     if !security_warnings.contains(&w) { security_warnings.push(w); }
+                }
+            }
+            for sc in set_cookies {
+                let mut parts = sc.split(';');
+                let kv = parts.next().unwrap_or("").trim();
+                let cname = kv.split('=').next().unwrap_or("").trim().to_lowercase();
+                let attrs: Vec<String> = parts
+                    .map(|p| p.trim().to_lowercase())
+                    .filter(|p| !p.is_empty())
+                    .collect();
+                let has_httponly = attrs.iter().any(|a| a == "httponly");
+                let has_secure = attrs.iter().any(|a| a == "secure");
+                let samesite = attrs.iter().find_map(|a| a.strip_prefix("samesite="));
+                let mut missing = Vec::new();
+                if !has_httponly {
+                    missing.push("HttpOnly");
+                }
+                if samesite.is_none() {
+                    missing.push("SameSite");
+                }
+                let sensitive_cookie = ["session", "sid", "token", "auth", "jwt"]
+                    .iter()
+                    .any(|k| cname.contains(k));
+                if (clean_base.starts_with("https://")
+                    || sensitive_cookie
+                    || samesite == Some("none"))
+                    && !has_secure
+                {
+                    missing.push("Secure");
+                }
+                if !missing.is_empty() && security_warnings.len() < 10 {
+                    let w = format!("COOKIE_MISSING_FLAG: '{cname}' missing {}", missing.join(","));
+                    if !security_warnings.contains(&w) {
+                        security_warnings.push(w);
+                    }
                 }
             }
 
@@ -708,8 +1181,10 @@ pub fn fuzz_openapi_live(
                 let acac = resp.header("Access-Control-Allow-Credentials").map(|s| s.to_string());
                 let xcto = resp.header("X-Content-Type-Options").map(|s| s.to_string());
                 let csp = resp.header("Content-Security-Policy").map(|s| s.to_string());
+                let loc = resp.header("Location").map(|s| s.to_string());
+                let cookies: Vec<String> = resp.all("Set-Cookie").iter().map(|s| s.to_string()).collect();
                 let body_str = resp.into_string().unwrap_or_default();
-                inspect_resp(st, &ct, acao.as_deref(), acac.as_deref(), xcto.as_deref(), csp.as_deref(), &body_str);
+                inspect_resp(st, &ct, acao.as_deref(), acac.as_deref(), xcto.as_deref(), csp.as_deref(), loc.as_deref(), &cookies, &body_str);
             }
             Err(ureq::Error::Status(st, resp)) => {
                 let ct = resp.content_type().to_string();
@@ -717,8 +1192,10 @@ pub fn fuzz_openapi_live(
                 let acac = resp.header("Access-Control-Allow-Credentials").map(|s| s.to_string());
                 let xcto = resp.header("X-Content-Type-Options").map(|s| s.to_string());
                 let csp = resp.header("Content-Security-Policy").map(|s| s.to_string());
+                let loc = resp.header("Location").map(|s| s.to_string());
+                let cookies: Vec<String> = resp.all("Set-Cookie").iter().map(|s| s.to_string()).collect();
                 let body_str = resp.into_string().unwrap_or_default();
-                inspect_resp(st, &ct, acao.as_deref(), acac.as_deref(), xcto.as_deref(), csp.as_deref(), &body_str);
+                inspect_resp(st, &ct, acao.as_deref(), acac.as_deref(), xcto.as_deref(), csp.as_deref(), loc.as_deref(), &cookies, &body_str);
             }
             Err(ureq::Error::Transport(t)) => {
                 timeouts_or_conn_errors += 1;

@@ -77,3 +77,46 @@
 {"timestamp":"2026-12-29T16:22:59.548705100Z","action":"CASE_LOCKED","case_id":"v201_security_oss_i18n_fixes","detail":"file=tests/integration_v201_fixes.rs variants=26 assertions=26","actor":"mcp"}
 {"timestamp":"2026-12-29T16:24:30.270245500Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=153 failed=0 skipped=0 variants=153 ratchet=LOCKED_UP","actor":"runner"}
 {"timestamp":"2026-12-29T16:24:30.376847400Z","action":"SECURITY_SCAN_PASS","case_id":null,"detail":"blocking=0 warnings=3 suppressed=0 files=107 archives=0","actor":"security"}
+{"timestamp":"2026-12-29T23:41:25.280391100Z","action":"SECURITY_SCAN_PASS","case_id":null,"detail":"blocking=0 warnings=3 suppressed=0 files=108 archives=0","actor":"security"}
+{"timestamp":"2026-12-29T23:43:06.586373600Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=157 failed=0 skipped=0 variants=157 ratchet=LOCKED_UP","actor":"runner"}
+{"timestamp":"2026-12-29T23:43:06.596475800Z","action":"CASE_AUTO_LOCKED","case_id":"auto_integration_v201_oss_patches_1","detail":"file=tests/integration_v201_oss_patches.rs variants=19 assertions=19","actor":"auto-lock"}
+{"timestamp":"2026-12-30T02:43:02.124359600Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=161 failed=0 skipped=0 variants=161 ratchet=LOCKED_UP","actor":"runner"}
+{"timestamp":"2026-12-30T02:43:02.136081Z","action":"CASE_AUTO_LOCKED","case_id":"auto_integration_v201_oss_patches_r2_1","detail":"file=tests/integration_v201_oss_patches_r2.rs variants=18 assertions=18","actor":"auto-lock"}
+{"timestamp":"2026-12-30T02:43:02.365307200Z","action":"SECURITY_SCAN_PASS","case_id":null,"detail":"blocking=0 warnings=3 suppressed=0 files=109 archives=0","actor":"security"}
+{"timestamp":"2026-12-30T05:15:51.272990Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=165 failed=0 skipped=0 variants=165 ratchet=LOCKED_UP","actor":"runner"}
+{"timestamp":"2026-12-30T05:15:51.284348Z","action":"CASE_AUTO_LOCKED","case_id":"auto_integration_v201_security_wave1_1","detail":"file=tests/integration_v201_security_wave1.rs variants=35 assertions=35","actor":"auto-lock"}
+{"timestamp":"2026-12-30T05:15:51.454016100Z","action":"SECURITY_SCAN_FAIL","case_id":null,"detail":"blocking=1 warnings=0 suppressed=0 files=110 archives=0","actor":"security"}
+{"timestamp":"2026-12-30T05:18:01.307102Z","action":"SECURITY_SCAN_PASS","case_id":null,"detail":"blocking=0 warnings=0 suppressed=0 files=110 archives=0","actor":"security"}
+{"timestamp":"2026-12-30T05:38:35.278784400Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=170 failed=0 skipped=0 variants=170 ratchet=LOCKED_UP","actor":"runner"}
+{"timestamp":"2026-12-30T05:38:35.290695900Z","action":"CASE_AUTO_LOCKED","case_id":"auto_integration_v201_security_wave2_1","detail":"file=tests/integration_v201_security_wave2.rs variants=46 assertions=46","actor":"auto-lock"}
+{"timestamp":"2026-12-30T05:38:35.486182600Z","action":"SECURITY_SCAN_PASS","case_id":null,"detail":"blocking=0 warnings=1 suppressed=0 files=111 archives=0","actor":"security"}
+{"timestamp":"2026-12-30T06:05:22.521729Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=175 failed=0 skipped=0 variants=175 ratchet=LOCKED_UP","actor":"runner"}
+{"timestamp":"2026-12-30T06:05:22.532612Z","action":"CASE_AUTO_LOCKED","case_id":"auto_integration_v201_security_wave3_1","detail":"file=tests/integration_v201_security_wave3.rs variants=62 assertions=62","actor":"auto-lock"}
+{"timestamp":"2026-12-30T06:05:22.760038900Z","action":"SECURITY_SCAN_PASS","case_id":null,"detail":"blocking=0 warnings=0 suppressed=0 files=112 archives=0","actor":"security"}
+{"timestamp":"2026-12-30T06:25:51.874890900Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=179 failed=0 skipped=0 variants=179 ratchet=LOCKED_UP","actor":"runner"}
+{"timestamp":"2026-12-30T06:25:51.887264300Z","action":"CASE_AUTO_LOCKED","case_id":"auto_integration_v201_security_wave4_1","detail":"file=tests/integration_v201_security_wave4.rs variants=37 assertions=37","actor":"auto-lock"}
+{"timestamp":"2026-12-30T06:25:52.143377800Z","action":"SECURITY_SCAN_PASS","case_id":null,"detail":"blocking=0 warnings=0 suppressed=0 files=113 archives=0","actor":"security"}
+{"timestamp":"2026-12-30T06:47:47.204058600Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=183 failed=0 skipped=0 variants=183 ratchet=LOCKED_UP","actor":"runner"}
+{"timestamp":"2026-12-30T06:47:47.214984400Z","action":"CASE_AUTO_LOCKED","case_id":"auto_integration_v201_security_wave5_1","detail":"file=tests/integration_v201_security_wave5.rs variants=43 assertions=43","actor":"auto-lock"}
+{"timestamp":"2026-12-30T06:47:47.523828100Z","action":"SECURITY_SCAN_FAIL","case_id":null,"detail":"blocking=1 warnings=0 suppressed=0 files=114 archives=0","actor":"security"}
+{"timestamp":"2026-12-30T06:51:16.928510400Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=183 failed=0 skipped=0 variants=183 ratchet=LOCKED_UP","actor":"runner"}
+{"timestamp":"2026-12-30T06:51:17.210640900Z","action":"SECURITY_SCAN_PASS","case_id":null,"detail":"blocking=0 warnings=0 suppressed=0 files=114 archives=0","actor":"security"}
+{"timestamp":"2026-12-30T06:52:23.279299400Z","action":"SECURITY_SCAN_PASS","case_id":null,"detail":"blocking=0 warnings=0 suppressed=0 files=114 archives=0","actor":"security"}
+{"timestamp":"2026-12-30T06:52:50.166160Z","action":"SECURITY_SCAN_PASS","case_id":null,"detail":"blocking=0 warnings=0 suppressed=0 files=114 archives=0","actor":"security"}
+{"timestamp":"2026-12-30T07:10:18.011687100Z","action":"SECURITY_SCAN_FAIL","case_id":null,"detail":"blocking=1 warnings=0 suppressed=0 files=115 archives=0","actor":"security"}
+{"timestamp":"2026-12-30T07:14:20.869337300Z","action":"SECURITY_SCAN_PASS","case_id":null,"detail":"blocking=0 warnings=0 suppressed=0 files=115 archives=0","actor":"security"}
+{"timestamp":"2026-12-30T07:23:33.961203100Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=186 failed=0 skipped=0 variants=186 ratchet=LOCKED_UP","actor":"runner"}
+{"timestamp":"2026-12-30T07:23:33.972140Z","action":"CASE_AUTO_LOCKED","case_id":"auto_integration_v201_security_wave6_1","detail":"file=tests/integration_v201_security_wave6.rs variants=50 assertions=50","actor":"auto-lock"}
+{"timestamp":"2026-12-30T07:23:34.263189700Z","action":"SECURITY_SCAN_PASS","case_id":null,"detail":"blocking=0 warnings=0 suppressed=0 files=115 archives=0","actor":"security"}
+{"timestamp":"2026-12-30T07:25:37.846688700Z","action":"SECURITY_SCAN_PASS","case_id":null,"detail":"blocking=0 warnings=0 suppressed=0 files=115 archives=0","actor":"security"}
+{"timestamp":"2026-12-30T07:41:04.060072500Z","action":"SECURITY_SCAN_PASS","case_id":null,"detail":"blocking=0 warnings=0 suppressed=0 files=116 archives=0","actor":"security"}
+{"timestamp":"2026-12-30T07:43:50.403229600Z","action":"SECURITY_SCAN_PASS","case_id":null,"detail":"blocking=0 warnings=0 suppressed=0 files=116 archives=0","actor":"security"}
+{"timestamp":"2026-12-30T07:54:32.577905800Z","action":"RUN_FAIL","case_id":null,"detail":"tier=Regression passed=145 failed=1 skipped=0 variants=145 ratchet=RATCHET_VIOLATION","actor":"runner"}
+{"timestamp":"2026-12-30T07:55:58.357328900Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=189 failed=0 skipped=0 variants=189 ratchet=LOCKED_UP","actor":"runner"}
+{"timestamp":"2026-12-30T07:55:58.370667700Z","action":"CASE_AUTO_LOCKED","case_id":"auto_integration_v201_security_wave7_1","detail":"file=tests/integration_v201_security_wave7.rs variants=37 assertions=37","actor":"auto-lock"}
+{"timestamp":"2026-12-30T07:55:58.519791800Z","action":"SECURITY_SCAN_PASS","case_id":null,"detail":"blocking=0 warnings=0 suppressed=0 files=116 archives=0","actor":"security"}
+{"timestamp":"2026-12-30T07:57:18.802100500Z","action":"SECURITY_SCAN_PASS","case_id":null,"detail":"blocking=0 warnings=0 suppressed=0 files=116 archives=0","actor":"security"}
+{"timestamp":"2026-12-30T07:57:26.272752100Z","action":"SECURITY_SCAN_PASS","case_id":null,"detail":"blocking=0 warnings=0 suppressed=0 files=116 archives=0","actor":"security"}
+{"timestamp":"2026-12-30T08:32:38.088608400Z","action":"CASE_SUPERSEDED","case_id":"v201_security_oss_i18n_fixes","detail":"replaced_by=v202_release_security_oss_i18n reason=Upgrade version assertion from 2.0.1 to 2.0.2 and verify all plugin manifests stay synchronized while keeping all v2.0.1 behavioral tests.","actor":"autonomous-ratchet-gate"}
+{"timestamp":"2026-12-30T08:55:23.279343500Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=189 failed=0 skipped=0 variants=189 ratchet=LOCKED_UP","actor":"runner"}
+{"timestamp":"2026-12-30T08:55:23.434293400Z","action":"SECURITY_SCAN_PASS","case_id":null,"detail":"blocking=0 warnings=0 suppressed=0 files=116 archives=0","actor":"security"}

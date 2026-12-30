@@ -617,6 +617,16 @@ pub fn register_contract(project_root: &Path, mut spec: ContractSpec) -> Result<
     if spec.id.trim().is_empty() {
         bail!("contract id cannot be empty");
     }
+    if spec.id.contains('/')
+        || spec.id.contains('\\')
+        || spec.id.contains("..")
+        || spec.id.contains('\0')
+    {
+        bail!(
+            "PATH_OUTSIDE_ROOT: contract id '{}' contains invalid path characters",
+            spec.id
+        );
+    }
     if spec.target_symbol.trim().is_empty() {
         bail!("contract target_symbol cannot be empty");
     }
@@ -1124,8 +1134,25 @@ pub fn verify_contract(
                     valid_batch.push(env);
                 }
             }
+            let safe_id: String = spec
+                .id
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
             let tmp_path = crate::storage::lab_root(project_root)
-                .join(format!("contract_batch_{}_{}.jsonl", spec.id, std::process::id()));
+                .join(format!("contract_batch_{safe_id}_{}.jsonl", std::process::id()));
+            if !crate::storage::is_path_inside_root(project_root, &tmp_path) {
+                bail!(
+                    "PATH_OUTSIDE_ROOT: contract batch path '{}' escapes project root",
+                    tmp_path.display()
+                );
+            }
             let mut lines = String::new();
             for row in &valid_batch {
                 lines.push_str(&serde_json::to_string(row)?);

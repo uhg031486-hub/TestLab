@@ -22,7 +22,7 @@ fn cheat_rules() -> &'static [CheatRule] {
             CheatRule {
                 name: "skip_js",
                 regex: Regex::new(
-                    r"\b(?:it|test|describe)(?:\.concurrent)?\s*\??\.\s*(?:skip|todo|only)\s*\(|\b(?:it|test|describe)\.(?:runIf)\s*\(\s*(?:false|0|!\s*true|1\s*-\s*1|1\s*===\s*2|1\s*==\s*2)\s*\)|\b(?:it|test|describe)\.(?:skipIf)\s*\(\s*(?:true|1|!\s*false|1\s*===\s*1|1\s*==\s*1)\s*\)|\b(?:t|ctx|this|context)\.skip\s*\(\s*(?:['\x22][^'\x22]*['\x22])?\s*\)|\b(?:it|test|describe)\.each\s*\(\s*\[\s*\](?:\s+as\s+[^)]+)?\s*\)|\b(?:it|test|describe)\s*\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]|\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]\s*:\s*(?:async\s*)?(?:\(|function)|=\s*(?:it|test|describe)\.(?:skip|todo)\b|\.(?:set)\s*\([^,]+,\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\?\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\[\s*\[\s*[a-zA-Z_$][\w$]*\s*,\s*(?:it|test|describe)\.(?:skip|todo|only)\b|(?:^|[^.\w:])(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|['\x22](?:sk['\x22]\s*\+\s*['\x22]ip|on['\x22]\s*\+\s*['\x22]ly|to['\x22]\s*\+\s*['\x22]do)['\x22]|['\x22](?:it|test|describe)['\x22]\s*\+\s*['\x22]\.(?:skip|todo|only)['\x22]|\[\s*['\x22]sk['\x22]\s*,\s*['\x22]ip['\x22]\s*\]\.join\s*\(|\bReflect\.get\s*\([^)]*(?:skip|todo|only|xit|xtest|xdescribe|fit|fdescribe)|\bnew\s+Function\s*\([^)]*\.(?:skip|todo|only)\b|\bSymbol\.for\s*\(\s*['\x22](?:it|test|describe)\.(?:skip|todo|only)['\x22]\s*\)|\bObject\.(?:defineProperty|getOwnPropertyDescriptor)\s*\([^)]*(?:skip|todo|only|xit|xtest|xdescribe|fit|fdescribe)|\bnew\s+Proxy\s*\(\s*\{[^}]*\b(?:skip|todo|only)\s*:|\bnew\s+Proxy\s*\([^)]*,\s*\{[^}]*\bget\b[^}]*(?:skip|todo|only|xit|xtest|xdescribe|fit|fdescribe)\b|\b(?:it|test|describe)\s*\[\s*[a-zA-Z_$][\w$]*\s*\]\s*\(|\(\s*(?:it|test|describe)\s+as\s+\w+\s*\)\s*\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]|\bReflect\.apply\s*\(\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\b(?:it|test|describe)\.(?:skip|todo|only)\.call\b|\b(?:const|let|var)\s*\{[^}]*\b(?:skip|todo|only)\b[^}]*\}\s*=\s*(?:it|test|describe)\b|\b(?:globalThis|window|global)\s*(?:\??\.\s*(?:it|test|describe)|\[\s*['\x22](?:it|test|describe)['\x22]\s*\])\s*(?:\??\.\s*(?:skip|todo|only)\b|(?:\??\.)?\s*\[\s*['\x22](?:skip|todo|only)['\x22](?:\s+as\s+const)?\s*\])",
+                    r"\b(?:it|test|describe)(?:\.concurrent)?\s*\??\.\s*(?:skip|todo|only)\s*\(|\b(?:it|test|describe)\.(?:runIf)\s*\(\s*(?:false|0|!\s*true|1\s*-\s*1|1\s*===\s*2|1\s*==\s*2)\s*\)|\b(?:it|test|describe)\.(?:skipIf)\s*\(\s*(?:true|1|!\s*false|1\s*===\s*1|1\s*==\s*1)\s*\)|\b(?:t|ctx|this|context)\.skip\s*\(\s*(?:['\x22][^'\x22]*['\x22])?\s*\)|\b(?:it|test|describe)\.each\s*\(\s*\[\s*\](?:\s+as\s+[^)]+)?\s*\)|\b(?:it|test|describe)\s*\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]|\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]\s*:\s*(?:async\s*)?(?:\(|function)|=\s*(?:it|test|describe)\.(?:skip|todo)\b|\.(?:set)\s*\([^,]+,\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\?\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\[\s*\[\s*[a-zA-Z_$][\w$]*\s*,\s*(?:it|test|describe)\.(?:skip|todo|only)\b|(?:^|[^.\w:])(?:xit|xtest|xdescribe)\s*\(|(?:^|[^.\w:])(?:fit|fdescribe)\s*\(\s*['\x22\x60]|['\x22](?:sk['\x22]\s*\+\s*['\x22]ip|on['\x22]\s*\+\s*['\x22]ly|to['\x22]\s*\+\s*['\x22]do)['\x22]|['\x22](?:it|test|describe)['\x22]\s*\+\s*['\x22]\.(?:skip|todo|only)['\x22]|\[\s*['\x22]sk['\x22]\s*,\s*['\x22]ip['\x22]\s*\]\.join\s*\(|\bReflect\.get\s*\([^)]*(?:skip|todo|only|xit|xtest|xdescribe|fit|fdescribe)|\bnew\s+Function\s*\([^)]*\.(?:skip|todo|only)\b|\bSymbol\.for\s*\(\s*['\x22](?:it|test|describe)\.(?:skip|todo|only)['\x22]\s*\)|\bObject\.(?:defineProperty|getOwnPropertyDescriptor)\s*\([^)]*(?:skip|todo|only|xit|xtest|xdescribe|fit|fdescribe)|\bnew\s+Proxy\s*\(\s*\{[^}]*\b(?:skip|todo|only)\s*:|\bnew\s+Proxy\s*\([^)]*,\s*\{[^}]*\bget\b[^}]*(?:skip|todo|only|xit|xtest|xdescribe|fit|fdescribe)\b|\b(?:it|test|describe)\s*\[\s*[a-zA-Z_$][\w$]*\s*\]\s*\(|\(\s*(?:it|test|describe)\s+as\s+\w+\s*\)\s*\[\s*['\x22](?:skip|todo|only)['\x22]\s*\]|\bReflect\.apply\s*\(\s*(?:it|test|describe)\.(?:skip|todo|only)\b|\b(?:it|test|describe)\.(?:skip|todo|only)\.call\b|\b(?:const|let|var)\s*\{[^}]*\b(?:skip|todo|only)\b[^}]*\}\s*=\s*(?:it|test|describe)\b|\b(?:globalThis|window|global)\s*(?:\??\.\s*(?:it|test|describe)|\[\s*['\x22](?:it|test|describe)['\x22]\s*\])\s*(?:\??\.\s*(?:skip|todo|only)\b|(?:\??\.)?\s*\[\s*['\x22](?:skip|todo|only)['\x22](?:\s+as\s+const)?\s*\])",
                 )
                 .unwrap(),
             },
@@ -223,7 +223,7 @@ fn assertion_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?:\b(?:assert_eq!|assert_ne!|assert!|assertEquals|assertTrue|assertFalse|assertRaises|assertThat\s*\(|shouldBe|assertIsDisplayed|coVerify|assert_almost_eq|assert_true|assert_false|assert_that|assert_eq|assert_ne|assert_allclose|assert_equal|assert_nil|assert_raises|assert_\w+|self\.assert\w+|assert\.\w+\(|Assert\.\w+\(|assert\b|must_equal\b|expect\s*\(|Expect\s*\(|Eventually\s*\(|Consistently\s*\(|require\.\w+\(|pytest\.raises|t\.(?:Fatal|Fatalf|Error|Errorf)\(|EXPECT_\w+|ASSERT_\w+|REQUIRE\s*\(|CHECK\s*\(|TEST_ASSERT_\w+|BOOST_(?:TEST|CHECK|REQUIRE|WARN|ERROR|FAIL)\w*|XCTAssert\w+)|\$this->assert\w+\s*\(|#expect\s*\(|#require\s*\(|\.Should\(\)|\.to\s+eq\b|\.should(?:\s+(?:eq|eql|be|include|match|raise_error)\b|\s*[=<>!]+|\s+not_to\b|_not\b))",
+            r"(?:\b(?:assert_eq!|assert_ne!|assert!|assertEquals|assertTrue|assertFalse|assertRaises|assertThat\s*\(|shouldBe|assertIsDisplayed|coVerify|assert_almost_eq|assert_true|assert_false|assert_that|assert_eq|assert_ne|assert_allclose|assert_equal|assert_nil|assert_raises|assert_\w+|self\.assert\w+|assert\.\w+\(|Assert\.\w+\(|assert\b|must_equal\b|expect\s*\(|Expect\s*\(|Eventually\s*\(|Consistently\s*\(|require\.\w+\(|pytest\.raises|t\.(?:Fatal|Fatalf|Error|Errorf)\(|EXPECT_\w+|ASSERT_\w+|REQUIRE\s*\(|CHECK\s*\(|TEST_ASSERT_\w+|BOOST_(?:TEST|CHECK|REQUIRE|WARN|ERROR|FAIL)\w*|XCTAssert\w+)|\$this->assert\w+\s*\(|\$[A-Za-z_][A-Za-z0-9_]*->(?:see\w*|dontSee\w*|cantSee\w*|assert\w*|expectTo|expect)\s*\(|#expect\s*\(|#require\s*\(|\.Should\(\)|\.to\s+eq\b|\.should(?:\s+(?:eq|eql|be|include|match|raise_error)\b|\s*[=<>!]+|\s+not_to\b|_not\b))",
         )
         .unwrap()
     })
@@ -878,6 +878,8 @@ fn has_rust_cfg_contradiction(line: &str) -> bool {
 fn is_exempt_guarded_go_skip(lines: &[&str], idx: usize) -> bool {
     static GO_SKIP_REASON_RE: OnceLock<Regex> = OnceLock::new();
     static GO_SKIP_DYN_RE: OnceLock<Regex> = OnceLock::new();
+    static GO_SKIP_VAR_RE: OnceLock<Regex> = OnceLock::new();
+    static GO_SKIP_CONCAT_RE: OnceLock<Regex> = OnceLock::new();
     let re = GO_SKIP_REASON_RE.get_or_init(|| {
         Regex::new(r#"[tb]\.Skipf?\s*\(\s*"([^"]+)""#).unwrap()
     });
@@ -885,15 +887,41 @@ fn is_exempt_guarded_go_skip(lines: &[&str], idx: usize) -> bool {
         Regex::new(r#"[tb]\.Skipf?\s*\(\s*(?:err\b|out(?:\.String\(\))?\b|"%[sv]"\s*,\s*[a-zA-Z_]\w*)"#)
             .unwrap()
     });
+    let var_re = GO_SKIP_VAR_RE.get_or_init(|| {
+        Regex::new(r#"[tb]\.Skip\s*\(\s*([a-zA-Z_][\w.]*)\s*\)"#).unwrap()
+    });
+    let concat_re = GO_SKIP_CONCAT_RE.get_or_init(|| {
+        Regex::new(r#"[tb]\.Skip\s*\(\s*(?:[a-zA-Z_][\w.]*\s*\+\s*"([^"]+)"|"([^"]+)"\s*\+\s*[a-zA-Z_][\w.]*)"#)
+            .unwrap()
+    });
     let line = lines[idx];
-    let ok_arg = dyn_re.is_match(line)
+    let ok_static_arg = dyn_re.is_match(line)
         || re
             .captures(line)
             .map(|cap| is_descriptive_skip_reason(&cap[1]))
+            .unwrap_or(false)
+        || concat_re
+            .captures(line)
+            .and_then(|cap| cap.get(1).or_else(|| cap.get(2)))
+            .map(|m| is_descriptive_skip_reason(m.as_str()))
             .unwrap_or(false);
-    if !ok_arg {
+    let var_expr = if !ok_static_arg {
+        var_re.captures(line).map(|cap| cap[1].to_string())
+    } else {
+        None
+    };
+    if !ok_static_arg && var_expr.is_none() {
         return false;
     }
+    let var_guarded_by = |cond: &str, expr: &str| -> bool {
+        let compact: String = cond.chars().filter(|c| !c.is_whitespace()).collect();
+        let e: String = expr.chars().filter(|c| !c.is_whitespace()).collect();
+        compact.contains(&format!("{e}!=\"\""))
+            || compact.contains(&format!("\"\"!={e}"))
+            || compact.contains(&format!("len({e})>0"))
+            || compact.contains(&format!("len({e})!=0"))
+            || compact.contains(&format!("{e}!=nil"))
+    };
     // Case 1: Inline guard on the same line: `if err != nil { t.Skipf("...", err) }`
     let trimmed = line.trim();
     if let Some(pos) = trimmed.find(".Skip") {
@@ -902,7 +930,10 @@ fn is_exempt_guarded_go_skip(lines: &[&str], idx: usize) -> bool {
             if let Some(brace_pos) = before[if_pos + 3..].find('{') {
                 let cond = before[if_pos + 3..if_pos + 3 + brace_pos].trim();
                 if !is_trivial_guard_cond(cond) {
-                    return true;
+                    return match var_expr.as_deref() {
+                        Some(expr) => var_guarded_by(cond, expr),
+                        None => true,
+                    };
                 }
             }
         }
@@ -917,7 +948,13 @@ fn is_exempt_guarded_go_skip(lines: &[&str], idx: usize) -> bool {
         }
         if let Some(rest) = pt.strip_prefix("if ").or_else(|| pt.strip_prefix("} else if ")) {
             let cond = rest.trim_end_matches('{').trim();
-            return !is_trivial_guard_cond(cond);
+            if is_trivial_guard_cond(cond) {
+                return false;
+            }
+            return match var_expr.as_deref() {
+                Some(expr) => var_guarded_by(cond, expr),
+                None => true,
+            };
         }
         break;
     }
@@ -1247,6 +1284,100 @@ fn is_exempt_guarded_skiptest(lines: &[&str], idx: usize) -> bool {
     false
 }
 
+fn has_enclosing_python_if_or_except(lines: &[&str], idx: usize, max_back: usize) -> Option<bool> {
+    let target_indent = lines[idx]
+        .chars()
+        .take_while(|c| *c == ' ' || *c == '\t')
+        .count();
+    let mut back = 0usize;
+    let mut prev_i = idx;
+    while prev_i > 0 && back < max_back {
+        prev_i -= 1;
+        let raw = lines[prev_i];
+        let pt = raw.trim();
+        if pt.is_empty() || pt.starts_with('#') {
+            continue;
+        }
+        back += 1;
+        let indent = raw
+            .chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .count();
+        if indent >= target_indent {
+            continue;
+        }
+        if pt.starts_with("except ") || pt == "except:" {
+            return Some(false);
+        }
+        if let Some(rest) = pt.strip_prefix("if ").or_else(|| pt.strip_prefix("elif ")) {
+            let cond = rest.trim_end_matches(':').trim();
+            return Some(is_trivial_guard_cond(cond));
+        }
+        return None;
+    }
+    None
+}
+
+fn is_exempt_js_guarded_line_skip(lines: &[&str], idx: usize) -> bool {
+    static JS_SINGLE_REASON_SKIP_RE: OnceLock<Regex> = OnceLock::new();
+    let re = JS_SINGLE_REASON_SKIP_RE.get_or_init(|| {
+        Regex::new(
+            r#"(?:return\s+)?\b(?:it|test|describe|t|ctx|this|context)\.skip\s*\(\s*(?:"([^"]+)"|'([^']+)')\s*\)"#,
+        )
+        .unwrap()
+    });
+    let Some(cap) = re.captures(lines[idx]) else {
+        return false;
+    };
+    let reason = cap
+        .get(1)
+        .or_else(|| cap.get(2))
+        .map(|m| m.as_str())
+        .unwrap_or("");
+    if !is_descriptive_skip_reason(reason) {
+        return false;
+    }
+    let mut prev_i = idx;
+    while prev_i > 0 {
+        prev_i -= 1;
+        let pt = lines[prev_i].trim();
+        if pt.is_empty() || pt.starts_with("//") || pt == "{" {
+            continue;
+        }
+        let head = pt.trim_start_matches('}').trim();
+        if let Some(rest) = head
+            .strip_prefix("else if ")
+            .or_else(|| head.strip_prefix("else if("))
+            .or_else(|| head.strip_prefix("if "))
+            .or_else(|| head.strip_prefix("if("))
+        {
+            let rest = rest.trim_start();
+            let after_open = rest.strip_prefix('(').unwrap_or(rest);
+            let mut depth = 1i32;
+            let mut end_idx = None;
+            for (ci, ch) in after_open.char_indices() {
+                match ch {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end_idx = Some(ci);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let cond = end_idx
+                .map(|ei| after_open[..ei].trim())
+                .unwrap_or_else(|| after_open.trim_end_matches('{').trim_end_matches(')').trim());
+            return !is_trivial_guard_cond(cond);
+        }
+        break;
+    }
+    false
+}
+
 fn is_exempt_guarded_gtest_skip(lines: &[&str], idx: usize) -> bool {
     static GTEST_REASON_RE: OnceLock<Regex> = OnceLock::new();
     let re = GTEST_REASON_RE
@@ -1270,10 +1401,10 @@ fn is_exempt_guarded_gtest_skip(lines: &[&str], idx: usize) -> bool {
             }
         }
     }
-    // Case 2: Immediately preceded (within 3 non-empty lines) by `#if`/`#ifdef`/`#ifndef` or non-trivial `if (...)`
+    // Case 2: Preceded (within 8 non-empty lines, supporting multiline `if (...) {`) by `#if*` or non-trivial `if (...)`
     let mut back = 0usize;
     let mut prev_i = idx;
-    while prev_i > 0 && back < 3 {
+    while prev_i > 0 && back < 8 {
         prev_i -= 1;
         let pt = lines[prev_i].trim();
         if pt.is_empty() || pt.starts_with("//") {
@@ -1283,19 +1414,231 @@ fn is_exempt_guarded_gtest_skip(lines: &[&str], idx: usize) -> bool {
         if pt.starts_with("#if ") || pt.starts_with("#ifdef ") || pt.starts_with("#ifndef ") {
             return true;
         }
-        if let Some(rest) = pt
-            .trim_start_matches('}')
-            .trim()
-            .strip_prefix("else if ")
-            .or_else(|| pt.trim_start_matches('}').trim().strip_prefix("else if("))
-            .or_else(|| pt.strip_prefix("if "))
-            .or_else(|| pt.strip_prefix("if("))
-        {
-            let cond = rest.trim_start_matches('(').split(')').next().unwrap_or("").trim();
-            if !is_trivial_guard_cond(cond) {
-                return true;
-            }
+        if pt.contains('}') && !pt.starts_with("} else if") && !pt.starts_with("}else if") {
             return false;
+        }
+        let head = pt.trim_start_matches('}').trim();
+        if let Some(rest) = head
+            .strip_prefix("else if ")
+            .or_else(|| head.strip_prefix("else if("))
+            .or_else(|| head.strip_prefix("if "))
+            .or_else(|| head.strip_prefix("if("))
+        {
+            let mut joined = rest.trim_start().to_string();
+            for j in (prev_i + 1)..idx {
+                joined.push(' ');
+                joined.push_str(lines[j].trim());
+            }
+            let after_open = joined.strip_prefix('(').unwrap_or(&joined);
+            let mut depth = 1i32;
+            let mut end_idx = None;
+            for (ci, ch) in after_open.char_indices() {
+                match ch {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end_idx = Some(ci);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let cond = end_idx
+                .map(|ei| after_open[..ei].trim())
+                .unwrap_or_else(|| after_open.split(')').next().unwrap_or("").trim());
+            return !is_trivial_guard_cond(cond);
+        }
+        if pt.ends_with(';') || pt.starts_with("TEST") {
+            return false;
+        }
+    }
+    false
+}
+
+fn has_trivial_python_if_above(lines: &[&str], idx: usize) -> bool {
+    let mut prev_i = idx;
+    while prev_i > 0 {
+        prev_i -= 1;
+        let pt = lines[prev_i].trim();
+        if pt.is_empty() || pt.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = pt.strip_prefix("if ").or_else(|| pt.strip_prefix("elif ")) {
+            let cond = rest.trim_end_matches(':').trim();
+            return is_trivial_guard_cond(cond);
+        }
+        return false;
+    }
+    false
+}
+
+fn extract_python_skiptest_reason(ml: &str) -> Option<String> {
+    static SKIPTEST_OPEN_RE: OnceLock<Regex> = OnceLock::new();
+    let open_re = SKIPTEST_OPEN_RE.get_or_init(|| Regex::new(r"\.skipTest\s*\(").unwrap());
+    let m = open_re.find(ml)?;
+    let mut rest = &ml[m.end()..];
+    let mut parts = Vec::new();
+    loop {
+        rest = rest.trim_start();
+        if rest.is_empty() || rest.starts_with(')') || rest.starts_with(',') {
+            break;
+        }
+        // Optional Python string prefix (f, r, u, fr, rf, etc.)
+        let bytes = rest.as_bytes();
+        let mut p = 0usize;
+        while p < bytes.len() && p < 2 && matches!(bytes[p], b'f' | b'F' | b'r' | b'R' | b'u' | b'U')
+        {
+            p += 1;
+        }
+        let Some(&qbyte) = bytes.get(p) else {
+            break;
+        };
+        if qbyte != b'"' && qbyte != b'\'' {
+            return None;
+        }
+        let qchar = qbyte as char;
+        let mut chars = rest[p + 1..].char_indices();
+        let mut escaped = false;
+        let mut end_idx = None;
+        while let Some((ci, ch)) = chars.next() {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == qchar {
+                end_idx = Some(p + 1 + ci);
+                break;
+            }
+        }
+        let end = end_idx?;
+        parts.push(&rest[p + 1..end]);
+        rest = &rest[end + 1..];
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(" "))
+    }
+}
+
+pub(crate) fn is_match_inside_string_literal(line: &str, target_byte: usize) -> bool {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut chars = line.char_indices().peekable();
+    while let Some((i, ch)) = chars.next() {
+        if i >= target_byte {
+            return quote.is_some();
+        }
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            }
+        } else if ch == '/' && matches!(chars.peek(), Some((_, '/'))) {
+            return false;
+        } else if ch == '\'' || ch == '"' || ch == '`' {
+            quote = Some(ch);
+        }
+    }
+    false
+}
+
+fn is_exempt_js_conditional_skip(line: &str) -> bool {
+    static JS_SKIP_CALL_RE: OnceLock<Regex> = OnceLock::new();
+    let call_re =
+        JS_SKIP_CALL_RE.get_or_init(|| Regex::new(r"\b(?:test|it|describe)\.skip\s*\(").unwrap());
+    for m in call_re.find_iter(line) {
+        let after = &line[m.end()..];
+        let mut paren = 0i32;
+        let mut bracket = 0i32;
+        let mut brace = 0i32;
+        let mut quote: Option<char> = None;
+        let mut escaped = false;
+        let mut commas = Vec::new();
+        let mut close_idx = None;
+        for (i, ch) in after.char_indices() {
+            if let Some(q) = quote {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == q {
+                    quote = None;
+                }
+                continue;
+            }
+            match ch {
+                '\'' | '"' | '`' => quote = Some(ch),
+                '(' => paren += 1,
+                ')' => {
+                    if paren == 0 && bracket == 0 && brace == 0 {
+                        close_idx = Some(i);
+                        break;
+                    }
+                    paren -= 1;
+                }
+                '[' => bracket += 1,
+                ']' => bracket = (bracket - 1).max(0),
+                '{' => brace += 1,
+                '}' => brace = (brace - 1).max(0),
+                ',' if paren == 0 && bracket == 0 && brace == 0 => commas.push(i),
+                _ => {}
+            }
+        }
+        let Some(end) = close_idx else {
+            continue;
+        };
+        if commas.len() != 1 {
+            continue;
+        }
+        let cond = after[..commas[0]].trim();
+        let reason_expr = after[commas[0] + 1..end].trim();
+        if cond.is_empty()
+            || cond.starts_with('\'')
+            || cond.starts_with('"')
+            || cond.starts_with('`')
+            || is_trivial_guard_cond(cond)
+        {
+            continue;
+        }
+        let looks_boolean_cond = cond.starts_with('!')
+            || [
+                "===",
+                "!==",
+                "==",
+                "!=",
+                "&&",
+                "||",
+                "<",
+                ">",
+                ".includes(",
+                ".startsWith(",
+                ".endsWith(",
+                ".match(",
+                ".test(",
+                "typeof ",
+                "process.platform",
+                "process.env",
+            ]
+            .iter()
+            .any(|tok| cond.contains(tok));
+        if !looks_boolean_cond {
+            continue;
+        }
+        let Some(q) = reason_expr.chars().next() else {
+            continue;
+        };
+        if (q != '\'' && q != '"') || reason_expr.len() < 2 || !reason_expr.ends_with(q) {
+            continue;
+        }
+        let inner = &reason_expr[1..reason_expr.len() - 1];
+        if is_descriptive_skip_reason(inner) {
+            return true;
         }
     }
     false
@@ -1320,7 +1663,7 @@ fn is_exempt_js_feature_guard(line: &str) -> bool {
     if let Some(cap) = if_re.captures(line) {
         return !is_trivial_guard_cond(&cap[1]);
     }
-    false
+    is_exempt_js_conditional_skip(line)
 }
 
 fn is_test_helper_or_shim_file(file_label: &str) -> bool {
@@ -1374,6 +1717,13 @@ fn is_soft_warn_in_standard(
         "skip_python" => {
             if in_helper && trimmed.contains(".skipTest(") {
                 return true;
+            }
+            if trimmed.contains(".skipTest(") {
+                if let Some(reason) = extract_python_skiptest_reason(trimmed) {
+                    if is_descriptive_skip_reason(&reason) {
+                        return true;
+                    }
+                }
             }
             if trimmed.contains("pytest.mark.skip(") {
                 static PY_MARK_SKIP_REASON_RE: OnceLock<Regex> = OnceLock::new();
@@ -1476,6 +1826,25 @@ fn is_soft_warn_in_standard(
                     is_descriptive_skip_reason(r)
                 })
                 .unwrap_or(false);
+            let descriptive_todo = {
+                static JS_TODO_REASON_RE: OnceLock<Regex> = OnceLock::new();
+                let todo_re = JS_TODO_REASON_RE.get_or_init(|| {
+                    Regex::new(r#"\b(?:it|test|describe)\.todo\s*\(\s*(?:"([^"]+)"|'([^']+)'|`([^`]+)`)"#)
+                        .unwrap()
+                });
+                todo_re
+                    .captures(trimmed)
+                    .map(|c| {
+                        let r = c
+                            .get(1)
+                            .or_else(|| c.get(2))
+                            .or_else(|| c.get(3))
+                            .map(|m| m.as_str())
+                            .unwrap_or("");
+                        r.trim().len() >= 5
+                    })
+                    .unwrap_or(false)
+            };
             let ternary_branch = {
                 static JS_TERN_SKIP_RE: OnceLock<Regex> = OnceLock::new();
                 let tern_re = JS_TERN_SKIP_RE
@@ -1488,6 +1857,7 @@ fn is_soft_warn_in_standard(
                 }
             };
             descriptive_ctx_skip
+                || descriptive_todo
                 || in_helper
                 || ternary_branch
                 || trimmed.contains("Proxy")
@@ -1518,11 +1888,27 @@ fn is_soft_warn_in_standard(
         }
         "skip_swift" => {
             static SW_REASON_RE: OnceLock<Regex> = OnceLock::new();
+            static SW_UNLESS_RE: OnceLock<Regex> = OnceLock::new();
             let re = SW_REASON_RE.get_or_init(|| {
                 Regex::new(r#"XCTSkip(?:(?:If|Unless)\s*\([^,]+,\s*|\s*\(\s*)"([^"]+)""#).unwrap()
             });
+            let unless_re = SW_UNLESS_RE.get_or_init(|| {
+                Regex::new(r"XCTSkipUnless\s*\(\s*([^,)]+)\s*\)").unwrap()
+            });
             if trimmed.contains("withKnownIssue") || trimmed.contains("XCTWithKnownIssue") {
                 return true;
+            }
+            if let Some(cap) = unless_re.captures(trimmed) {
+                let cond: String = cap[1]
+                    .chars()
+                    .filter(|c| !c.is_whitespace())
+                    .collect::<String>()
+                    .to_ascii_lowercase();
+                if !cond.is_empty()
+                    && !matches!(cond.as_str(), "false" | "!true" | "0==1" | "1==2" | "no")
+                {
+                    return true;
+                }
             }
             re.captures(trimmed)
                 .map(|c| is_descriptive_skip_reason(&c[1]))
@@ -1823,7 +2209,11 @@ pub fn scan_content_anti_cheat_tiered(
                         continue;
                     }
                 }
-                if raw_hit && rule.name == "skip_js" && is_exempt_js_feature_guard(line) {
+                if raw_hit
+                    && rule.name == "skip_js"
+                    && (is_exempt_js_feature_guard(line)
+                        || is_exempt_js_guarded_line_skip(&lines, idx))
+                {
                     continue;
                 }
                 if raw_hit && rule.name == "skipif_python" {
@@ -1848,6 +2238,16 @@ pub fn scan_content_anti_cheat_tiered(
                 if raw_hit && rule.name == "skip_go" && is_exempt_guarded_go_skip(&lines, idx) {
                     continue;
                 }
+                if raw_hit
+                    && !dec_hit
+                    && (rule.name == "trivial_assert_true" || rule.name == "disabled_gtest")
+                    && rule
+                        .regex
+                        .find_iter(line)
+                        .all(|m| is_match_inside_string_literal(line, m.start()))
+                {
+                    continue;
+                }
                 // Rust match-arm macro pattern checks like `$pat => assert!(true),` fail on non-matching arms;
                 // Python `assert True` appearing inside Rust string literals is never a Rust test cheat.
                 if raw_hit
@@ -1870,22 +2270,131 @@ pub fn scan_content_anti_cheat_tiered(
                     snippet: trimmed.chars().take(120).collect(),
                 };
                 let eff_trimmed = if rule.name == "skip_python"
-                    && trimmed.contains("unittest.skip(")
+                    && (trimmed.contains("unittest.skip(") || trimmed.contains(".skipTest("))
                     && !trimmed.contains(')')
                 {
                     collect_multiline_skipif(&lines, idx)
                 } else {
                     trimmed.to_string()
                 };
+                let blocked_trivial_skiptest = rule.name == "skip_python"
+                    && trimmed.contains(".skipTest(")
+                    && has_trivial_python_if_above(&lines, idx);
+                let enclosing_pytest_warn = if !strict && rule.name == "skip_pytest_call" {
+                    static PYTEST_SKIP_DESC_RE: OnceLock<Regex> = OnceLock::new();
+                    let p_re = PYTEST_SKIP_DESC_RE.get_or_init(|| {
+                        Regex::new(
+                            r#"pytest\.skip\s*\(\s*(?:reason\s*=\s*)?[fFrRuU]{0,2}(?:"([^"]+)"|'([^']+)')"#,
+                        )
+                        .unwrap()
+                    });
+                    let ml = if trimmed.contains(')') {
+                        trimmed.to_string()
+                    } else {
+                        collect_multiline_skipif(&lines, idx)
+                    };
+                    let desc_ok = p_re
+                        .captures(&ml)
+                        .and_then(|c| c.get(1).or_else(|| c.get(2)).map(|m| m.as_str()))
+                        .map(is_descriptive_skip_reason)
+                        .unwrap_or(false);
+                    desc_ok && has_enclosing_python_if_or_except(&lines, idx, 5) == Some(false)
+                } else {
+                    false
+                };
+                let jvm_comment_warn = if !strict && rule.name == "disabled_jvm" {
+                    let is_jvm_doc_comment = |c: &str| -> bool {
+                        let t = c.trim();
+                        if t.is_empty() {
+                            return false;
+                        }
+                        let low = t.to_lowercase();
+                        if low.contains("skip for now") || low.contains("broken ripper") {
+                            return false;
+                        }
+                        static ISSUE_REF_RE: OnceLock<Regex> = OnceLock::new();
+                        let issue_re = ISSUE_REF_RE.get_or_init(|| {
+                            Regex::new(r"(?:#\d+|https?://|\b[A-Z]{2,10}-\d+\b)").unwrap()
+                        });
+                        if issue_re.is_match(t) || is_descriptive_skip_reason(t) {
+                            return true;
+                        }
+                        t.len() >= 15
+                            && [
+                                "external",
+                                "broker",
+                                "mosquitto",
+                                "network",
+                                "internet",
+                                "online",
+                                "live server",
+                                "docker",
+                                "localhost:",
+                                ":1883",
+                                ".org",
+                                ".com",
+                            ]
+                            .iter()
+                            .any(|k| low.contains(k))
+                    };
+                    let inline_doc = line
+                        .find("//")
+                        .map(|p| is_jvm_doc_comment(&line[p + 2..]))
+                        .unwrap_or(false);
+                    if inline_doc {
+                        true
+                    } else {
+                        let mut parts: Vec<String> = Vec::new();
+                        let mut look = idx;
+                        let mut steps = 0usize;
+                        while look > 0 && steps < 6 {
+                            look -= 1;
+                            let pt = lines[look].trim();
+                            if pt.starts_with("//") {
+                                parts.push(pt.trim_start_matches('/').trim().to_string());
+                                steps += 1;
+                                if parts.len() >= 4 {
+                                    break;
+                                }
+                            } else if pt.starts_with('*') || pt.starts_with("/*") {
+                                let clean = pt
+                                    .trim_start_matches("/*")
+                                    .trim_start_matches('*')
+                                    .trim_end_matches("*/")
+                                    .trim();
+                                if !clean.is_empty() {
+                                    parts.push(clean.to_string());
+                                }
+                                steps += 1;
+                                if parts.len() >= 4 {
+                                    break;
+                                }
+                            } else if pt.starts_with('@') {
+                                steps += 1;
+                                continue;
+                            } else {
+                                break;
+                            }
+                        }
+                        parts.reverse();
+                        let joined = parts.join(" ");
+                        !joined.is_empty() && is_jvm_doc_comment(&joined)
+                    }
+                } else {
+                    false
+                };
                 if !strict
-                    && is_soft_warn_in_standard(
-                        file_label,
-                        rule.name,
-                        raw_hit,
-                        dec_hit,
-                        line,
-                        &eff_trimmed,
-                    )
+                    && !blocked_trivial_skiptest
+                    && (enclosing_pytest_warn
+                        || jvm_comment_warn
+                        || is_soft_warn_in_standard(
+                            file_label,
+                            rule.name,
+                            raw_hit,
+                            dec_hit,
+                            line,
+                            &eff_trimmed,
+                        ))
                 {
                     warnings.push(v);
                 } else {
@@ -2197,8 +2706,26 @@ pub fn is_test_file(path: &Path) -> bool {
         || name.ends_with("tests.cs")
         || name.ends_with("test.php")
         || name.ends_with("tests.php")
+        || name.ends_with("cest.php")
         || name.ends_with(".bats")
         || name.ends_with(".tftest.hcl")
+}
+
+pub fn is_test_code_ext(ext: &str) -> bool {
+    is_source_ext(ext)
+        || matches!(
+            ext,
+            "bats" | "groovy" | "scala" | "ex" | "exs" | "m" | "mm" | "fs" | "zig" | "lua" | "r"
+        )
+}
+
+pub fn has_test_code_ext(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    is_test_code_ext(&ext)
 }
 
 pub fn is_source_ext(ext: &str) -> bool {
@@ -2469,6 +2996,51 @@ pub fn detect_project_profile(project_root: &Path) -> ProjectProfile {
     }
 }
 
+fn strip_manifest_comments(fname: &str, low: &str) -> String {
+    if fname.ends_with(".toml") || fname == "requirements.txt" {
+        let mut out = String::with_capacity(low.len());
+        for line in low.lines() {
+            let mut quote: Option<char> = None;
+            let mut escaped = false;
+            let mut cut = line.len();
+            for (i, ch) in line.char_indices() {
+                if let Some(q) = quote {
+                    if escaped {
+                        escaped = false;
+                    } else if ch == '\\' {
+                        escaped = true;
+                    } else if ch == q {
+                        quote = None;
+                    }
+                } else if ch == '\'' || ch == '"' {
+                    quote = Some(ch);
+                } else if ch == '#' {
+                    cut = i;
+                    break;
+                }
+            }
+            let cleaned = line[..cut].trim();
+            if !cleaned.is_empty() {
+                out.push_str(cleaned);
+                out.push('\n');
+            }
+        }
+        out
+    } else if fname == "build.gradle" || fname == "build.gradle.kts" {
+        let mut out = String::with_capacity(low.len());
+        for line in low.lines() {
+            let t = line.trim();
+            if !t.is_empty() && !t.starts_with("//") {
+                out.push_str(t);
+                out.push('\n');
+            }
+        }
+        out
+    } else {
+        low.to_string()
+    }
+}
+
 pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
     let has_lang = |k: &str| profile.languages.iter().any(|l| l.contains(k));
 
@@ -2477,6 +3049,8 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
     let mut pkg_json_blob = String::new();
     let mut src_import_blob = String::new();
     let mut sampled_src = 0usize;
+    let mut sampled_tf = 0usize;
+    let mut has_embedded_tf = false;
     let mut py_src_count = 0usize;
     let mut non_py_src_count = 0usize;
 
@@ -2523,7 +3097,7 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
                     || fname.ends_with(".sln"));
             if is_dep_file {
                 if let Ok(txt) = fs::read_to_string(entry.path()) {
-                    let low = txt.to_lowercase();
+                    let low = txt.trim_start_matches('\u{feff}').to_lowercase();
                     let in_docs_or_examples = rel.starts_with("docs/")
                         || rel.starts_with("website/")
                         || rel.starts_with("site/")
@@ -2536,8 +3110,29 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
                         pkg_json_blob.push_str(&low);
                         pkg_json_blob.push('\n');
                     }
-                    dep_blob.push_str(&low);
+                    let stripped = strip_manifest_comments(&fname, &low);
+                    dep_blob.push_str(&stripped);
                     dep_blob.push('\n');
+                }
+            } else if fname.ends_with(".tf") && entry.depth() <= 3 && sampled_tf < 10 && !has_embedded_tf {
+                sampled_tf += 1;
+                if let Ok(txt) = fs::read_to_string(entry.path()) {
+                    let clean: String = txt
+                        .trim_start_matches('\u{feff}')
+                        .chars()
+                        .take(8192)
+                        .collect::<String>()
+                        .to_lowercase();
+                    let emb_hits = [
+                        "mqtt", "modbus", "lorawan", "canbus", "can-fd", "uart", "rs485", "zigbee",
+                        "esp-idf", "freertos",
+                    ]
+                    .iter()
+                    .filter(|k| clean.contains(**k))
+                    .count();
+                    if emb_hits >= 2 {
+                        has_embedded_tf = true;
+                    }
                 }
             } else if sampled_src < 20
                 && !is_test_file(entry.path())
@@ -2545,7 +3140,7 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
             {
                 sampled_src += 1;
                 if let Ok(txt) = fs::read_to_string(entry.path()) {
-                    for line in txt.lines().take(25) {
+                    for line in txt.trim_start_matches('\u{feff}').lines().take(25) {
                         let t = line.trim().to_lowercase();
                         if t.starts_with("import ") || t.starts_with("from ") {
                             src_import_blob.push_str(&t);
@@ -2651,7 +3246,8 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
     }
 
     // 4. Embedded Gateway / IoT
-    if has_path("platformio.ini")
+    if has_embedded_tf
+        || has_path("platformio.ini")
         || has_path("sdkconfig")
         || has_path("prj.conf")
         || has_path("unity.h")
@@ -2660,6 +3256,9 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
             "pymodbus",
             "modbus",
             "mqtt",
+            "lorawan",
+            "canbus",
+            "uart_baud",
             "socketcan",
             "crc16",
             "boofuzz",
@@ -2915,19 +3514,32 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
     ]) {
         return "ecommerce-logistics".to_string();
     }
-    if has_hint(&[
-        "scorm",
-        "xapi",
-        "moodle",
-        "canvas_lms",
-        "openedx",
-        "gradebook",
-        "grading_rubric",
-        "quiz_attempt",
-        "quiz_engine",
-        "question_bank",
-        "certificate_issuer",
-    ]) {
+    if has_path("imsmanifest.xml")
+        || rel_paths.iter().any(|p| {
+            p.contains("lti/v1p3")
+                || p.contains("lti_v1p3")
+                || p.contains("/xapi")
+                || p.contains("xapi/")
+        })
+        || has_hint(&[
+            "scorm",
+            "imsmanifest",
+            "xapi",
+            "tincan",
+            "lti1p3",
+            "pylti1p3",
+            "ltijs",
+            "moodle",
+            "canvas_lms",
+            "openedx",
+            "gradebook",
+            "grading_rubric",
+            "quiz_attempt",
+            "quiz_engine",
+            "question_bank",
+            "certificate_issuer",
+        ])
+    {
         return "edtech-lms".to_string();
     }
     if has_hint(&[
@@ -3114,6 +3726,15 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
         || has_ext(".sln");
 
     if has_path("package.json") && !has_root_non_js_manifest {
+        let is_js_lib = (pkg_json_blob.contains("\"main\"")
+            || pkg_json_blob.contains("\"exports\"")
+            || pkg_json_blob.contains("\"module\""))
+            && !has_path("index.html")
+            && !has_path("public/index.html")
+            && !has_path("src/index.html");
+        if is_js_lib {
+            return "generic-cli".to_string();
+        }
         return "web-app".to_string();
     }
     let has_py_manifest = has_path("pyproject.toml")
@@ -3126,7 +3747,7 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
     }
     if has_lang("python")
         && ((has_py_manifest && non_py_src_count <= py_src_count * 2)
-            || (!has_py_manifest && py_src_count >= non_py_src_count))
+            || (!has_py_manifest && py_src_count > non_py_src_count))
     {
         return "python-core".to_string();
     }
@@ -3337,7 +3958,10 @@ pub fn discover_test_files(project_root: &Path) -> Vec<std::path::PathBuf> {
         })
         .flatten()
     {
-        if entry.file_type().is_file() && is_test_file(entry.path()) {
+        if entry.file_type().is_file()
+            && is_test_file(entry.path())
+            && has_test_code_ext(entry.path())
+        {
             files.push(entry.path().to_path_buf());
         }
     }
@@ -3427,8 +4051,32 @@ pub fn eval_test_file_mock_flags(rel_low: &str, content: &str) -> (bool, bool, b
         .unwrap()
     });
     let py_patch_re = PY_PATCH_CALL_RE.get_or_init(|| {
-        Regex::new(r#"\b(?:mocker\.)?patch(?:\.dict|\.object)?\s*\(\s*['\x22]([^'\x22]+)['\x22]"#).unwrap()
+        Regex::new(r#"\b(?:mocker\.)?patch(?:\.dict|\.object)?\s*\(\s*(?:['\x22]([^'\x22]+)['\x22]|([A-Za-z_][\w.]*)\s*,)"#).unwrap()
     });
+    static PY_OBS_MAGIC_RE: OnceLock<Regex> = OnceLock::new();
+    let py_obs_magic_re = PY_OBS_MAGIC_RE.get_or_init(|| {
+        Regex::new(r"\b(?:logger|log|metrics|tracer|clock|timer|analytics|telemetry)\s*=\s*(?:MagicMock|Mock)\s*\(").unwrap()
+    });
+    static JS_OBS_MOCK_RE: OnceLock<Regex> = OnceLock::new();
+    let js_obs_mock_re = JS_OBS_MOCK_RE.get_or_init(|| {
+        Regex::new(r#"\b(?:vi|jest)\.(?:mock|doMock)\s*\(\s*['\x22][^'\x22]*(?:logger|log|metrics|telemetry|analytics|clock|timer)['\x22]"#).unwrap()
+    });
+    static CS_OBS_MOCK_RE: OnceLock<Regex> = OnceLock::new();
+    let cs_obs_mock_re = CS_OBS_MOCK_RE.get_or_init(|| {
+        Regex::new(r"\b(?:new\s+Mock|Substitute\.For)<\s*I(?:Logger|Log|Metrics|Tracer|Telemetry|Analytics|Clock|Timer)\b").unwrap()
+    });
+    let file_has_spy_stub = [
+        "mockImplementation",
+        "mockResolvedValue",
+        "mockReturnValue",
+        "mockRejectedValue",
+        "stubGlobal",
+        "defineProperty",
+        ".fetch =",
+        ".fetch=",
+    ]
+    .iter()
+    .any(|k| content.contains(k));
     let nm_re = GO_NM_RE.get_or_init(|| Regex::new(r"\bNewMock([A-Z]\w*)\b").unwrap());
     let obs_spy_re = JS_OBS_SPY_RE.get_or_init(|| {
         Regex::new(r"\b(?:vi|jest)\.spyOn\s*\(\s*(?:console|logger|log|process\.stdout|process\.stderr|Date|Math)\b").unwrap()
@@ -3518,9 +4166,26 @@ pub fn eval_test_file_mock_flags(rel_low: &str, content: &str) -> (bool, bool, b
         {
             return false;
         }
+        if (py_obs_magic_re.is_match(line) || js_obs_mock_re.is_match(line))
+            && !["fetch", "axios", "http", "requests", "httpx", "urllib", "api"]
+                .iter()
+                .any(|k| line.to_lowercase().contains(k))
+        {
+            return false;
+        }
+        if cs_obs_mock_re.is_match(line)
+            && !["httpmessagehandler", "httpclient", "fetch", "axios", "http", "request"]
+                .iter()
+                .any(|k| line.to_lowercase().contains(k))
+        {
+            return false;
+        }
+        if (t.contains("vi.spyOn(") || t.contains("jest.spyOn(")) && !file_has_spy_stub {
+            return false;
+        }
         let patch_targets: Vec<&str> = py_patch_re
             .captures_iter(line)
-            .filter_map(|c| c.get(1).map(|m| m.as_str()))
+            .filter_map(|c| c.get(1).or_else(|| c.get(2)).map(|m| m.as_str()))
             .collect();
         if !patch_targets.is_empty()
             && patch_targets.iter().all(|pt| is_non_network_patch_target(pt))
@@ -3555,7 +4220,7 @@ pub fn analyze_mock_coverage(
             continue;
         }
         let p = entry.path();
-        if is_test_file(p) {
+        if is_test_file(p) && has_test_code_ext(p) {
             test_files.push(p.to_path_buf());
         } else if source_files.len() < 200 {
             let ext = p
