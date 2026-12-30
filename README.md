@@ -128,7 +128,7 @@ Drop a new `adapters/<domain>.json` and run `cargo test --release` — schema an
 
 ---
 
-## Verified Benchmarks (`v2.0.3`)
+## Verified Benchmarks (`v2.0.4`)
 
 Measured locally on Windows x86_64 (`cargo test --release`):
 
@@ -198,7 +198,7 @@ testlab cli optimize baseline --path . --target core --cmd "python bench.py"
 testlab cli hub inbox --target MyProject
 ```
 
-See [CHANGELOG.md](CHANGELOG.md) for full release history (`v1.2.0` → `v2.0.3`).
+See [CHANGELOG.md](CHANGELOG.md) for full release history (`v1.2.0` → `v2.0.4`).
 
 ---
 

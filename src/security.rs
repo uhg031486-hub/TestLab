@@ -727,6 +727,8 @@ fn is_sequential_dummy_secret(raw_val: &str) -> bool {
         "npm_",
         "AIza",
         "xoxb-",
+        "tskey-auth-",
+        "tskey-api-",
     ] {
         if let Some(rest) = body.strip_prefix(pfx) {
             body = rest;
@@ -741,7 +743,21 @@ fn is_sequential_dummy_secret(raw_val: &str) -> bool {
         .windows(2)
         .filter(|w| w[0].is_ascii_alphanumeric() && w[1].is_ascii_alphanumeric() && w[0].abs_diff(w[1]) <= 1)
         .count();
-    seq_pairs * 100 >= (bytes.len() - 1) * 70
+    if seq_pairs * 100 >= (bytes.len() - 1) * 70 {
+        return true;
+    }
+    // Catch alphabetical sequential dummies with interleaved digits (e.g. `k1AbCdEfGh2IjKlMnOpQrStUv`).
+    let alpha_bytes: Vec<u8> = bytes.iter().copied().filter(|b| b.is_ascii_alphabetic()).collect();
+    if alpha_bytes.len() >= 14 {
+        let a_seq = alpha_bytes
+            .windows(2)
+            .filter(|w| w[0].abs_diff(w[1]) <= 1)
+            .count();
+        if a_seq * 100 >= (alpha_bytes.len() - 1) * 75 {
+            return true;
+        }
+    }
+    false
 }
 
 /// Public helper reused by `redteam.rs` to find secrets in text with strict redaction.
@@ -928,13 +944,24 @@ pub fn find_secret_matches_in_text_opts(
                         }
                     }
                 }
+                if rule.rule_id == "SECRET_GOOGLE_API_KEY" {
+                    let body = raw_val
+                        .strip_prefix("AIzaSy")
+                        .or_else(|| raw_val.strip_prefix("AIza"))
+                        .unwrap_or(raw_val);
+                    let zero_count = body.bytes().filter(|b| *b == b'0').count();
+                    if zero_count >= 20 {
+                        continue;
+                    }
+                }
                 if rule.rule_id == "SECRET_HTTP_BASIC_AUTH_URL" {
                     let low = raw_val.to_lowercase();
                     if low.contains(":<") || low.contains(":${") {
                         continue;
                     }
                     if let Some((creds, host_part)) = low.rsplit_once('@') {
-                        let pw = creds.rsplit(':').next().unwrap_or("");
+                        let raw_pw = creds.rsplit(':').next().unwrap_or("");
+                        let pw = raw_pw.split('#').next().unwrap_or(raw_pw);
                         let is_bare_env = pw.starts_with('$')
                             && pw.len() > 1
                             && pw[1..].chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
@@ -946,6 +973,27 @@ pub fn find_secret_matches_in_text_opts(
                             continue;
                         }
                         let host = host_part.split(&[':', '/'][..]).next().unwrap_or(host_part);
+                        let line_txt = text
+                            .lines()
+                            .nth(line_1idx.saturating_sub(1))
+                            .unwrap_or("")
+                            .trim_start();
+                        let is_comment_line = line_txt.starts_with("//")
+                            || line_txt.starts_with('#')
+                            || line_txt.starts_with('*')
+                            || line_txt.starts_with("/*");
+                        if is_comment_line
+                            && (host.len() == 1
+                                || matches!(host, "host" | "myhost" | "example" | "example.com" | "example.org" | "example.net")
+                                || host.ends_with(".invalid")
+                                || host.ends_with(".example"))
+                            && matches!(
+                                pw,
+                                "secret" | "pass" | "password" | "token" | "key" | "pwd" | "changeme" | "s3cret"
+                            )
+                        {
+                            continue;
+                        }
                         let is_local_or_rfc2606 = host == "localhost"
                             || host == "127.0.0.1"
                             || matches!(host, "host" | "myhost" | "example" | "example.com" | "example.org" | "example.net")
@@ -2252,8 +2300,56 @@ fn scan_text_blob_inner(
     // W5-01 + SEC-W6-08: Decode sourcemap sourcesContent AND metadata fields with bounded depth.
     if rel_low.ends_with(".map") && map_depth < 2 {
         if let Ok(mut val) = serde_json::from_str::<Value>(text) {
-            if val.get("sourcesContent").is_some() || val.get("sourceRoot").is_some() {
+            if val.get("sourcesContent").is_some() || val.get("sourceRoot").is_some() || val.get("sources").is_some() {
                 let mut map_out = Vec::new();
+                if let Some(srcs) = val.get("sources").and_then(|v| v.as_array()) {
+                    for item in srcs {
+                        if let Some(sp) = item.as_str() {
+                            let norm_sp = sp.replace('\\', "/").to_ascii_lowercase();
+                            let base = norm_sp.rsplit('/').next().unwrap_or(&norm_sp);
+                            let is_safe_env = base == ".env.example"
+                                || base == ".env.sample"
+                                || base == ".env.template"
+                                || base == ".env.dist";
+                            let is_sensitive = !is_safe_env
+                                && (base == ".env"
+                                    || base.starts_with(".env.")
+                                    || matches!(
+                                        base,
+                                        "id_rsa"
+                                            | "id_ed25519"
+                                            | "id_ecdsa"
+                                            | ".netrc"
+                                            | ".npmrc"
+                                            | ".pgpass"
+                                            | "credentials.json"
+                                            | "service-account.json"
+                                    )
+                                    || base.ends_with(".pem")
+                                    || base.ends_with(".key")
+                                    || base.ends_with(".p12")
+                                    || base.ends_with(".pfx"));
+                            if is_sensitive {
+                                let masked = format!("source:{}", base);
+                                map_out.push(SecurityFinding {
+                                    rule_id: "SOURCEMAP_SENSITIVE_SOURCE".to_string(),
+                                    severity: "high".to_string(),
+                                    file: rel_file.to_string(),
+                                    line: 1,
+                                    message: format!(
+                                        "Sourcemap '{rel_file}' exposes sensitive source path '{base}'."
+                                    ),
+                                    masked_excerpt: masked.clone(),
+                                    fingerprint: fingerprint_for(
+                                        "SOURCEMAP_SENSITIVE_SOURCE",
+                                        rel_file,
+                                        &masked,
+                                    ),
+                                });
+                            }
+                        }
+                    }
+                }
                 if let Some(arr) = val.get("sourcesContent").and_then(|v| v.as_array()) {
                     for (si, item) in arr.iter().enumerate() {
                         if let Some(sc) = item.as_str() {

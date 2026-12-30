@@ -1,7 +1,7 @@
 {
   "name": "testlab",
   "description": "Lab-first Rust testing laboratory (22 MCP tools, ~7ms anti-cheat hooks, output security gate, 27 domain adapters, Entity A->B guards & token-saving outputs) built before your product exists.",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "author": {
     "name": "Quang Huy",
     "url": "https://github.com/uhg031486-hub"

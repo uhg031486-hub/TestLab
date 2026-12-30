@@ -1,7 +1,7 @@
 ---
 trigger: always_on
 ---
-# TestLab Guardrails (v2.0.3)
+# TestLab Guardrails (v2.0.4)
 Active in repos with `.testlab/` (new products: `lab_init` first; untouched legacy repos: `lab_init(brownfield: true)` only for substantial work).
 - **MCP fallback**: If `lab_*` is unmounted, run `testlab cli <init|status|audit|run|glossary|req|family|corpus|contract|mutate|stateful|redteam|openapi|optimize|hub|security> --path .` (never edit `.testlab/`).
 - **Context**: `lab_memory_query(brief: true)` before edits; `lab_checkpoint(action: "save")` before `/compact`.

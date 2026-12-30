@@ -5,7 +5,7 @@
   "mode": "enforce",
   "brownfield": true,
   "created_at": "2026-12-26T19:56:36.369576300Z",
-  "updated_at": "2026-12-30T10:59:32.278654Z",
+  "updated_at": "2026-12-30T15:15:08.495637400Z",
   "profile": {
     "languages": [
       "python",
@@ -16,8 +16,8 @@
       "cargo-test"
     ],
     "source_files": 27,
-    "source_loc": 33145,
-    "test_files": 40
+    "source_loc": 33453,
+    "test_files": 41
   },
   "commands": {
     "fast": "cargo test --lib",
@@ -33,7 +33,7 @@
     "min_locked_cases": 40,
     "min_assertions_total": 1195,
     "min_variants_executed": 1000000,
-    "peak_passed": 200
+    "peak_passed": 203
   },
   "strict_anti_cheat": false
 }

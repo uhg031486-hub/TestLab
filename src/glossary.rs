@@ -609,9 +609,30 @@ fn find_token_boundary_spans(haystack: &str, needle: &str) -> Vec<(usize, usize)
         let left_ok = if !needle_first_alnum || needle_first_unspaced {
             true
         } else {
-            match haystack[..idx].chars().next_back() {
-                Some(b) => !b.is_alphanumeric() && !is_nfd_combining(b),
+            let before = &haystack[..idx];
+            match before.chars().next_back() {
+                Some(b) if !b.is_alphanumeric() && !is_nfd_combining(b) => true,
                 None => true,
+                _ => {
+                    // Allow Arabic definite article clitics (`ال`, `وال`, `بال`, `كال`, `لال`, `فال`)
+                    // right before an Arabic word (>= 3 chars) at a word boundary.
+                    let is_ar_needle = needle.chars().all(|c| {
+                        ('\u{0600}'..='\u{06FF}').contains(&c) || c.is_whitespace()
+                    }) && needle.chars().count() >= 3;
+                    is_ar_needle
+                        && ["وال", "بال", "كال", "لال", "فال", "ال"].iter().any(|pfx| {
+                            if let Some(rest) = before.strip_suffix(pfx) {
+                                rest.is_empty()
+                                    || rest
+                                        .chars()
+                                        .next_back()
+                                        .map(|c| !c.is_alphanumeric() && !is_nfd_combining(c))
+                                        .unwrap_or(true)
+                            } else {
+                                false
+                            }
+                        })
+                }
             }
         };
 
@@ -767,7 +788,18 @@ fn is_contextual_homograph_or_place_fp(
     let before = &haystack_folded[..start];
     let after = haystack_folded.get(end..).unwrap_or("");
     if (term_folded == "灵石" || term_folded == "靈石")
-        && (after.starts_with('矿') || after.starts_with('礦'))
+        && (after.starts_with('矿')
+            || after.starts_with('礦')
+            || after.starts_with('县')
+            || after.starts_with('縣')
+            || after.starts_with('镇')
+            || after.starts_with('鎮')
+            || after.starts_with('市')
+            || after.starts_with('区')
+            || after.starts_with('區')
+            || after.starts_with('乡')
+            || after.starts_with('鄉')
+            || after.starts_with('村'))
     {
         return true;
     }
@@ -822,6 +854,20 @@ fn is_contextual_homograph_or_place_fp(
             "من السنوات",
         ];
         if AR_COLLOCATES.iter().any(|c| win.contains(c)) {
+            return true;
+        }
+        let b_trim = before.trim_end();
+        const AR_DECADE_BEFORE: &[&str] = &[
+            "أكثر من",
+            "اكثر من",
+            "منذ",
+            "قبل",
+            "خلال",
+            "بعد",
+            "على مدى",
+            "طوال",
+        ];
+        if AR_DECADE_BEFORE.iter().any(|p| b_trim.ends_with(p)) {
             return true;
         }
     }
@@ -947,13 +993,20 @@ fn is_span_negated(haystack_folded: &str, start: usize) -> bool {
         "не",
         // Korean
         "가짜",
-        // Arabic
+        // Arabic (incl. `و`/`ف` clitic prefixes like `وليست`, `وليس`, `ولا`, `وغير`)
         "لا يوجد",
         "غير موقع",
         "مسودة",
         "ملغى",
         "ملغي",
         "باطل",
+        "وليست",
+        "وليس",
+        "وغير",
+        "ولا",
+        "فليست",
+        "فليس",
+        "فلا",
         "ليست",
         "ليس",
         "غير",

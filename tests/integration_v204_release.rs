@@ -8,7 +8,7 @@ use testlab::scanner::{scan_content_anti_cheat_tiered, scan_inline_rust_tests_co
 use testlab::security::find_secret_matches_in_text;
 
 fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("testlab_v203_{name}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("testlab_v204_{name}_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
@@ -220,7 +220,7 @@ fn glossary_arabic_tashkeel_kashida_and_multilingual_draft_negations() {
 
 #[test]
 fn version_is_203_and_all_manifests_match() {
-    let expected = "2.0.3";
+    let expected = "2.0.4";
     assert_eq!(env!("CARGO_PKG_VERSION"), expected);
 
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));

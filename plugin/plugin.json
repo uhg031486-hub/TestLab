@@ -1,7 +1,7 @@
 {
   "name": "testlab",
   "displayName": "TestLab",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "description": "Agent-agnostic Rust testing laboratory with 22 MCP tools, 27 domain adapters, output security gate (SARIF/canary/permission ratchet), domain glossary & requirement traceability, cross-entity invariant family guards, bounded corpus fuzzing, ~7ms anti-cheat hooks, and persistent regression memory.",
   "license": "MIT",
   "homepage": "https://github.com/uhg031486-hub/TestLab",

@@ -2,6 +2,20 @@
 
 All notable changes to **TestLab** are documented in this file.
 
+## v2.0.4 (2026-12-30)
+- **Wave 11 — Real-OSS Security & Anti-Cheat False-Positive Fixes (`src/security.rs`, `src/scanner.rs`):**
+  - `tbxark/mcp-proxy`: exempted doc-comment placeholder URLs (single-char host + placeholder password with `#fragment`) in `SECRET_HTTP_BASIC_AUTH_URL` and stripped `#fragment` before placeholder checks.
+  - `team-telnyx/telnyx-cli`: added `tskey-auth-`/`tskey-api-` prefixes and digit-interleaved alphabetical-sequence detection to `is_sequential_dummy_secret()` (and skipped sequential dummy Tailscale keys in `SECRET_TAILSCALE_KEY`).
+  - Synthetic all-zero Google API key placeholders (`AIzaSy00000...` / `...TEST`, `>= 20` zeros) exempted from `SECRET_GOOGLE_API_KEY`.
+  - Added **`SOURCEMAP_SENSITIVE_SOURCE`** (`high`): inspects sourcemap `sources[]` paths for leaked sensitive filenames (`.env`, `.env.*`, `id_rsa`, `id_ed25519`, `.netrc`, `.npmrc`, `.pgpass`, `credentials.json`, `*.pem`, `*.key`, `*.p12`, `*.pfx`).
+  - `kolesa-team/go-webp`: allowed concise hardware/syscall capability skip reasons (e.g., `"no SSE4.1"`, `"mmap: %v"`) inside guarded `if ... { t.Skip(...) }` blocks in `is_exempt_guarded_go_skip()`.
+- **Mock-Only Coverage Engine Hardening (`src/scanner.rs`):**
+  - **Blindspots fixed:** TS/JS `node:test` `t.mock.method(..., 'fetch', ...)`; Go manual `HTTPDoer`/`RoundTrip` interface stubs returning `http.Response{}`; Python aliased `import responses as r` + `@r.activate` / `r.add(...)`.
+  - **False positives fixed:** Python `respx` `.pass_through()` live endpoints; expanded non-network `MagicMock`/`Mock` observer vars (`mock_logger`, `formatter`, `audit`, `recorder`, etc.); Go unwired `httptest.New(TLS)?Server` (assigned var URL/Client/Listener never referenced); Kotlin unrelated `mockk<Clock|Instant|Logger|...>()`; cross-file TS MSW `onUnhandledRequest: 'bypass'` comparison against literal `fetch('https://...')` URLs in source files.
+- **UTF-8 BOM & Multilingual Glossary (`src/scanner.rs`, `src/glossary.rs`):**
+  - Stripped leading `\u{feff}` BOM from normalized path segments in `detect_domain()` and recognized `.graphql`/`.gql` schemas as `backend-api`.
+  - Added Arabic definite-article clitic prefix matching (`ال`, `وال`, `بال`, `كال`, `لال`, `فال` on >=3-char Arabic words), Arabic `و`/`ف` clitic negation cues (`وليست`, `وليس`, `وغير`, `ولا`, `فليست`, `فليس`, `فلا`), Arabic decade polysemy collocates (`أكثر من عقد`, `منذ عقد`, `قبل عقد`, ...), and Chinese toponym suffixes (`县`/`縣`/`镇`/`鎮`/`市`/`区`/`區`/`乡`/`鄉`/`村`) for `灵石`/`靈石`.
+
 ## v2.0.3 (2026-12-30)
 - **Industry Gold-Standard Security Packs (Waves 8–10, `src/security.rs`, `src/redteam.rs`):**
   - **Gitleaks v8 & Tier-2 High-Signal Prefix Pack (45+ new rules + `trufflehog:ignore`):** AI/LLM (`SECRET_ANTHROPIC_KEY`, `SECRET_OPENROUTER_KEY`, `SECRET_GROQ_KEY`, `SECRET_PERPLEXITY_KEY`, `SECRET_XAI_KEY`, `SECRET_REPLICATE_KEY`, `SECRET_AWS_BEDROCK_KEY`), Cloud/Infra/DevOps (`SECRET_DIGITALOCEAN_TOKEN`, `SECRET_DOCKER_PAT`, `SECRET_PLANETSCALE_TOKEN`, `SECRET_VAULT_TOKEN`, `SECRET_TERRAFORM_TOKEN`, `SECRET_GRAFANA_TOKEN`, `SECRET_DATABRICKS_TOKEN`, `SECRET_DOPPLER_TOKEN`, `SECRET_FLYIO_TOKEN`, `SECRET_PULUMI_TOKEN`, `SECRET_RUBYGEMS_TOKEN`, `SECRET_CRATESIO_TOKEN`, `SECRET_SENTRY_TOKEN`, `SECRET_SHOPIFY_TOKEN`, `SECRET_POSTMAN_KEY`, `SECRET_SLACK_APP_TOKEN`, `SECRET_AGE_SECRET_KEY`, `SECRET_1PASSWORD_KEY`, `SECRET_TAILSCALE_KEY`, `SECRET_CLOUDFLARE_ORIGIN_CA`, `SECRET_ALIBABA_KEY`, `SECRET_HEROKU_KEY`, `SECRET_AIRTABLE_PAT`, `SECRET_ARTIFACTORY_TOKEN`, `SECRET_DYNATRACE_TOKEN`, `SECRET_NEWRELIC_KEY`, `SECRET_FIGMA_TOKEN`, `SECRET_VERCEL_TOKEN`, `SECRET_NETLIFY_TOKEN`, `SECRET_NEON_API_KEY`, `SECRET_DISCORD_WEBHOOK`, `SECRET_SENDINBLUE_KEY`, `SECRET_SHIPPO_TOKEN`, `SECRET_SQUARE_TOKEN`, `SECRET_RAZORPAY_KEY`, `SECRET_NUGET_PASSWORD`, `SECRET_AZURE_SAS_TOKEN`, `SECRET_BASIC_AUTH_HEADER`), plus expanded `SECRET_AWS_KEY` (`A3T`/`ABIA`/`ACCA`) and `SECRET_GITLAB_TOKEN` (`gldt`/`glrt`/`glptt`/`glcbt`/etc.).
