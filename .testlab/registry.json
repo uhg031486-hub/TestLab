@@ -1007,6 +1007,30 @@
       "requirement_ids": [],
       "entity_family": null,
       "glossary_terms": []
+    },
+    {
+      "id": "auto_integration_v204_wave12_1",
+      "file": "tests/integration_v204_wave12.rs",
+      "module_scope": "*",
+      "kind": "contract",
+      "status": "LOCKED",
+      "sha256": "de3f382c3c6c687bae2d0c2616155695e387f4a30139e1f2f4f00085dc5af3b7",
+      "facets": [
+        "happy",
+        "boundary",
+        "negative",
+        "domain_hazard"
+      ],
+      "variant_count": 19,
+      "assertion_count": 19,
+      "summary": "Auto-locked passing test file on lab_run",
+      "registered_at": "2026-12-31T03:54:51.975210800Z",
+      "locked_at": "2026-12-31T03:54:51.975211100Z",
+      "superseded_by": null,
+      "supersede_reason": null,
+      "requirement_ids": [],
+      "entity_family": null,
+      "glossary_terms": []
     }
   ],
   "invariants": [

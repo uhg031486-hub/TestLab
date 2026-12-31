@@ -145,3 +145,9 @@
 {"timestamp":"2026-12-30T15:15:08.543538500Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=203 failed=0 skipped=0 variants=203 ratchet=LOCKED_UP","actor":"runner"}
 {"timestamp":"2026-12-30T15:15:08.556465300Z","action":"CASE_AUTO_LOCKED","case_id":"auto_integration_v204_wave11_1","detail":"file=tests/integration_v204_wave11.rs variants=32 assertions=32","actor":"auto-lock"}
 {"timestamp":"2026-12-30T15:15:08.794059600Z","action":"SECURITY_SCAN_PASS","case_id":null,"detail":"blocking=0 warnings=2 suppressed=0 files=120 archives=0","actor":"security"}
+{"timestamp":"2026-12-31T03:50:11.061745700Z","action":"RUN_FAIL","case_id":null,"detail":"tier=Regression passed=83 failed=1 skipped=0 variants=83 ratchet=RATCHET_VIOLATION","actor":"runner"}
+{"timestamp":"2026-12-31T03:50:11.361312500Z","action":"SECURITY_SCAN_PASS","case_id":null,"detail":"blocking=0 warnings=2 suppressed=0 files=121 archives=0","actor":"security"}
+{"timestamp":"2026-12-31T03:54:51.960658100Z","action":"RUN_PASS","case_id":null,"detail":"tier=Regression passed=206 failed=0 skipped=0 variants=206 ratchet=LOCKED_UP","actor":"runner"}
+{"timestamp":"2026-12-31T03:54:51.975322300Z","action":"CASE_AUTO_LOCKED","case_id":"auto_integration_v204_wave12_1","detail":"file=tests/integration_v204_wave12.rs variants=19 assertions=19","actor":"auto-lock"}
+{"timestamp":"2026-12-31T03:54:52.338558Z","action":"SECURITY_SCAN_FAIL","case_id":null,"detail":"blocking=2 warnings=2 suppressed=0 files=121 archives=0","actor":"security"}
+{"timestamp":"2026-12-31T03:57:30.451246200Z","action":"SECURITY_SCAN_PASS","case_id":null,"detail":"blocking=0 warnings=2 suppressed=0 files=121 archives=0","actor":"security"}

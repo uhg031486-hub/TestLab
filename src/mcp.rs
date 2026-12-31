@@ -19,7 +19,7 @@ use crate::runner::{
 use crate::scanner::{
     analyze_mock_coverage, content_has_network_calls, detect_domain, detect_project_profile,
     discover_test_files, eval_test_file_mock_flags, find_unlocked_test_files, infer_scope,
-    is_ignored_dir, is_network_domain, is_source_ext, is_test_file,
+    is_ignored_dir, is_network_domain, is_source_ext, is_test_file, has_test_code_ext,
     scan_content_anti_cheat_tiered, scan_inline_rust_tests_content_tiered,
     scan_test_file_with_profile,
 };
@@ -2681,7 +2681,7 @@ pub fn audit_integrity(project_root: &Path) -> Result<Value> {
                 continue;
             }
             let p = entry.path();
-            if is_test_file(p) {
+            if is_test_file(p) && has_test_code_ext(p) {
                 let rel = normalize_rel_path(project_root, p);
                 let rel_low = rel.to_lowercase();
                 discovered_test_rels.insert(rel_low.clone());
@@ -2741,22 +2741,24 @@ pub fn audit_integrity(project_root: &Path) -> Result<Value> {
                     }
                 }
             }
-            let content = String::from_utf8_lossy(&bytes);
-            let (viols, warns) = scan_content_anti_cheat_tiered(&rel, &content, strict);
-            res.violations = viols;
-            res.warnings = warns;
-            if discovered_test_rels.contains(rel_low) {
-                let (has_a, has_m, has_r) = eval_test_file_mock_flags(rel_low, &content);
-                if has_a {
-                    res.mock_stats = if has_m {
-                        (1, 1, 0)
-                    } else if has_r {
-                        (1, 0, 1)
-                    } else {
-                        (1, 0, 0)
-                    };
-                    if !registered_rels.contains(rel_low) {
-                        res.unlocked = Some(rel);
+            if bytes.len() <= 2 * 1024 * 1024 {
+                let content = String::from_utf8_lossy(&bytes);
+                let (viols, warns) = scan_content_anti_cheat_tiered(&rel, &content, strict);
+                res.violations = viols;
+                res.warnings = warns;
+                if discovered_test_rels.contains(rel_low) {
+                    let (has_a, has_m, has_r) = eval_test_file_mock_flags(rel_low, &content);
+                    if has_a {
+                        res.mock_stats = if has_m {
+                            (1, 1, 0)
+                        } else if has_r {
+                            (1, 0, 1)
+                        } else {
+                            (1, 0, 0)
+                        };
+                        if !registered_rels.contains(rel_low) {
+                            res.unlocked = Some(rel);
+                        }
                     }
                 }
             }

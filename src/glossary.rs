@@ -620,7 +620,7 @@ fn find_token_boundary_spans(haystack: &str, needle: &str) -> Vec<(usize, usize)
                         ('\u{0600}'..='\u{06FF}').contains(&c) || c.is_whitespace()
                     }) && needle.chars().count() >= 3;
                     is_ar_needle
-                        && ["وال", "بال", "كال", "لال", "فال", "ال"].iter().any(|pfx| {
+                        && ["وال", "بال", "كال", "لال", "فال", "ال", "و", "ف"].iter().any(|pfx| {
                             if let Some(rest) = before.strip_suffix(pfx) {
                                 rest.is_empty()
                                     || rest
@@ -749,6 +749,10 @@ fn is_span_draft_negated(haystack_folded: &str, start: usize, end: usize) -> boo
         // Japanese
         "(案)",
         "（案）",
+        "の草案",
+        "草案",
+        "下書き",
+        "ドラフト",
         // Korean
         "이 아닙니다",
         "가 아닙니다",
@@ -759,7 +763,7 @@ fn is_span_draft_negated(haystack_folded: &str, start: usize, end: usize) -> boo
             let cue_ends_punct = cue
                 .chars()
                 .next_back()
-                .map(|c| !c.is_alphanumeric())
+                .map(|c| !c.is_alphanumeric() || is_unspaced_script_char(c))
                 .unwrap_or(false);
             if cue_ends_punct
                 || rest.is_empty()
@@ -811,7 +815,7 @@ fn is_contextual_homograph_or_place_fp(
         .all(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c));
     if is_hangul {
         const KO_ATTACHED_SFX: &[&str] = &[
-            "역", "시장", "동", "시", "군", "구", "로", "길", "터미널",
+            "역", "시장", "동", "시", "군", "구", "로", "길", "터미널", "광산", "광맥", "채굴장",
         ];
         if KO_ATTACHED_SFX.iter().any(|s| after.starts_with(s)) {
             return true;
@@ -1268,19 +1272,8 @@ pub fn classify_text(store: &GlossaryStore, input: &str) -> ClassificationResult
             ));
             continue;
         }
-        // Reject when every positive occurrence is directly negated or qualified as draft/fake/cancelled
-        // (unless part of a double-negated trap).
-        if !pos_spans.is_empty()
-            && pos_spans.iter().all(|(ps, pe)| {
-                let in_neg_trap = negated_trap_spans.iter().any(|(ns, ne)| *ns <= *ps && *pe <= *ne);
-                (is_span_negated(pos_hay, *ps) && !in_neg_trap)
-                    || is_span_draft_negated(pos_hay, *ps, *pe)
-            })
-        {
-            rejected_negative_hits.push(format!("{}: negation_or_draft", entry.term));
-            continue;
-        }
-        // Reject Hangul place/station nouns and Arabic homograph collocates (e.g. pearl necklace / decade).
+        // Reject when every positive occurrence is suppressed by negation, draft/fake qualifier,
+        // or contextual homograph/place compound (e.g. `가짜 마석 ... 마석광산`).
         let term_cmp = normalize_for_match(&matched_as);
         let term_key = if mode == 0 {
             term_cmp.normalized.as_str()
@@ -1288,11 +1281,14 @@ pub fn classify_text(store: &GlossaryStore, input: &str) -> ClassificationResult
             term_cmp.ascii_folded.as_str()
         };
         if !pos_spans.is_empty()
-            && pos_spans
-                .iter()
-                .all(|(ps, pe)| is_contextual_homograph_or_place_fp(pos_hay, *ps, *pe, term_key))
+            && pos_spans.iter().all(|(ps, pe)| {
+                let in_neg_trap = negated_trap_spans.iter().any(|(ns, ne)| *ns <= *ps && *pe <= *ne);
+                (is_span_negated(pos_hay, *ps) && !in_neg_trap)
+                    || is_span_draft_negated(pos_hay, *ps, *pe)
+                    || is_contextual_homograph_or_place_fp(pos_hay, *ps, *pe, term_key)
+            })
         {
-            rejected_negative_hits.push(format!("{}: homograph_or_place", entry.term));
+            rejected_negative_hits.push(format!("{}: negation_or_place", entry.term));
             continue;
         }
 

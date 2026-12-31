@@ -15,6 +15,14 @@ All notable changes to **TestLab** are documented in this file.
 - **UTF-8 BOM & Multilingual Glossary (`src/scanner.rs`, `src/glossary.rs`):**
   - Stripped leading `\u{feff}` BOM from normalized path segments in `detect_domain()` and recognized `.graphql`/`.gql` schemas as `backend-api`.
   - Added Arabic definite-article clitic prefix matching (`ال`, `وال`, `بال`, `كال`, `لال`, `فال` on >=3-char Arabic words), Arabic `و`/`ف` clitic negation cues (`وليست`, `وليس`, `وغير`, `ولا`, `فليست`, `فليس`, `فلا`), Arabic decade polysemy collocates (`أكثر من عقد`, `منذ عقد`, `قبل عقد`, ...), and Chinese toponym suffixes (`县`/`縣`/`镇`/`鎮`/`市`/`区`/`區`/`乡`/`鄉`/`村`) for `灵石`/`靈石`.
+- **Wave 12 — Real-OSS Audit Hang & False-Positive Fixes (in-place `v2.0.4` patch, no version bump):**
+  - `cpisciotta/xcbeautify`: guarded `audit_integrity()` discovery with `has_test_code_ext(p)` and skipped anti-cheat regex scanning for non-code/oversized (`>2 MiB`) fixture files while keeping SHA-256 verification for locked cases (`>35s` timeout → `<0.3s`).
+  - `archimedes-codes/pi-archimedes`: tightened `skip_js` focused-test pattern (`fit`/`fdescribe`) to require a callback argument so helpers like `fit("hello world", 8)` no longer false-positive.
+  - `go_only_obs_mock`: added `cache`, `store`, `repo`, `dao`, `formatter`, `encoder`, `decoder` to non-network Go mock names.
+  - `tigerless-labs/autoharness` / `projectdiscovery/katana` / `benbjohnson/litestream`: downgraded official AWS doc example keys (`AKIA*IOSFODNN7*EXAMPLE`, `AKIA*I44QH8DHB*EXAMPLE`) in non-output test files (`critical → high`) from `SECRET_AWS_KEY`.
+  - `tomehq/tome` / `upper/db`: added `sample-`/`sample_` dummy password prefixes and downgraded `localhost`/`127.0.0.1` DB URL fixtures inside non-output test files (`critical → high`).
+  - `SuperClaude-Org/SuperClaude_Framework`: downgraded obvious synthetic LLM test keys (`openaikey`, `anthropickey`, `1234567890`, `...123456`) in non-output test files (`critical → high`).
+  - Multilingual glossary (`src/glossary.rs`): Arabic `و`/`ف` clitic prefixes (`وَعَـقْـد`), Japanese draft suffixes (`の草案`, `草案`, `下書き`, `ドラフト`), and Korean mine compounds (`광산`, `광맥`, `채굴장`).
 
 ## v2.0.3 (2026-12-30)
 - **Industry Gold-Standard Security Packs (Waves 8–10, `src/security.rs`, `src/redteam.rs`):**

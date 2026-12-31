@@ -917,6 +917,8 @@ pub fn find_secret_matches_in_text_opts(
                                 || pw.starts_with("mypa")
                                 || pw.starts_with("s3cret")
                                 || pw.starts_with("s3cr3t")
+                                || pw.starts_with("sample-")
+                                || pw.starts_with("sample_")
                                 || pw.contains("test-password")
                                 || pw.contains("ci-test")
                                 || pw.ends_with("-password")
@@ -927,12 +929,15 @@ pub fn find_secret_matches_in_text_opts(
                             continue;
                         }
                         if is_test_non_output
-                            && (is_container_host
+                            && (is_local
+                                || is_doc_host
+                                || is_container_host
                                 || is_rfc1918
                                 || host.ends_with(".internal")
                                 || host.ends_with(".local")
                                 || host.ends_with(".test"))
-                            && ((!user.is_empty() && user == pw)
+                            && (is_local
+                                || (!user.is_empty() && user == pw)
                                 || pw.starts_with("hunter2")
                                 || pw.contains("password")
                                 || matches!(
@@ -1131,7 +1136,14 @@ pub fn find_secret_matches_in_text_opts(
                 }
                 let is_test_sk_prefix = is_test_non_output
                     && rule.rule_id == "SECRET_LLM_OR_API_KEY"
-                    && raw_val.to_ascii_lowercase().starts_with("sk-test-");
+                    && {
+                        let lk = raw_val.to_ascii_lowercase();
+                        lk.starts_with("sk-test-")
+                            || lk.contains("openaikey")
+                            || lk.contains("anthropickey")
+                            || lk.contains("1234567890")
+                            || lk.ends_with("123456")
+                    };
                 let is_test_basic_fixture = if is_test_non_output
                     && rule.rule_id == "SECRET_HTTP_BASIC_AUTH_URL"
                 {
@@ -1157,13 +1169,19 @@ pub fn find_secret_matches_in_text_opts(
                 } else {
                     false
                 };
+                let is_test_aws_example = is_test_non_output
+                    && rule.rule_id == "SECRET_AWS_KEY"
+                    && raw_val.starts_with("AKIA")
+                    && raw_val.ends_with("EXAMPLE")
+                    && (raw_val.contains("IOSFODNN7") || raw_val.contains("I44QH8DHB"));
                 let sev = if is_test_non_output
                     && rule.severity == "critical"
                     && rule.rule_id != "SECRET_PRIVATE_KEY"
                     && (is_sequential_dummy_secret(raw_val)
                         || is_test_basic_fixture
                         || is_test_db_container_fixture
-                        || is_test_sk_prefix)
+                        || is_test_sk_prefix
+                        || is_test_aws_example)
                 {
                     "high"
                 } else {
