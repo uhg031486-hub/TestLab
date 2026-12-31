@@ -1006,12 +1006,23 @@ fn is_exempt_guarded_pytest_skip(lines: &[&str], idx: usize) -> bool {
         }
     }
     // Inline short-circuit guard: `sys.platform == 'win32' and pytest.skip('POSIX only')`
+    // or `os.getenv('ENABLE_GPU') or pytest.skip('GPU required')`
     let and_re = INLINE_AND_RE.get_or_init(|| {
-        Regex::new(r"(?:^|[;:])\s*([^;:\n]+?)\s+and\s+pytest\.skip\s*\(").unwrap()
+        Regex::new(r"(?:^|[;:])\s*([^;:\n]+?)\s+(?:and|or)\s+pytest\.skip\s*\(").unwrap()
     });
     if let Some(acap) = and_re.captures(line) {
         let cond = acap[1].trim();
         if !is_trivial_guard_cond(cond) {
+            return true;
+        }
+    }
+    // Single-line `if cond: pytest.skip('reason')`
+    static INLINE_IF_COLON_RE: OnceLock<Regex> = OnceLock::new();
+    let if_col_re = INLINE_IF_COLON_RE.get_or_init(|| {
+        Regex::new(r"^\s*(?:if|elif)\s+([^:]+):\s*pytest\.skip\s*\(").unwrap()
+    });
+    if let Some(icap) = if_col_re.captures(line) {
+        if !is_trivial_guard_cond(icap[1].trim()) {
             return true;
         }
     }
@@ -1397,7 +1408,20 @@ fn is_exempt_guarded_gtest_skip(lines: &[&str], idx: usize) -> bool {
     let re = GTEST_REASON_RE
         .get_or_init(|| Regex::new(r#"GTEST_SKIP\s*\(\s*\)\s*(?:<<\s*[^";]+\s*)*<<\s*"([^"]+)""#).unwrap());
     let line = lines[idx];
-    let Some(cap) = re.captures(line) else {
+    let ml = if line.contains("<<") {
+        line.to_string()
+    } else {
+        let mut acc = line.to_string();
+        for next in lines.iter().skip(idx + 1).take(3) {
+            acc.push(' ');
+            acc.push_str(next.trim());
+            if next.contains(';') {
+                break;
+            }
+        }
+        acc
+    };
+    let Some(cap) = re.captures(&ml) else {
         return false;
     };
     if !is_descriptive_skip_reason(&cap[1]) {
@@ -1671,11 +1695,24 @@ fn is_exempt_js_feature_guard(line: &str) -> bool {
         return true;
     }
     let if_re = JS_INLINE_IF_SKIP_RE.get_or_init(|| {
-        Regex::new(r"\bif\s*\(([^)]+)\)\s*(?:\{\s*)?(?:return\s+)?(?:t|ctx|this|context)\.skip\s*\(")
+        Regex::new(r"\bif\s*\(([^)]+)\)\s*(?:\{\s*)?(?:return\s+)?(?:t|ctx|this|context|test)\.skip\s*\(")
             .unwrap()
     });
     if let Some(cap) = if_re.captures(line) {
-        return !is_trivial_guard_cond(&cap[1]);
+        if !is_trivial_guard_cond(&cap[1]) {
+            if !line.contains("test.skip(") {
+                return true;
+            }
+            static TS_SKIP_REASON_RE: OnceLock<Regex> = OnceLock::new();
+            let tr = TS_SKIP_REASON_RE
+                .get_or_init(|| Regex::new(r#"test\.skip\s*\([^,]+,\s*(?:"([^"]+)"|'([^']+)')"#).unwrap());
+            if let Some(rcap) = tr.captures(line) {
+                let r = rcap.get(1).or_else(|| rcap.get(2)).map(|m| m.as_str()).unwrap_or("");
+                if is_descriptive_skip_reason(r) {
+                    return true;
+                }
+            }
+        }
     }
     is_exempt_js_conditional_skip(line)
 }
@@ -2249,6 +2286,15 @@ pub fn scan_content_anti_cheat_tiered(
                 if raw_hit && rule.name == "skip_gtest" && is_exempt_guarded_gtest_skip(&lines, idx) {
                     continue;
                 }
+                if raw_hit
+                    && rule.name == "skip_swift"
+                    && rule
+                        .regex
+                        .find_iter(line)
+                        .all(|m| is_match_inside_string_literal(line, m.start()))
+                {
+                    continue;
+                }
                 if raw_hit && rule.name == "skip_go" && is_exempt_guarded_go_skip(&lines, idx) {
                     continue;
                 }
@@ -2722,6 +2768,7 @@ pub fn is_test_file(path: &Path) -> bool {
         || name.ends_with("tests.php")
         || name.ends_with("cest.php")
         || name.ends_with(".bats")
+        || name.ends_with(".phpt")
         || name.ends_with(".tftest.hcl")
 }
 
@@ -2729,7 +2776,7 @@ pub fn is_test_code_ext(ext: &str) -> bool {
     is_source_ext(ext)
         || matches!(
             ext,
-            "bats" | "groovy" | "scala" | "ex" | "exs" | "m" | "mm" | "fs" | "zig" | "lua" | "r"
+            "bats" | "phpt" | "groovy" | "scala" | "ex" | "exs" | "m" | "mm" | "fs" | "zig" | "lua" | "r"
         )
 }
 
@@ -4072,7 +4119,7 @@ fn eval_test_file_mock_flags_with_src_urls(
 
     let mock_re = MOCK_TEST_RE.get_or_init(|| {
         Regex::new(
-            r"\b(?:vi|jest)\.(?:mock|doMock|spyOn)\s*\(|\bvi\.hoisted\s*\(|\bmock\.method\s*\([^,]+,\s*['\x22]fetch['\x22]|global(?:This)?\.fetch\s*=|global(?:This)?\[\s*['\x22]fetch['\x22]\s*\]\s*=|\b[a-zA-Z_$][\w$]*\s*\[\s*['\x22]fetch['\x22]\s*\]\s*=|\bObject\.defineProperty\s*\(\s*(?:globalThis|global|window|self)\s*,\s*['\x22]fetch['\x22]|\bReflect\.(?:set|defineProperty|get)\s*\(\s*(?:globalThis|global|window|self)\s*,|new\s+Proxy\s*\(\s*(?:orig|fetch|realFetch|global(?:This)?\.fetch|Reflect\.get\s*\()|window\.fetch\s*=|\bmockResolvedValue\b|\bmockImplementation\b|\bstubGlobal\s*\(|\bunittest\.mock\b|\bpatch\.object\s*\(|\bmocker\.(?:patch|spy|stub)\b|@patch\b|\bMagicMock\b|\bAsyncMock\b|\bmonkeypatch\.setattr\b|\bgetattr\s*\(\s*monkeypatch\s*,\s*['\x22]setattr['\x22]|\bsetattr\s*\([^,]+,\s*['\x22](?:urlopen|get|post|put|delete|patch|request|send)['\x22]|\bresponses\.add\b|\brespx\.|\bfrom\s+respx\s+import\b|\bhttpx_mock\b|\bMockTransport\b|\bhttpx\.BaseTransport\b|\bhttptest\.New(?:TLS)?Server\s*\(|\bMockWebServer\b|\bMockEngine\b|\bmockk\s*[<(]|\bco?every\s*\{|\bMockito\.mock\b|\bmockito::(?:Server|mock)\b|\bwiremock\b|\bhttpmock\b|\bnock\s*\(|\bMockAgent\b|\bsetGlobalDispatcher\s*\(|\bsetup(?:Server|Worker)\s*\(|\b(?:http|rest)\.(?:get|post|put|patch|delete|all)\s*\(|\b(?:fetchImpl|mockFetch|fakeFetch|stubFetch)\b|\bfetch\s*:\s*(?:async\s*)?\(|\bvm\.(?:createContext|runInNewContext)\s*\(|\bgomock\.NewController\b|\bRoundTrip\s*\(|\bNewMock[A-Z]\w*|\bnew\s+Mock<|\bSubstitute\.For<|\bMockURLProtocol\b|#\[automock\]|\bMockServer::start\b",
+            r"\b(?:vi|jest)\.(?:mock|doMock|spyOn)\s*\(|\bvi\.hoisted\s*\(|\bmock\.method\s*\([^,]+,\s*['\x22]fetch['\x22]|global(?:This)?\.fetch\s*=|global(?:This)?\[\s*['\x22]fetch['\x22]\s*\]\s*=|\b[a-zA-Z_$][\w$]*\s*\[\s*['\x22]fetch['\x22]\s*\]\s*=|\bObject\.defineProperty\s*\(\s*(?:globalThis|global|window|self)\s*,\s*['\x22]fetch['\x22]|\bReflect\.(?:set|defineProperty|get)\s*\(\s*(?:globalThis|global|window|self)\s*,|new\s+Proxy\s*\(\s*(?:orig|fetch|realFetch|global(?:This)?\.fetch|Reflect\.get\s*\()|window\.fetch\s*=|\bmockResolvedValue\b|\bmockImplementation\b|\bstubGlobal\s*\(|\bunittest\.mock\b|\bpatch\.object\s*\(|\bmocker\.(?:patch|spy|stub)\b|@patch\b|\bMagicMock\b|\bAsyncMock\b|\bmonkeypatch\.setattr\b|\bgetattr\s*\(\s*monkeypatch\s*,\s*['\x22]setattr['\x22]|\bsetattr\s*\([^,]+,\s*['\x22](?:urlopen|get|post|put|delete|patch|request|send)['\x22]|\bresponses\.add\b|\brespx\.|\bfrom\s+respx\s+import\b|\bhttpx_mock\b|\bMockTransport\b|\bhttpx\.BaseTransport\b|\bhttptest\.New(?:TLS)?Server\s*\(|\bMockWebServer\b|\bMockEngine\b|\bmockk\s*[<(]|\bco?[Ee]very\s*\{|\bMockito\.mock\b|\bmockito::(?:Server|mock)\b|\bwiremock\b|\bhttpmock\b|\bnock\s*\(|\bMockAgent\b|\bsetGlobalDispatcher\s*\(|\bsetup(?:Server|Worker)\s*\(|\b(?:http|rest)\.(?:get|post|put|patch|delete|all)\s*\(|\b(?:fetchImpl|mockFetch|fakeFetch|stubFetch)\b|\bfetch\s*:\s*(?:async\s*)?\(|\bvm\.(?:createContext|runInNewContext)\s*\(|\bgomock\.NewController\b|\bRoundTrip\s*\(|\bNewMock[A-Z]\w*|\bnew\s+Mock<|\bSubstitute\.For<|\bMockURLProtocol\b|#\[automock\]|\bMockServer::start\b",
         )
         .unwrap()
     });
@@ -4238,6 +4285,15 @@ fn eval_test_file_mock_flags_with_src_urls(
                 return true;
             }
         }
+        let is_non_last_obs = segs.iter().rev().skip(1).any(|s| {
+            matches!(
+                *s,
+                "logger" | "log" | "logging" | "metrics" | "tracer" | "telemetry" | "analytics" | "clock" | "timer" | "datetime"
+            )
+        });
+        if is_non_last_obs {
+            return true;
+        }
         let has_net = segs.iter().any(|s| {
             matches!(
                 *s,
@@ -4318,10 +4374,29 @@ fn eval_test_file_mock_flags_with_src_urls(
     } else {
         false
     };
+    let mut in_py_docstring: Option<&'static str> = None;
+    let is_py_file = rel_low.ends_with(".py");
     let has_mock = has_go_manual_http_stub
         || has_py_resp_alias_mock
         || content.lines().any(|line| {
         let t = line.trim();
+        if is_py_file {
+            if let Some(delim) = in_py_docstring {
+                if t.contains(delim) {
+                    in_py_docstring = None;
+                }
+                return false;
+            }
+            for delim in ["\"\"\"", "'''"] {
+                if t.starts_with(delim) {
+                    let rest = &t[3..];
+                    if !rest.contains(delim) {
+                        in_py_docstring = Some(delim);
+                    }
+                    return false;
+                }
+            }
+        }
         if t.starts_with("//") || (t.starts_with('#') && !t.starts_with("#[")) || t.starts_with('*') {
             return false;
         }

@@ -689,6 +689,7 @@ fn is_span_draft_negated(haystack_folded: &str, start: usize, end: usize) -> boo
         // Korean
         "가짜",
         // Arabic
+        "نموذج",
         "لا يوجد",
         "غير موقع",
         "مسودة",
@@ -723,6 +724,8 @@ fn is_span_draft_negated(haystack_folded: &str, start: usize, end: usize) -> boo
         "non signé",
         "non signe",
         // Arabic
+        "تجريبي",
+        "تجريبية",
         "مزور",
         "مزورة",
         "غير ملزم",
@@ -737,7 +740,13 @@ fn is_span_draft_negated(haystack_folded: &str, start: usize, end: usize) -> boo
         "ficticio",
         "anulado",
         "cancelado",
+        "не заключен",
+        "не заключён",
+        "недействителен",
+        "недействительна",
         "недействительный",
+        "расторгнут",
+        "расторгнута",
         "не подписана",
         "не подписано",
         "не подписан",
@@ -753,6 +762,10 @@ fn is_span_draft_negated(haystack_folded: &str, start: usize, end: usize) -> boo
         "草案",
         "下書き",
         "ドラフト",
+        "は見本",
+        "見本",
+        "テンプレート",
+        "法的効力なし",
         // Korean
         "이 아닙니다",
         "가 아닙니다",
@@ -851,6 +864,8 @@ fn is_contextual_homograph_or_place_fp(
             "خرز",
             "مرجان",
             "كامل من",
+            "كامل دون",
+            "كامل بدون",
             "من الزمن",
             "من الزمان",
             "من الغياب",
@@ -870,6 +885,8 @@ fn is_contextual_homograph_or_place_fp(
             "بعد",
             "على مدى",
             "طوال",
+            "مر",
+            "مضى",
         ];
         if AR_DECADE_BEFORE.iter().any(|p| b_trim.ends_with(p)) {
             return true;

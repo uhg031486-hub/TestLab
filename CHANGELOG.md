@@ -23,6 +23,14 @@ All notable changes to **TestLab** are documented in this file.
   - `tomehq/tome` / `upper/db`: added `sample-`/`sample_` dummy password prefixes and downgraded `localhost`/`127.0.0.1` DB URL fixtures inside non-output test files (`critical → high`).
   - `SuperClaude-Org/SuperClaude_Framework`: downgraded obvious synthetic LLM test keys (`openaikey`, `anthropickey`, `1234567890`, `...123456`) in non-output test files (`critical → high`).
   - Multilingual glossary (`src/glossary.rs`): Arabic `و`/`ف` clitic prefixes (`وَعَـقْـد`), Japanese draft suffixes (`の草案`, `草案`, `下書き`, `ドラフト`), and Korean mine compounds (`광산`, `광맥`, `채굴장`).
+- **Wave 13 — Real-OSS Security, Anti-Cheat, `.phpt` & Multilingual Hardening (in-place `v2.0.4` patch, no version bump):**
+  - `swiftlang/swift-corelibs-xctest`: ignored `skip_swift` hits appearing solely inside string literals (e.g. `XCTFail("...XCTSkip...")`).
+  - `google/array_record`: supported multiline `GTEST_SKIP()\n << "descriptive reason";` in `is_exempt_guarded_gtest_skip()`.
+  - `php-amqp/php-amqp`: added `.phpt` to `is_test_file()` and `is_test_code_ext()`.
+  - `codex_1` guarded skips: short-circuit Python `or pytest.skip(...)`, single-line `if cond: pytest.skip(...)`, and JS/TS `if (cond) { test.skip(true, 'descriptive reason'); }`.
+  - `codex_2` mock detection: fixed Kotlin MockK `coEvery {` casing (`co?[Ee]very`), treated non-last observability segments (`client.logger.info`) as non-network in `is_non_network_patch_target()`, and skipped Python docstrings in `eval_test_file_mock_flags()`.
+  - Real-OSS security FPs (`src/security.rs`): added `AKIA`/`ASIA` prefixes to `is_sequential_dummy_secret()`, downgraded synthetic `synthetic`/`00000000` LLM/GitHub tokens, base64 `test-signing-secret` Stripe webhook fixtures, example-host/container-host test DSNs (`check-if-email-exists`, `open-foundry`, `aperture`), commented `123456789:` Telegram doc examples (`binance-trade-bot`), Discord JSDoc joke token (`dysnomia`), single-line doc PEM ellipsis (`dsh-connect-trae`), non-output `src/test/resources/` zip-slip fixtures (`frontend-maven-plugin`), and non-output archive doc `DEV_HOME_PATH_LEAK` (`pre-commit`).
+  - Multilingual glossary (`src/glossary.rs`): Arabic `مر`/`مضى`/`كامل دون` decade collocates & `نموذج`/`تجريبي` template qualifiers; Russian `не заключён`/`недействителен`/`расторгнут`; Japanese `見本`/`テンプレート`/`法的効力なし`.
 
 ## v2.0.3 (2026-12-30)
 - **Industry Gold-Standard Security Packs (Waves 8–10, `src/security.rs`, `src/redteam.rs`):**

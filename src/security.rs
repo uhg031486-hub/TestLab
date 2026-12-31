@@ -708,6 +708,8 @@ fn secret_regexes() -> &'static Vec<regex::bytes::Regex> {
 fn is_sequential_dummy_secret(raw_val: &str) -> bool {
     let mut body = raw_val.trim();
     for pfx in [
+        "AKIA",
+        "ASIA",
         "sk-proj-",
         "sk-",
         "sk_live_",
@@ -904,14 +906,14 @@ pub fn find_secret_matches_in_text_opts(
                         };
                         let is_container_host = matches!(
                             host,
-                            "postgres" | "mysql" | "redis" | "mongo" | "mongodb" | "db" | "database"
+                            "postgres" | "postgresql" | "mysql" | "mariadb" | "redis" | "mongo" | "mongodb" | "rabbitmq" | "db" | "database"
                         );
                         let no_scheme = creds.split_once("://").map(|(_, r)| r).unwrap_or(creds);
                         let (user, pw) = no_scheme.split_once(':').unwrap_or(("", no_scheme));
                         if is_placeholder_value(pw) {
                             continue;
                         }
-                        if (is_local || is_doc_host)
+                        if (is_local || is_doc_host || (is_test_non_output && is_container_host))
                             && (pw.starts_with("pass")
                                 || pw.starts_with("pwd")
                                 || pw.starts_with("mypa")
@@ -919,34 +921,49 @@ pub fn find_secret_matches_in_text_opts(
                                 || pw.starts_with("s3cr3t")
                                 || pw.starts_with("sample-")
                                 || pw.starts_with("sample_")
+                                || pw.starts_with("upgrade-test")
                                 || pw.contains("test-password")
                                 || pw.contains("ci-test")
                                 || pw.ends_with("-password")
                                 || pw.ends_with("_password")
+                                || pw.ends_with("-test")
                                 || (!user.is_empty() && user == pw)
                                 || matches!(pw, "dev" | "test" | "postgres" | "root" | "admin" | "secret" | "s3cret" | "s3cr3t" | "password" | "changeme"))
                         {
                             continue;
                         }
-                        if is_test_non_output
-                            && (is_local
-                                || is_doc_host
-                                || is_container_host
-                                || is_rfc1918
-                                || host.ends_with(".internal")
-                                || host.ends_with(".local")
-                                || host.ends_with(".test"))
-                            && (is_local
-                                || (!user.is_empty() && user == pw)
-                                || pw.starts_with("hunter2")
-                                || pw.contains("password")
-                                || matches!(
-                                    pw,
-                                    "secret" | "s3cret" | "s3cr3t" | "test" | "dev" | "pass" | "password" | "admin" | "postgres" | "root"
-                                ))
-                        {
-                            is_test_db_container_fixture = true;
-                        }
+            let is_example_or_dummy_host = matches!(
+                host,
+                "example.com" | "example.org" | "example.net" | "example" | "localhost" | "127.0.0.1"
+            ) || host.ends_with(".example.com")
+                || host.ends_with(".example.org")
+                || host.ends_with(".example.net")
+                || host.ends_with(".example");
+            if is_test_non_output
+                && (is_local
+                    || (is_example_or_dummy_host
+                        && (pw.starts_with("pass")
+                            || pw.starts_with("pwd")
+                            || pw.starts_with("s3cret")
+                            || pw.starts_with("sample")
+                            || pw.starts_with("test")
+                            || pw.starts_with("dummy")
+                            || (!user.is_empty() && user == pw)))
+                    || ((is_container_host
+                        || is_rfc1918
+                        || host.ends_with(".internal")
+                        || host.ends_with(".local")
+                        || host.ends_with(".test"))
+                        && ((!user.is_empty() && user == pw)
+                            || pw.starts_with("hunter2")
+                            || pw.contains("password")
+                            || matches!(
+                                pw,
+                                "secret" | "s3cret" | "s3cr3t" | "test" | "dev" | "pass" | "password" | "admin" | "postgres" | "root"
+                            ))))
+            {
+                is_test_db_container_fixture = true;
+            }
                     }
                 }
                 if rule.rule_id == "SECRET_GOOGLE_API_KEY" {
@@ -1141,9 +1158,46 @@ pub fn find_secret_matches_in_text_opts(
                         lk.starts_with("sk-test-")
                             || lk.contains("openaikey")
                             || lk.contains("anthropickey")
+                            || lk.contains("synthetic")
                             || lk.contains("1234567890")
                             || lk.ends_with("123456")
+                            || lk.ends_with("00000000")
                     };
+                let is_test_github_synth = is_test_non_output
+                    && rule.rule_id == "SECRET_GITHUB_TOKEN"
+                    && {
+                        let lk = raw_val.to_ascii_lowercase();
+                        lk.contains("synthetic") || lk.ends_with("00000000")
+                    };
+                let is_test_stripe_wh = is_test_non_output
+                    && rule.rule_id == "SECRET_STRIPE_WEBHOOK"
+                    && raw_val
+                        .strip_prefix("whsec_")
+                        .and_then(decode_b64_opt)
+                        .and_then(|v| String::from_utf8(v).ok())
+                        .map(|s| s.to_ascii_lowercase().contains("test-signing-secret") || s.to_ascii_lowercase().contains("test-secret"))
+                        .unwrap_or(false);
+                if rule.rule_id == "SECRET_TELEGRAM_BOT_TOKEN" {
+                    let line_txt = text
+                        .lines()
+                        .nth(line_1idx.saturating_sub(1))
+                        .unwrap_or("")
+                        .trim_start();
+                    if (line_txt.starts_with('#') || line_txt.starts_with("//"))
+                        && raw_val.starts_with("123456789:")
+                    {
+                        continue;
+                    }
+                }
+                if rule.rule_id == "SECRET_DISCORD_BOT_TOKEN" {
+                    if let Some(seg0) = raw_val.split('.').next() {
+                        if let Some(dec) = decode_b64_opt(seg0).and_then(|v| String::from_utf8(v).ok()) {
+                            if dec.contains("you  tried") || dec.contains("you tried") {
+                                continue;
+                            }
+                        }
+                    }
+                }
                 let is_test_basic_fixture = if is_test_non_output
                     && rule.rule_id == "SECRET_HTTP_BASIC_AUTH_URL"
                 {
@@ -1181,6 +1235,8 @@ pub fn find_secret_matches_in_text_opts(
                         || is_test_basic_fixture
                         || is_test_db_container_fixture
                         || is_test_sk_prefix
+                        || is_test_github_synth
+                        || is_test_stripe_wh
                         || is_test_aws_example)
                 {
                     "high"
@@ -1918,7 +1974,13 @@ fn is_stub_pem_in_text(text: &str, line_1idx: usize) -> bool {
     let Some(line) = lines.get(line_1idx.saturating_sub(1)) else {
         return false;
     };
-    let body_low = if let Some(start) = line.find("-----BEGIN ") {
+        if line.contains("-----BEGIN ")
+            && (line.contains("-----…") || line.contains("-----..."))
+            && !line.contains("-----END ")
+        {
+            return true;
+        }
+        let body_low = if let Some(start) = line.find("-----BEGIN ") {
         let after = &line[start..];
         let norm = after
             .replace("\\\\n", "\n")
@@ -2067,6 +2129,40 @@ fn is_zip_slip_path(entry_name: &str) -> bool {
     }
     if norm.split('/').any(|seg| seg == ".." || seg.contains(':')) {
         return true;
+    }
+    false
+}
+
+fn is_symlink_escaping_archive_root(link_path: &str, target: &str) -> bool {
+    if target.contains('\0') {
+        return true;
+    }
+    let norm_t = target.replace('\\', "/");
+    if norm_t.starts_with('/') || norm_t.to_lowercase().contains("::$data") {
+        return true;
+    }
+    if norm_t.len() >= 2 && norm_t.as_bytes()[0].is_ascii_alphabetic() && norm_t.as_bytes()[1] == b':' {
+        return true;
+    }
+    if norm_t.contains(':') {
+        return true;
+    }
+    let norm_l = link_path.replace('\\', "/");
+    let mut stack: Vec<&str> = norm_l
+        .rsplit_once('/')
+        .map(|(dir, _)| dir.split('/').filter(|s| !s.is_empty() && *s != ".").collect())
+        .unwrap_or_default();
+    for seg in norm_t.split('/') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            if stack.pop().is_none() {
+                return true;
+            }
+        } else {
+            stack.push(seg);
+        }
     }
     false
 }
@@ -3485,9 +3581,13 @@ fn inspect_zip_archive(
         }
 
         if is_zip_slip_path(&entry_name) {
+            let is_test_res_zip = !is_out && {
+                let al = archive_rel.replace('\\', "/").to_lowercase();
+                al.contains("/src/test/resources/") || al.contains("/tests/fixtures/") || al.contains("/testdata/")
+            };
             findings.push(SecurityFinding {
                 rule_id: "ARCHIVE_ZIP_SLIP".to_string(),
-                severity: "critical".to_string(),
+                severity: if is_test_res_zip { "high" } else { "critical" }.to_string(),
                 file: entry_label.clone(),
                 line: 0,
                 message: format!("Archive entry '{entry_name}' escapes extraction root (zip-slip)."),
@@ -3733,7 +3833,12 @@ fn inspect_zip_archive(
                             insert_manifest_merged(&mut archive_manifests, label.clone(), m);
                         }
                     }
-                    findings.extend(scan_text_blob(&label, &txt, kind == "__TEXT__", false, false));
+                    let check_nested_dev = kind == "__TEXT__"
+                        && (is_out
+                            || !(base_low.ends_with(".md")
+                                || base_low.ends_with(".rst")
+                                || base_low.ends_with(".txt")));
+                    findings.extend(scan_text_blob(&label, &txt, check_nested_dev, false, false));
                     deflate_texts.push((label, txt));
                 }
             }
@@ -3963,7 +4068,7 @@ print(json.dumps(out))
             let norm_low = leaf.replace('\\', "/").to_lowercase();
             let base_low = norm_low.rsplit('/').next().unwrap_or(&norm_low);
             if kind == "__LINK__" {
-                if is_zip_slip_path(&txt) || is_zip_slip_path(leaf) {
+                if is_zip_slip_path(leaf) || is_symlink_escaping_archive_root(leaf, &txt) {
                     findings.push(SecurityFinding {
                         rule_id: "ARCHIVE_ZIP_SLIP".to_string(),
                         severity: "critical".to_string(),
@@ -4025,9 +4130,13 @@ print(json.dumps(out))
                 continue;
             }
             if is_zip_slip_path(leaf) {
+                let is_test_res_tar = !is_out && {
+                    let al = archive_rel.replace('\\', "/").to_lowercase();
+                    al.contains("/src/test/resources/") || al.contains("/tests/fixtures/") || al.contains("/testdata/")
+                };
                 findings.push(SecurityFinding {
                     rule_id: "ARCHIVE_ZIP_SLIP".to_string(),
-                    severity: "critical".to_string(),
+                    severity: if is_test_res_tar { "high" } else { "critical" }.to_string(),
                     file: label.clone(),
                     line: 0,
                     message: format!("Archive entry '{leaf}' escapes extraction root (zip-slip)."),
@@ -4063,7 +4172,12 @@ print(json.dumps(out))
                         insert_manifest_merged(&mut manifests, label.clone(), m);
                     }
                 }
-                findings.extend(scan_text_blob(&label, &txt, kind == "__TEXT__", false, false));
+                let check_tar_dev = kind == "__TEXT__"
+                    && (is_out
+                        || !(base_low.ends_with(".md")
+                            || base_low.ends_with(".rst")
+                            || base_low.ends_with(".txt")));
+                findings.extend(scan_text_blob(&label, &txt, check_tar_dev, false, false));
                 texts.push((label, txt));
             }
         }
@@ -4577,6 +4691,9 @@ fn is_fixture_like_path(rel_low: &str) -> bool {
         || rel_low.starts_with("testdata/")
         || rel_low.contains("/examples/")
         || rel_low.starts_with("examples/")
+        || rel_low.contains("/fixtures/")
+        || rel_low.starts_with("fixtures/")
+        || rel_low.contains("/testing/")
         || rel_low.contains("/dummy/")
         || rel_low.ends_with(".example")
 }
