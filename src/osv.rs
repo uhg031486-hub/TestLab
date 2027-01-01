@@ -299,6 +299,25 @@ fn detect_project_license(project_root: &Path) -> Option<String> {
             }
         }
     }
+    let npm_lock = project_root.join("package-lock.json");
+    if npm_lock.is_file() {
+        if let Ok(txt) = fs::read_to_string(&npm_lock) {
+            if let Ok(val) = serde_json::from_str::<Value>(&txt) {
+                if let Some(l) = val.get("license").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                    return Some(l.to_string());
+                }
+                if let Some(l) = val
+                    .get("packages")
+                    .and_then(|p| p.get(""))
+                    .and_then(|r| r.get("license"))
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                {
+                    return Some(l.to_string());
+                }
+            }
+        }
+    }
     None
 }
 

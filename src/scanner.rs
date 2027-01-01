@@ -1069,7 +1069,8 @@ fn is_exempt_guarded_pytest_skip(lines: &[&str], idx: usize) -> bool {
     let mut prev_i = idx;
     while prev_i > 0 {
         prev_i -= 1;
-        let pt = lines[prev_i].trim();
+        let raw_prev = lines[prev_i];
+        let pt = raw_prev.trim();
         if pt.is_empty() || pt.starts_with('#') {
             continue;
         }
@@ -1079,6 +1080,34 @@ fn is_exempt_guarded_pytest_skip(lines: &[&str], idx: usize) -> bool {
         if let Some(rest) = pt.strip_prefix("if ").or_else(|| pt.strip_prefix("elif ")) {
             let cond = rest.trim_end_matches(':').trim();
             return !is_trivial_guard_cond(cond);
+        }
+        if pt == "else:" {
+            // Walk up to the matching `if`/`elif` at the exact same indentation as `else:`.
+            let else_indent = raw_prev
+                .chars()
+                .take_while(|c| *c == ' ' || *c == '\t')
+                .count();
+            let mut j = prev_i;
+            while j > 0 {
+                j -= 1;
+                let r = lines[j];
+                let t = r.trim();
+                if t.is_empty() || t.starts_with('#') {
+                    continue;
+                }
+                let ind = r.chars().take_while(|c| *c == ' ' || *c == '\t').count();
+                if ind > else_indent {
+                    continue;
+                }
+                if ind < else_indent {
+                    return false;
+                }
+                if let Some(rest) = t.strip_prefix("if ").or_else(|| t.strip_prefix("elif ")) {
+                    let cond = rest.trim_end_matches(':').trim();
+                    return !is_trivial_false_guard_cond(cond);
+                }
+                return false;
+            }
         }
         break;
     }
@@ -1311,6 +1340,28 @@ fn is_trivial_guard_cond(cond: &str) -> bool {
     )
 }
 
+fn is_trivial_false_guard_cond(cond: &str) -> bool {
+    let compact: String = cond.chars().filter(|c| !c.is_whitespace()).collect();
+    matches!(
+        compact.as_str(),
+        "" | "False"
+            | "false"
+            | "0"
+            | "None"
+            | "notTrue"
+            | "not1"
+            | "!true"
+            | "1==2"
+            | "0==1"
+            | "1!=1"
+            | "0!=0"
+            | "[]"
+            | "{}"
+            | "\"\""
+            | "''"
+    )
+}
+
 fn is_exempt_guarded_skiptest(lines: &[&str], idx: usize) -> bool {
     static SKIPTEST_REASON_RE: OnceLock<Regex> = OnceLock::new();
     let re = SKIPTEST_REASON_RE.get_or_init(|| {
@@ -1333,7 +1384,8 @@ fn is_exempt_guarded_skiptest(lines: &[&str], idx: usize) -> bool {
     let mut prev_i = idx;
     while prev_i > 0 {
         prev_i -= 1;
-        let pt = lines[prev_i].trim();
+        let raw_prev = lines[prev_i];
+        let pt = raw_prev.trim();
         if pt.is_empty() || pt.starts_with('#') {
             continue;
         }
@@ -1343,6 +1395,34 @@ fn is_exempt_guarded_skiptest(lines: &[&str], idx: usize) -> bool {
         if let Some(rest) = pt.strip_prefix("if ").or_else(|| pt.strip_prefix("elif ")) {
             let cond = rest.trim_end_matches(':').trim();
             return !is_trivial_guard_cond(cond);
+        }
+        if pt == "else:" {
+            // Walk up to the matching `if`/`elif` at the exact same indentation as `else:`.
+            let else_indent = raw_prev
+                .chars()
+                .take_while(|c| *c == ' ' || *c == '\t')
+                .count();
+            let mut j = prev_i;
+            while j > 0 {
+                j -= 1;
+                let r = lines[j];
+                let t = r.trim();
+                if t.is_empty() || t.starts_with('#') {
+                    continue;
+                }
+                let ind = r.chars().take_while(|c| *c == ' ' || *c == '\t').count();
+                if ind > else_indent {
+                    continue;
+                }
+                if ind < else_indent {
+                    return false;
+                }
+                if let Some(rest) = t.strip_prefix("if ").or_else(|| t.strip_prefix("elif ")) {
+                    let cond = rest.trim_end_matches(':').trim();
+                    return !is_trivial_false_guard_cond(cond);
+                }
+                return false;
+            }
         }
         break;
     }
@@ -3216,6 +3296,8 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
     let mut sampled_src = 0usize;
     let mut sampled_tf = 0usize;
     let mut has_embedded_tf = false;
+    let mut quant_py_header_hit = false;
+    let mut root_readme_head = String::new();
     let mut py_src_count = 0usize;
     let mut non_py_src_count = 0usize;
 
@@ -3261,6 +3343,7 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
                     fname.as_str(),
                     "pyproject.toml"
                         | "requirements.txt"
+                        | "setup.py"
                         | "package.json"
                         | "cargo.toml"
                         | "pom.xml"
@@ -3307,17 +3390,35 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
                         has_embedded_tf = true;
                     }
                 }
+            } else if entry.depth() == 1 && fname == "readme.md" && root_readme_head.is_empty() {
+                if let Ok(txt) = fs::read_to_string(entry.path()) {
+                    root_readme_head = txt
+                        .trim_start_matches('\u{feff}')
+                        .chars()
+                        .take(500)
+                        .collect::<String>()
+                        .to_lowercase();
+                }
             } else if sampled_src < 20
                 && !is_test_file(entry.path())
                 && (fname.ends_with(".py") || fname.ends_with(".kt") || fname.ends_with(".java"))
             {
                 sampled_src += 1;
                 if let Ok(txt) = fs::read_to_string(entry.path()) {
+                    let is_py = fname.ends_with(".py");
                     for line in txt.trim_start_matches('\u{feff}').lines().take(25) {
                         let t = line.trim().to_lowercase();
                         if t.starts_with("import ") || t.starts_with("from ") {
                             src_import_blob.push_str(&t);
                             src_import_blob.push('\n');
+                        }
+                        if is_py
+                            && !quant_py_header_hit
+                            && (t.contains("datafeed.dukascopy.com")
+                                || t.contains("dukascopy bi5")
+                                || t.contains("dukascopy tick"))
+                        {
+                            quant_py_header_hit = true;
                         }
                     }
                 }
@@ -3367,13 +3468,35 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
     };
 
     // 1. Specialized quantitative trading
+    let has_quant_pkg_dir = ["backtrader", "backtesting", "tick_vault", "pyfolio"]
+        .iter()
+        .any(|d| rel_paths.iter().any(|p| p == *d || p.starts_with(&format!("{d}/"))));
+    let docs_only_quant = py_src_count == 0
+        && non_py_src_count == 0
+        && (root_readme_head.contains("metatrader 5")
+            || root_readme_head.contains("metatrader5")
+            || root_readme_head.contains("mql5")
+            || root_readme_head.contains("mql4"));
     if has_lang("trading-script")
         || has_path("indicator_lab")
+        || has_quant_pkg_dir
+        || quant_py_header_hit
+        || docs_only_quant
         || has_any_dep(&[
             "vectorbt",
             "backtrader",
+            "backtesting",
             "zipline",
             "quantstats",
+            "pyfolio",
+            "pyfolio-reloaded",
+            "tick-vault",
+            "dukascopy",
+            "deflated-sharpe",
+            "probabilistic sharpe ratio",
+            "purgedcv",
+            "combinatorial purged",
+            "quant research",
             "ccxt",
             "ta-lib",
             "talib",
@@ -3381,6 +3504,20 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
             "freqtrade",
             "nautilus_trader",
         ])
+        || [
+            "import metatrader5",
+            "from metatrader5",
+            "import backtrader",
+            "from backtrader",
+            "import backtesting",
+            "from backtesting",
+            "import pyfolio",
+            "from pyfolio",
+            "import tick_vault",
+            "from tick_vault",
+        ]
+        .iter()
+        .any(|k| src_import_blob.contains(k))
     {
         return "quant-trading".to_string();
     }

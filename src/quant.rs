@@ -407,11 +407,21 @@ pub fn check_lookahead_dir(root: &Path) -> Result<LookaheadReport> {
                 id: "QUANT_FLOAT_LOT_EQ",
                 sev: "medium",
                 msg: "Direct floating-point equality on lot/volume risks IEEE-754 drift (0.1+0.2 != 0.3 / INVALID_VOLUME).",
-                re: Regex::new(r"(?i)\b(?:lot|lots|volume)\s*==\s*\d+\.\d+").unwrap(),
+                re: Regex::new(r"(?i)\b(?:lot|lots|volume)\s*==\s*(?:0\.\d*[1-9]\d*|[1-9]\d*\.\d+)").unwrap(),
                 ext_mask: &["py", "mq4", "mq5", "mqh", "js", "ts", "rs"],
             },
         ]
     });
+
+    let is_non_prod = |rel: &str| -> bool {
+        let low = rel.to_ascii_lowercase();
+        low.split('/').any(|seg| {
+            matches!(
+                seg,
+                "tests" | "test" | "docs" | "doc" | "examples" | "example" | "notebooks" | "fixtures"
+            )
+        })
+    };
 
     let mut findings = Vec::new();
     let mut files_scanned = 0usize;
@@ -446,9 +456,39 @@ pub fn check_lookahead_dir(root: &Path) -> Result<LookaheadReport> {
             .unwrap_or(p)
             .to_string_lossy()
             .replace('\\', "/");
+        let non_prod = is_non_prod(&rel);
+        let is_py = ext == "py";
+        let mut py_triple_delim: Option<&'static str> = None;
 
         for (idx, line) in txt.lines().enumerate() {
             let tr = line.trim();
+            if is_py {
+                if let Some(delim) = py_triple_delim {
+                    if tr.contains(delim) {
+                        let cnt = tr.matches(delim).count();
+                        if cnt % 2 == 1 {
+                            py_triple_delim = None;
+                        }
+                    }
+                    continue;
+                } else {
+                    for delim in ["\"\"\"", "'''"] {
+                        let cnt = tr.matches(delim).count();
+                        if cnt == 1 && (tr.starts_with(delim) || tr.starts_with(&format!("r{delim}")) || tr.starts_with(&format!("f{delim}"))) {
+                            py_triple_delim = Some(delim);
+                            break;
+                        }
+                    }
+                    if py_triple_delim.is_some() {
+                        continue;
+                    }
+                    if (tr.starts_with("\"\"\"") && tr.ends_with("\"\"\"") && tr.len() >= 6)
+                        || (tr.starts_with("'''") && tr.ends_with("'''") && tr.len() >= 6)
+                    {
+                        continue;
+                    }
+                }
+            }
             if tr.starts_with('#') || tr.starts_with("//") {
                 continue;
             }
@@ -456,10 +496,16 @@ pub fn check_lookahead_dir(root: &Path) -> Result<LookaheadReport> {
                 if !r.ext_mask.contains(&ext.as_str()) {
                     continue;
                 }
+                if r.id == "LOOKAHEAD_SHIFT_NEG"
+                    && (line.contains("'&s-") || line.contains("\"&s-") || line.contains("set_freqai_targets"))
+                {
+                    continue;
+                }
                 if r.re.is_match(line) {
+                    let sev = if non_prod { "low" } else { r.sev };
                     findings.push(LookaheadFinding {
                         rule_id: r.id.to_string(),
-                        severity: r.sev.to_string(),
+                        severity: sev.to_string(),
                         file: rel.clone(),
                         line: idx + 1,
                         snippet: tr.chars().take(100).collect(),
