@@ -958,12 +958,13 @@ dependencies = [
 
 [[package]]
 name = "testlab"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "anyhow",
  "blake3",
  "chrono",
  "clap",
+ "native-tls",
  "rayon",
  "regex",
  "serde",

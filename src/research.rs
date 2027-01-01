@@ -30,9 +30,7 @@ pub fn search_web_hybrid(
         }
     }
 
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(10))
-        .build();
+    let agent = crate::osv::build_https_agent(Duration::from_secs(10));
 
     let mut items = Vec::new();
     let mut providers_used = Vec::new();

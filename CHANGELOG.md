@@ -2,6 +2,22 @@
 
 All notable changes to **TestLab** are documented in this file.
 
+## v2.0.5 (2027-01-02)
+- **AI Agent & MCP Config Security Audit (`src/agent_audit.rs`, integrated into `lab_security` `scan_output` & `scan_agent`):**
+  - Audits `SKILL.md`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.mcp.json`, `mcp.json`, `mcp_config.json`, `.cursorrules`, `.cursor/rules/*`, `.windsurfrules`, `.claude/commands/*`, `.claude/settings.json`, `hooks.json`, and `plugin.json`.
+  - Rules: `AGENT_HIDDEN_UNICODE` (`critical` for Unicode Tag chars `U+E0020..=U+E007E` decoded via `glossary::decode_tag_chars_ascii`, `high` for BiDi overrides), `AGENT_PROMPT_INJECTION` (`high`), `AGENT_SUPPLY_CHAIN_EXEC` (`critical` for remote pipe-to-shell / decoded shell exec), `AGENT_MCP_PLAINTEXT_SECRET` (`critical`, redacted), and `AGENT_MCP_SHELL_EXEC` (`high`). Skips defensive documentation lines (e.g., `"Never run..."`, `"Detect and block..."`).
+- **Git-Diff Mode & 1-Command Git Hook Installer (`src/git_diff.rs`):**
+  - Added `--diff [base|staged|worktree]` to `cli security scan-output` (filters to changed files and changed lines) and `cli audit` (filters `anti_cheat_violations` to changed files).
+  - Added `cli install-git-hook --kind pre-commit|pre-push [--force]` supporting standard repos and worktree `.git` files without overwriting existing hooks unless `--force` is passed.
+- **Native Zero-Tool OSV CVE & Copyleft License Scanner (`src/osv.rs`, `cli security osv [--offline]`, `lab_security` action `"osv"`):**
+  - Parses `Cargo.lock`, `package-lock.json` (v1/v2/v3), `pnpm-lock.yaml`, `requirements.txt`, and `go.sum` in pure Rust and batch-queries `https://api.osv.dev/v1/querybatch` via `ureq` with BLAKE3 lockfile caching (`.testlab/osv_cache.json`, 24h TTL) and graceful offline fallback.
+  - Flags strong copyleft dependency licenses (`GPL-2.0`, `GPL-3.0`, `AGPL-*`, `SSPL-*`) inside permissive (`MIT`/`Apache-2.0`/`BSD`/`ISC`) projects.
+- **Self-Contained Repository Health Report & Composite GitHub Action (`src/report.rs`, `action.yml`, `cli report`):**
+  - Generates deterministic `0–100` (`A`–`F`) repository health scorecards in `json`, `md`, or self-contained zero-CDN `html` covering anti-cheat, locks, mock coverage, security, AI/MCP findings, OSV CVEs, and license mismatches.
+  - Added root composite `action.yml` (`uses: uhg031486-hub/TestLab@v2.0.5`) supporting Linux, macOS, and Windows with `GITHUB_STEP_SUMMARY` output.
+- **Test-Impact Selection (`src/impact.rs`, `cli run --changed [--diff <base>]`):**
+  - Builds a lightweight 1-hop reverse import graph (JS/TS/Python/Rust) plus stem matching and `.testlab/families.json` entity-family expansion to identify affected tests, falling back to full suite when global config files (`Cargo.toml`, `package.json`, `pyproject.toml`, `tsconfig.json`, lockfiles, etc.) change.
+
 ## v2.0.4 (2026-12-30)
 - **Wave 11 — Real-OSS Security & Anti-Cheat False-Positive Fixes (`src/security.rs`, `src/scanner.rs`):**
   - `tbxark/mcp-proxy`: exempted doc-comment placeholder URLs (single-char host + placeholder password with `#fragment`) in `SECRET_HTTP_BASIC_AUTH_URL` and stripped `#fragment` before placeholder checks.

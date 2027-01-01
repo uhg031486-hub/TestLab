@@ -1,18 +1,23 @@
 #![recursion_limit = "256"]
 
 pub mod adapters;
+pub mod agent_audit;
 pub mod contracts;
 pub mod families;
+pub mod git_diff;
 pub mod glossary;
 pub mod hook;
 pub mod hub;
+pub mod impact;
 pub mod mcp;
 pub mod models;
 pub mod mutate;
 pub mod openapi;
 pub mod optimize;
+pub mod osv;
 pub mod ratchet;
 pub mod redteam;
+pub mod report;
 pub mod research;
 pub mod runner;
 pub mod scanner;

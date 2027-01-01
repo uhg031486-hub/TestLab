@@ -105,7 +105,7 @@ Vendored/third-party folders (`vendor`, `third_party`, `googletest`, `gmock`, `e
 | | `lab_entity_family` | Turn bug fixes into cross-entity invariant guards (Entity A → Entity B) |
 | | `lab_corpus` | Generate, inspect, and stream-fuzz bounded 6-axis `.jsonl` corpora (incl. 79 `NAUGHTY_STRINGS`) |
 | **Verification & Security** | `lab_contract` | Design-by-Contract (`requires`/`ensures`), vacuous check, bounded prover, `Kani`/`CrossHair` & scaffolding |
-| | `lab_security` | Output Security Gate: redacted secrets/entropy, `.zip`/`.apk`/`.ipk` zip-slip, canary leak tests, SARIF v2.1.0, optional dep audit, & permission ratchet |
+| | `lab_security` | Output Security Gate: redacted secrets/entropy, AI/MCP config audit (`scan_agent`), native OSV CVE & license check (`osv`), `.zip`/`.apk`/`.ipk` zip-slip, canary leak tests, SARIF v2.1.0, optional dep audit, & permission ratchet |
 | | `lab_mutate` | Pure-Rust mutation testing with RAII `Drop` restoration and SHA-256 integrity check |
 | | `lab_stateful` | Stateful model-based fuzzing (`trading_order`, `ecommerce_cart`, `wallet_ledger`) with delta-shrinking |
 | | `lab_redteam` | AI/RAG red-team matrix (prompt injection, schema drift, hallucination, glossary, pronoun checks) |
@@ -128,7 +128,7 @@ Drop a new `adapters/<domain>.json` and run `cargo test --release` — schema an
 
 ---
 
-## Verified Benchmarks (`v2.0.4`)
+## Verified Benchmarks (`v2.0.5`)
 
 Measured locally on Windows x86_64 (`cargo test --release`):
 
@@ -198,7 +198,7 @@ testlab cli optimize baseline --path . --target core --cmd "python bench.py"
 testlab cli hub inbox --target MyProject
 ```
 
-See [CHANGELOG.md](CHANGELOG.md) for full release history (`v1.2.0` → `v2.0.4`).
+See [CHANGELOG.md](CHANGELOG.md) for full release history (`v1.2.0` → `v2.0.5`).
 
 ---
 

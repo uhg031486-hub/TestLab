@@ -5144,6 +5144,10 @@ pub fn scan_output_internal(
         }
     }
 
+    // Directly inspect AI agent / MCP configs (SKILL.md, AGENTS.md, .mcp.json, .cursor/rules/*)
+    // for hidden Unicode tag chars, prompt injection, pipe-to-shell, plaintext MCP secrets & shell exec.
+    raw_findings.extend(crate::agent_audit::scan_agent_configs(project_root));
+
     // Directly inspect .git/config (supporting worktree `.git` gitdir file) for plaintext remote credentials.
     if let Some(git_cfg_path) = resolve_git_config_path(project_root) {
         if let Ok(raw_bytes) = fs::read(&git_cfg_path) {
@@ -6054,6 +6058,21 @@ pub fn handle_security_action(
         }
         "canary_check" => run_canary_check(project_root, targets, canaries, command),
         "audit_deps" => run_audit_deps(project_root),
+        "osv" => {
+            let offline = targets.iter().any(|t| t == "--offline" || t == "offline");
+            let rep = crate::osv::query_osv_batch(project_root, offline)?;
+            Ok(serde_json::to_value(rep)?)
+        }
+        "scan_agent" => {
+            let findings = crate::agent_audit::scan_agent_configs(project_root);
+            let blocking = findings.iter().filter(|f| f.severity == "critical").count();
+            Ok(json!({
+                "status": if blocking == 0 { "PASS" } else { "FAIL" },
+                "blocking_count": blocking,
+                "finding_count": findings.len(),
+                "findings": findings
+            }))
+        }
         "status" => {
             let b = load_security_baseline(project_root);
             let st = load_state(project_root);
@@ -6065,6 +6084,6 @@ pub fn handle_security_action(
                 "last_security_passed": st.last_security_passed
             }))
         }
-        _ => bail!("invalid lab_security action '{action}' (use scan_output|canary_check|audit_deps|baseline|status)"),
+        _ => bail!("invalid lab_security action '{action}' (use scan_output|scan_agent|osv|canary_check|audit_deps|baseline|status)"),
     }
 }

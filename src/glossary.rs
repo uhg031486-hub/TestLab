@@ -1089,7 +1089,7 @@ fn fold_hyphens_to_space(s: &str) -> String {
     out
 }
 
-fn decode_tag_chars_ascii(input: &str) -> Option<String> {
+pub(crate) fn decode_tag_chars_ascii(input: &str) -> Option<String> {
     if !input.chars().any(|c| ('\u{E0020}'..='\u{E007E}').contains(&c)) {
         return None;
     }

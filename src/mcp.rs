@@ -562,13 +562,13 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "lab_security",
-            "description": "Output secrets/SARIF/canary/deps.",
+            "description": "Output secrets/SARIF/canary/deps/agent/osv.",
             "inputSchema": {
                 "type": "object",
                 "required": ["action"],
                 "properties": {
                     "path": { "type": "string" },
-                    "action": { "type": "string", "enum": ["scan_output", "canary_check", "audit_deps", "baseline", "status"] },
+                    "action": { "type": "string", "enum": ["scan_output", "scan_agent", "osv", "canary_check", "audit_deps", "baseline", "status"] },
                     "targets": { "type": "array", "items": { "type": "string" } },
                     "include_source": { "type": "boolean" },
                     "strict": { "type": "boolean" },

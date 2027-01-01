@@ -1,0 +1,95 @@
+name: "TestLab Guardrails & Health Report"
+description: "Run deterministic TestLab anti-cheat, output security, AI/MCP config audit, OSV CVE check, and A-F health report in one binary."
+author: "uhg031486-hub"
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  path:
+    description: "Repository path to inspect"
+    required: false
+    default: "."
+  version:
+    description: "TestLab release version tag (e.g. v2.0.5)"
+    required: false
+    default: "v2.0.5"
+  format:
+    description: "Health report format: md | html | json"
+    required: false
+    default: "md"
+  report-file:
+    description: "Optional path to write the rendered health report"
+    required: false
+    default: "testlab-report.md"
+  osv:
+    description: "Query api.osv.dev for dependency vulnerabilities (true/false)"
+    required: false
+    default: "false"
+  diff:
+    description: "Optional git diff base ref (e.g. origin/main...HEAD)"
+    required: false
+    default: ""
+
+outputs:
+  score:
+    description: "Repository health score (0-100)"
+    value: ${{ steps.run.outputs.score }}
+  grade:
+    description: "Repository health grade (A-F)"
+    value: ${{ steps.run.outputs.grade }}
+  report-file:
+    description: "Path to generated health report"
+    value: ${{ inputs.report-file }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install TestLab binary
+      shell: bash
+      run: |
+        set -euo pipefail
+        VER="${{ inputs.version }}"
+        OS="$(uname -s)"
+        ARCH="$(uname -m)"
+        BIN_DIR="${RUNNER_TEMP}/testlab-bin"
+        mkdir -p "$BIN_DIR"
+        if [[ "$OS" == "Linux" ]]; then
+          ASSET="testlab-${VER}-x86_64-unknown-linux-gnu.tar.gz"
+          URL="https://github.com/uhg031486-hub/TestLab/releases/download/${VER}/${ASSET}"
+          curl -fsSL "$URL" -o "${BIN_DIR}/${ASSET}"
+          tar -xzf "${BIN_DIR}/${ASSET}" -C "$BIN_DIR"
+        elif [[ "$OS" == "Darwin" ]]; then
+          ASSET="testlab-${VER}-aarch64-apple-darwin.tar.gz"
+          URL="https://github.com/uhg031486-hub/TestLab/releases/download/${VER}/${ASSET}"
+          curl -fsSL "$URL" -o "${BIN_DIR}/${ASSET}"
+          tar -xzf "${BIN_DIR}/${ASSET}" -C "$BIN_DIR"
+        else
+          ASSET="testlab-${VER}-x86_64-pc-windows-msvc.zip"
+          URL="https://github.com/uhg031486-hub/TestLab/releases/download/${VER}/${ASSET}"
+          curl -fsSL "$URL" -o "${BIN_DIR}/${ASSET}"
+          unzip -q -o "${BIN_DIR}/${ASSET}" -d "$BIN_DIR"
+        fi
+        echo "$BIN_DIR" >> "$GITHUB_PATH"
+
+    - name: Run TestLab security & health report
+      id: run
+      shell: bash
+      run: |
+        set -euo pipefail
+        ARGS=(cli report --path "${{ inputs.path }}" --format "${{ inputs.format }}" --out "${{ inputs.report-file }}")
+        if [[ "${{ inputs.osv }}" == "true" ]]; then
+          ARGS+=(--osv)
+        fi
+        JSON_OUT="$(testlab "${ARGS[@]}")"
+        echo "$JSON_OUT"
+        SCORE="$(echo "$JSON_OUT" | python3 -c "import sys,json; print(json.load(sys.stdin)['score'])")"
+        GRADE="$(echo "$JSON_OUT" | python3 -c "import sys,json; print(json.load(sys.stdin)['grade'])")"
+        echo "score=${SCORE}" >> "$GITHUB_OUTPUT"
+        echo "grade=${GRADE}" >> "$GITHUB_OUTPUT"
+        if [[ -n "${{ inputs.diff }}" ]]; then
+          testlab cli security scan-output --path "${{ inputs.path }}" --diff "${{ inputs.diff }}"
+        fi
+        if [[ -n "${GITHUB_STEP_SUMMARY:-}" && "${{ inputs.format }}" == "md" && -f "${{ inputs.report-file }}" ]]; then
+          cat "${{ inputs.report-file }}" >> "$GITHUB_STEP_SUMMARY"
+        fi

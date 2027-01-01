@@ -68,10 +68,36 @@ enum CliSub {
         auto_lock_new: bool,
         #[arg(long)]
         module: Option<String>,
+        #[arg(long, default_value_t = false)]
+        changed: bool,
+        #[arg(long = "diff")]
+        diff: Option<String>,
     },
     Audit {
         #[arg(long, default_value = ".")]
         path: PathBuf,
+        #[arg(long = "diff")]
+        diff: Option<String>,
+    },
+    /// Generate a self-contained repository health scorecard (json | md | html)
+    Report {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long, default_value = "md")]
+        format: String,
+        #[arg(long = "out")]
+        out: Option<PathBuf>,
+        #[arg(long, default_value_t = false)]
+        osv: bool,
+    },
+    /// Install a lightweight TestLab git hook (pre-commit | pre-push)
+    InstallGitHook {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long, default_value = "pre-commit")]
+        kind: String,
+        #[arg(long, default_value_t = false)]
+        force: bool,
     },
     Stress {
         #[arg(long, default_value = ".")]
@@ -303,6 +329,20 @@ enum SecurityCmd {
         sarif: Option<String>,
         #[arg(long, default_value_t = false)]
         no_baseline: bool,
+        #[arg(long = "diff")]
+        diff: Option<String>,
+    },
+    /// Audit AI agent & MCP configs (SKILL.md, AGENTS.md, mcp.json, .cursor/rules/*)
+    ScanAgent {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+    },
+    /// Native OSV dependency vulnerability & copyleft license check (no external tools required)
+    Osv {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long, default_value_t = false)]
+        offline: bool,
     },
     CanaryCheck {
         #[arg(long, default_value = ".")]
@@ -724,7 +764,7 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&out)?);
                 Ok(())
             }
-            CliSub::Run { path, tier, variants, auto_lock_new, module } => {
+            CliSub::Run { path, tier, variants, auto_lock_new, module, changed, diff } => {
                 let t = match tier.to_lowercase().as_str() {
                     "regression" => RunTier::Regression,
                     "stress" => RunTier::Stress,
@@ -733,6 +773,42 @@ fn main() -> Result<()> {
                     "oracle" => RunTier::Oracle,
                     _ => RunTier::Fast,
                 };
+                if changed || diff.is_some() {
+                    let changed_files = testlab::git_diff::changed_files_from_git(&path, diff.as_deref())?;
+                    let plan = testlab::impact::select_impacted_tests(&path, &changed_files);
+                    if !plan.fallback_all && plan.impacted_tests.is_empty() {
+                        println!("{}", serde_json::to_string_pretty(&json!({
+                            "status": "PASS",
+                            "tier": tier,
+                            "impact_mode": true,
+                            "changed_files": plan.changed_files,
+                            "impacted_tests": [],
+                            "skipped_reason": "No tests impacted by changed files."
+                        }))?);
+                        return Ok(());
+                    }
+                    let mut summary = execute_run(&path, t, module.as_deref(), variants)?;
+                    let mut v: Value = serde_json::from_str(&format_delta_json(&summary))?;
+                    v["impact_plan"] = serde_json::to_value(&plan)?;
+                    if auto_lock_new
+                        && summary.status == "PASS"
+                        && matches!(t, RunTier::Fast | RunTier::Regression | RunTier::FailedOnly)
+                    {
+                        let (locked, rejected) = auto_lock_new_test_files(&path)?;
+                        if !locked.is_empty() {
+                            v["auto_locked_files"] = json!(locked);
+                        }
+                        if !rejected.is_empty() {
+                            v["auto_lock_rejected"] = json!(rejected);
+                        }
+                        summary.unlocked_test_files.clear();
+                    }
+                    println!("{v}");
+                    if summary.status != "PASS" {
+                        std::process::exit(1);
+                    }
+                    return Ok(());
+                }
                 let mut summary = execute_run(&path, t, module.as_deref(), variants)?;
                 if auto_lock_new
                     && summary.status == "PASS"
@@ -768,12 +844,48 @@ fn main() -> Result<()> {
                 }
                 Ok(())
             }
-            CliSub::Audit { path } => {
-                let res = audit_integrity(&path)?;
+            CliSub::Audit { path, diff } => {
+                let mut res = audit_integrity(&path)?;
+                if let Some(base_ref) = diff {
+                    let changed = testlab::git_diff::changed_files_from_git(&path, Some(&base_ref))?;
+                    let cset: std::collections::BTreeSet<String> = changed.iter().cloned().collect();
+                    if let Some(arr) = res.get("anti_cheat_violations").and_then(|v| v.as_array()) {
+                        let filt: Vec<Value> = arr
+                            .iter()
+                            .filter(|v| {
+                                v.get("file")
+                                    .and_then(|f| f.as_str())
+                                    .map(|f| cset.contains(&f.replace('\\', "/")))
+                                    .unwrap_or(false)
+                            })
+                            .cloned()
+                            .collect();
+                        let clean = filt.is_empty()
+                            && res
+                                .get("hash_mismatches")
+                                .and_then(|h| h.as_array())
+                                .map(|a| a.is_empty())
+                                .unwrap_or(true);
+                        res["anti_cheat_violations"] = Value::Array(filt);
+                        res["diff_mode"] = json!(base_ref);
+                        res["diff_files"] = json!(changed);
+                        res["status"] = json!(if clean { "CLEAN" } else { "VIOLATIONS" });
+                    }
+                }
                 println!("{}", serde_json::to_string_pretty(&res)?);
                 if res.get("status").and_then(|v| v.as_str()) != Some("CLEAN") {
                     std::process::exit(1);
                 }
+                Ok(())
+            }
+            CliSub::Report { path, format, out, osv } => {
+                let rep = testlab::report::generate_repo_report(&path, &format, out.as_deref(), osv)?;
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+                Ok(())
+            }
+            CliSub::InstallGitHook { path, kind, force } => {
+                let res = testlab::git_diff::install_git_hook(&path, &kind, force)?;
+                println!("{}", serde_json::to_string_pretty(&res)?);
                 Ok(())
             }
             CliSub::Stress { path, target, variants, seed, command } => {
@@ -1382,6 +1494,8 @@ fn main() -> Result<()> {
                 Ok(())
             }
             CliSub::Security { sub } => {
+                let mut diff_ref_opt: Option<String> = None;
+                let mut diff_path_opt: Option<PathBuf> = None;
                 let args = match sub {
                     SecurityCmd::ScanOutput {
                         path,
@@ -1390,14 +1504,46 @@ fn main() -> Result<()> {
                         strict,
                         sarif,
                         no_baseline,
-                    } => json!({
+                        diff,
+                    } => {
+                        let eff_targets = if let Some(ref dref) = diff {
+                            diff_ref_opt = Some(dref.clone());
+                            diff_path_opt = Some(path.clone());
+                            let changed = testlab::git_diff::changed_files_from_git(&path, Some(dref))?;
+                            if changed.is_empty() {
+                                println!("{}", serde_json::to_string_pretty(&json!({
+                                    "status": "PASS",
+                                    "diff_mode": dref,
+                                    "changed_files": [],
+                                    "blocking_count": 0,
+                                    "warning_count": 0,
+                                    "findings": [],
+                                    "warnings": []
+                                }))?);
+                                return Ok(());
+                            }
+                            changed
+                        } else {
+                            targets
+                        };
+                        json!({
+                            "path": path.to_string_lossy(),
+                            "action": "scan_output",
+                            "targets": eff_targets,
+                            "include_source": !no_source,
+                            "strict": if strict { Value::Bool(true) } else { Value::Null },
+                            "sarif_path": sarif,
+                            "enforce_baseline": !no_baseline
+                        })
+                    }
+                    SecurityCmd::ScanAgent { path } => json!({
                         "path": path.to_string_lossy(),
-                        "action": "scan_output",
-                        "targets": targets,
-                        "include_source": !no_source,
-                        "strict": if strict { Value::Bool(true) } else { Value::Null },
-                        "sarif_path": sarif,
-                        "enforce_baseline": !no_baseline
+                        "action": "scan_agent"
+                    }),
+                    SecurityCmd::Osv { path, offline } => json!({
+                        "path": path.to_string_lossy(),
+                        "action": "osv",
+                        "targets": if offline { vec!["--offline"] } else { vec![] }
                     }),
                     SecurityCmd::CanaryCheck {
                         path,
@@ -1431,7 +1577,32 @@ fn main() -> Result<()> {
                     }),
                 };
                 let raw = dispatch_tool("lab_security", &args)?;
-                let v: Value = serde_json::from_str(&raw)?;
+                let mut v: Value = serde_json::from_str(&raw)?;
+                if let (Some(dref), Some(dpath)) = (diff_ref_opt.as_deref(), diff_path_opt.as_deref()) {
+                    if let Ok(lines_map) = testlab::git_diff::changed_lines_from_git(dpath, Some(dref)) {
+                        if !lines_map.is_empty() {
+                            if let Some(arr) = v.get("findings").and_then(|x| x.as_array()) {
+                                let filt: Vec<Value> = arr
+                                    .iter()
+                                    .filter(|f| {
+                                        let fp = f.get("file").and_then(|s| s.as_str()).unwrap_or("");
+                                        let ln = f.get("line").and_then(|n| n.as_u64()).unwrap_or(0) as usize;
+                                        match lines_map.get(&fp.replace('\\', "/")) {
+                                            Some(set) => ln == 0 || set.contains(&ln),
+                                            None => true,
+                                        }
+                                    })
+                                    .cloned()
+                                    .collect();
+                                let cnt = filt.len();
+                                v["findings"] = Value::Array(filt);
+                                v["blocking_count"] = json!(cnt);
+                                v["status"] = json!(if cnt == 0 { "PASS" } else { "FAIL" });
+                            }
+                        }
+                    }
+                    v["diff_mode"] = json!(dref);
+                }
                 println!("{}", serde_json::to_string_pretty(&v)?);
                 if v.get("status").and_then(|s| s.as_str()) == Some("FAIL") {
                     std::process::exit(1);
