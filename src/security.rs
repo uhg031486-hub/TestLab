@@ -913,7 +913,15 @@ pub fn find_secret_matches_in_text_opts(
                         if is_placeholder_value(pw) {
                             continue;
                         }
-                        if (is_local || is_doc_host || (is_test_non_output && is_container_host))
+                        let is_compose_default = is_container_host
+                            && !user.is_empty()
+                            && user == pw
+                            && matches!(
+                                pw,
+                                "postgres" | "root" | "admin" | "test" | "dev" | "mysql" | "mariadb"
+                            );
+                        if is_compose_default
+                            || ((is_local || is_doc_host || (is_test_non_output && is_container_host))
                             && (user == "ignored"
                                 || pw.starts_with("pass")
                                 || pw.starts_with("pwd")
@@ -929,7 +937,7 @@ pub fn find_secret_matches_in_text_opts(
                                 || pw.ends_with("_password")
                                 || pw.ends_with("-test")
                                 || (!user.is_empty() && user == pw)
-                                || matches!(pw, "dev" | "test" | "postgres" | "root" | "admin" | "secret" | "s3cret" | "s3cr3t" | "password" | "changeme"))
+                                || matches!(pw, "dev" | "test" | "postgres" | "root" | "admin" | "secret" | "s3cret" | "s3cr3t" | "password" | "changeme")))
                         {
                             continue;
                         }
@@ -1131,8 +1139,13 @@ pub fn find_secret_matches_in_text_opts(
                             break;
                         }
                     }
+                    let is_gh_doc_example = rule.rule_id == "SECRET_GITHUB_TOKEN"
+                        && raw_val.len() == 40
+                        && raw_val.starts_with("gho_16C7")
+                        && raw_val.ends_with("B4a");
                     let uniq = body.bytes().collect::<BTreeSet<u8>>().len();
-                    if is_placeholder_value(raw_val)
+                    if is_gh_doc_example
+                        || is_placeholder_value(raw_val)
                         || is_placeholder_value(body)
                         || (body.len() >= 8 && uniq <= 2)
                         || (rule.rule_id == "SECRET_GITHUB_TOKEN" && body.len() >= 12 && uniq <= 4)
@@ -3477,9 +3490,26 @@ fn insert_manifest_merged(
     }
 }
 
-fn archive_sensitive_severity(is_out: bool, norm_low: &str, base_low: &str) -> &'static str {
+fn archive_sensitive_severity(
+    is_out: bool,
+    archive_rel: &str,
+    norm_low: &str,
+    base_low: &str,
+) -> &'static str {
+    let arch_low = archive_rel.replace('\\', "/").to_lowercase();
+    let arch_in_fixture = arch_low.starts_with("test/")
+        || arch_low.starts_with("tests/")
+        || arch_low.starts_with("fuzz/")
+        || arch_low.starts_with("fixture/")
+        || arch_low.starts_with("fixtures/")
+        || arch_low.contains("/test/")
+        || arch_low.contains("/tests/")
+        || arch_low.contains("/fuzz/")
+        || arch_low.contains("/fixture/")
+        || arch_low.contains("/fixtures/");
     if !is_out
-        && (matches!(base_low, ".env.test" | ".env.local" | ".env.development")
+        && (arch_in_fixture
+            || matches!(base_low, ".env.test" | ".env.local" | ".env.development")
             || norm_low.starts_with("test/")
             || norm_low.starts_with("tests/")
             || norm_low.starts_with("fuzz/")
@@ -3632,7 +3662,7 @@ fn inspect_zip_archive(
         if is_sensitive_filename(&entry_norm_low) {
             findings.push(SecurityFinding {
                 rule_id: "ARCHIVE_SENSITIVE_FILE".to_string(),
-                severity: archive_sensitive_severity(is_out, &entry_norm_low, entry_base_low).to_string(),
+                severity: archive_sensitive_severity(is_out, archive_rel, &entry_norm_low, entry_base_low).to_string(),
                 file: entry_label.clone(),
                 line: 0,
                 message: format!("Sensitive file '{entry_name}' bundled inside release archive."),
@@ -3841,7 +3871,7 @@ fn inspect_zip_archive(
                     if is_sensitive_filename(&norm_low) {
                         findings.push(SecurityFinding {
                             rule_id: "ARCHIVE_SENSITIVE_FILE".to_string(),
-                            severity: archive_sensitive_severity(is_out, &norm_low, base_low).to_string(),
+                            severity: archive_sensitive_severity(is_out, archive_rel, &norm_low, base_low).to_string(),
                             file: label.clone(),
                             line: 0,
                             message: format!("Sensitive file '{leaf}' bundled inside nested archive."),
@@ -4181,7 +4211,7 @@ print(json.dumps(out))
             if is_sensitive_filename(&norm_low) {
                 findings.push(SecurityFinding {
                     rule_id: "ARCHIVE_SENSITIVE_FILE".to_string(),
-                    severity: archive_sensitive_severity(is_out, &norm_low, base_low).to_string(),
+                    severity: archive_sensitive_severity(is_out, archive_rel, &norm_low, base_low).to_string(),
                     file: label.clone(),
                     line: 0,
                     message: format!("Sensitive file '{leaf}' bundled inside release archive."),

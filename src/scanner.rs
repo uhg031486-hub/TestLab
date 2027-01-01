@@ -223,7 +223,7 @@ fn assertion_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?:\b(?:assert_eq!|assert_ne!|assert!|assertEquals|assertTrue|assertFalse|assertRaises|assertThat\s*\(|shouldBe|assertIsDisplayed|coVerify|assert_almost_eq|assert_true|assert_false|assert_that|assert_eq|assert_ne|assert_allclose|assert_equal|assert_nil|assert_raises|assert_\w+|self\.assert\w+|assert\.\w+\(|Assert\.\w+\(|assert\b|must_equal\b|expect\s*\(|Expect\s*\(|Eventually\s*\(|Consistently\s*\(|require\.\w+\(|pytest\.raises|t\.(?:Fatal|Fatalf|Error|Errorf)\(|EXPECT_\w+|ASSERT_\w+|REQUIRE\s*\(|CHECK\s*\(|TEST_ASSERT_\w+|BOOST_(?:TEST|CHECK|REQUIRE|WARN|ERROR|FAIL)\w*|XCTAssert\w+)|\$this->assert\w+\s*\(|\$[A-Za-z_][A-Za-z0-9_]*->(?:see\w*|dontSee\w*|cantSee\w*|assert\w*|expectTo|expect)\s*\(|#expect\s*\(|#require\s*\(|\.Should\(\)|\.to\s+eq\b|\.should(?:\s+(?:eq|eql|be|include|match|raise_error)\b|\s*[=<>!]+|\s+not_to\b|_not\b))",
+            r"(?:\b(?:assert_eq!|assert_ne!|assert!|assertEquals|assertTrue|assertFalse|assertRaises|assertThat\s*\(|shouldBe|assertIsDisplayed|coVerify|assert_almost_eq|assert_true|assert_false|assert_that|assert_eq|assert_ne|assert_allclose|assert_equal|assert_nil|assert_raises|assert_\w+|self\.assert\w+|assert\.\w+\(|Assert\.\w+\(|assert\b|must_equal\b|expect\s*\(|Expect\s*\(|Eventually\s*\(|Consistently\s*\(|require\.\w+\(|pytest\.raises|t\.(?:Fatal|Fatalf|Error|Errorf|is|not|true|false|deepEqual|notDeepEqual|like|throws|throwsAsync|notThrows|notThrowsAsync|regex|notRegex|pass|fail)\s*\(|EXPECT_\w+|ASSERT_\w+|REQUIRE\s*\(|CHECK\s*\(|TEST_ASSERT_\w+|BOOST_(?:TEST|CHECK|REQUIRE|WARN|ERROR|FAIL)\w*|XCTAssert\w+)|\$this->assert\w+\s*\(|\$[A-Za-z_][A-Za-z0-9_]*->(?:see\w*|dontSee\w*|cantSee\w*|assert\w*|expectTo|expect)\s*\(|#expect\s*\(|#require\s*\(|\.Should\(\)|\.to\s+eq\b|\.should(?:\s+(?:eq|eql|be|include|match|raise_error)\b|\s*[=<>!]+|\s+not_to\b|_not\b))",
         )
         .unwrap()
     })
@@ -2052,10 +2052,42 @@ pub fn scan_content_anti_cheat_tiered(
     let is_go_test_file = lang == FileLang::Go
         && file_label.replace('\\', "/").to_lowercase().ends_with("_test.go");
     let lines: Vec<&str> = content.lines().collect();
+    let mut in_js_tmpl = false;
 
     for (idx, line) in lines.iter().enumerate() {
         let line = *line;
         let trimmed = line.trim();
+        let line_in_js_tmpl = in_js_tmpl && lang == FileLang::Js;
+        if lang == FileLang::Js && line.contains('`') {
+            let mut quote: Option<char> = None;
+            let mut escaped = false;
+            let mut chars = line.chars().peekable();
+            while let Some(ch) = chars.next() {
+                if escaped {
+                    escaped = false;
+                    continue;
+                }
+                if ch == '\\' && (in_js_tmpl || quote.is_some()) {
+                    escaped = true;
+                    continue;
+                }
+                if in_js_tmpl {
+                    if ch == '`' {
+                        in_js_tmpl = false;
+                    }
+                } else if let Some(q) = quote {
+                    if ch == q {
+                        quote = None;
+                    }
+                } else if ch == '/' && matches!(chars.peek(), Some('/')) {
+                    break;
+                } else if ch == '\'' || ch == '"' {
+                    quote = Some(ch);
+                } else if ch == '`' {
+                    in_js_tmpl = true;
+                }
+            }
+        }
         if is_go_test_file {
             let t_low = trimmed.to_lowercase();
             if t_low.starts_with("//go:build ignore") || t_low.starts_with("// +build ignore") {
@@ -2236,6 +2268,10 @@ pub fn scan_content_anti_cheat_tiered(
                 }
                 continue;
             }
+        }
+        // Skip lines strictly inside a multiline JS/TS backtick template literal (e.g. ESLint RuleTester fixtures).
+        if line_in_js_tmpl && !line.contains('`') && decoded_line.is_none() {
+            continue;
         }
         // Skip Kotlin/Java raw triple-quote trimMargin() fixture lines (e.g. `|  @Ignore @Test ...`).
         if lang == FileLang::Jvm && trimmed.starts_with('|') {
@@ -3720,6 +3756,8 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
             "deepeval",
             "ragas",
             "@modelcontextprotocol/sdk",
+            "mcp",
+            "fastmcp",
             "openai",
             "anthropic",
             "langchain",

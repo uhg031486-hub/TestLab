@@ -39,6 +39,11 @@ All notable changes to **TestLab** are documented in this file.
   - `arogozhnikov/einops` & `DLR-RM/stable-baselines3`: downgraded bare `pytest.skip()` under non-trivial `if` guards to warning in Standard mode while keeping trivial guards (`if True:`) blocked.
   - Real-OSS security FPs (`src/security.rs`): exempted shell `grep`/regex PEM header matchers (`mizzy/serverspec`), low-entropy `ghp_` dummy tokens (`body.len() >= 12 && uniq <= 4`, `nix-community/nh`), `FAKE_KEY`/`DUMMY_KEY`/`MOCK_KEY`/`PLACEHOLDER_KEY` test-only LLM keys (`Get-Concord-AI/concord-mcp`), `SECRET_AGE_SECRET_KEY` inside Rust `#[cfg(test)]` (`str4d/rage`), and localhost `ignored` user DB URLs (`clue/reactphp-redis`).
   - Multilingual glossary (`src/glossary.rs`): added Korean negation suffix cues (`이 아니라`, `가 아니라`, `은 아니다`, `는 아니다`, `이 아닌`, `가 아닌`).
+- **Wave 15 — Template Literals, AVA Assertions, Python MCP Domain & Real-OSS Security FPs (in-place `v2.0.4` patch, no version bump):**
+  - `lo1tuma/eslint-plugin-mocha`: tracked multiline JS/TS backtick template literals in `scan_content_anti_cheat_tiered()` so ESLint `RuleTester` fixture snippets are ignored (`309 → 39 → 0` violations) while preserving obfuscation-decoded detection and real code checks.
+  - `sindresorhus/ky`: added AVA assertions (`t.is`, `t.not`, `t.true`, `t.false`, `t.deepEqual`, `t.notDeepEqual`, `t.like`, `t.throws`, `t.throwsAsync`, `t.notThrows`, `t.notThrowsAsync`, `t.regex`, `t.notRegex`, `t.pass`, `t.fail`) to `assertion_regex()`.
+  - `LaurieWired/GhidraMCP`: added Python `mcp` and `fastmcp` dependencies to the `ai-agent-llm` domain classifier.
+  - Real-OSS security FPs (`src/security.rs`): exempted the official GitHub Docs example OAuth token (`gho_16C7...B4a`, len=40, `omniauth/omniauth`), default container-host `user == pw` DSNs (`postgres://postgres:***@db/registry`, `kpcyrd/sn0int`), and downgraded `ARCHIVE_SENSITIVE_FILE` when the **outer archive** resides in a non-output `test/`/`tests/`/`fixtures/`/`fuzz/` directory (`tobilg/duckdb-differential`).
 
 ## v2.0.3 (2026-12-30)
 - **Industry Gold-Standard Security Packs (Waves 8–10, `src/security.rs`, `src/redteam.rs`):**
