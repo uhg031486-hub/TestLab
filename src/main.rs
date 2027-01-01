@@ -194,6 +194,83 @@ enum CliSub {
         #[command(subcommand)]
         sub: SecurityCmd,
     },
+    /// Quant & Real-Tick Forex validation (tick hygiene, lookahead, cost stress/MC, PSR/DSR/PBO, fixed-point lot guard)
+    Quant {
+        #[command(subcommand)]
+        sub: QuantCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum QuantCmd {
+    AuditTicks {
+        #[arg(long)]
+        file: PathBuf,
+        #[arg(long, default_value_t = 0.005)]
+        max_jump_pct: f64,
+        #[arg(long, default_value_t = 900)]
+        max_gap_secs: i64,
+    },
+    CheckLookahead {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+    },
+    StressTrades {
+        #[arg(long)]
+        file: PathBuf,
+        #[arg(long, default_value_t = 10_000.0)]
+        equity: f64,
+        #[arg(long, default_value_t = 1.5)]
+        spread_mult: f64,
+        #[arg(long, default_value_t = 0.5)]
+        extra_slippage_pips: f64,
+        #[arg(long, default_value_t = 10.0)]
+        pip_value_per_lot: f64,
+        #[arg(long, default_value_t = 100_000)]
+        mc_iterations: usize,
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
+    },
+    Stats {
+        #[arg(long)]
+        returns_json: String,
+        #[arg(long, default_value_t = 252.0)]
+        periods_per_year: f64,
+        #[arg(long, default_value_t = 1)]
+        n_trials: usize,
+        #[arg(long, default_value_t = 0.0)]
+        benchmark_sr: f64,
+    },
+    Pbo {
+        #[arg(long)]
+        matrix_json: String,
+        #[arg(long, default_value_t = 8)]
+        blocks: usize,
+    },
+    CheckLot {
+        #[arg(long)]
+        symbol: String,
+        #[arg(long)]
+        lot: f64,
+        #[arg(long)]
+        price: f64,
+        #[arg(long, default_value_t = 10_000.0)]
+        equity: f64,
+        #[arg(long, default_value_t = 0.01)]
+        min_lot: f64,
+        #[arg(long, default_value_t = 100.0)]
+        max_lot: f64,
+        #[arg(long, default_value_t = 0.01)]
+        step: f64,
+        #[arg(long, default_value_t = 100_000.0)]
+        contract_size: f64,
+        #[arg(long, default_value_t = 0.00001)]
+        tick_size: f64,
+        #[arg(long, default_value_t = 100.0)]
+        leverage: f64,
+        #[arg(long, default_value_t = 50.0)]
+        stop_out_pct: f64,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1491,6 +1568,98 @@ fn main() -> Result<()> {
                 let raw = dispatch_tool("lab_hub", &args)?;
                 let v: Value = serde_json::from_str(&raw)?;
                 println!("{}", serde_json::to_string_pretty(&v)?);
+                Ok(())
+            }
+            CliSub::Quant { sub } => {
+                let (failed, out_val) = match sub {
+                    QuantCmd::AuditTicks {
+                        file,
+                        max_jump_pct,
+                        max_gap_secs,
+                    } => {
+                        let r = testlab::quant::audit_ticks_csv(&file, max_jump_pct, max_gap_secs)?;
+                        (r.status == "FAIL", serde_json::to_value(r)?)
+                    }
+                    QuantCmd::CheckLookahead { path } => {
+                        let r = testlab::quant::check_lookahead_dir(&path)?;
+                        (r.status == "FAIL", serde_json::to_value(r)?)
+                    }
+                    QuantCmd::StressTrades {
+                        file,
+                        equity,
+                        spread_mult,
+                        extra_slippage_pips,
+                        pip_value_per_lot,
+                        mc_iterations,
+                        seed,
+                    } => {
+                        let r = testlab::quant::stress_trades_csv(
+                            &file,
+                            equity,
+                            spread_mult,
+                            extra_slippage_pips,
+                            pip_value_per_lot,
+                            mc_iterations,
+                            seed,
+                        )?;
+                        (false, serde_json::to_value(r)?)
+                    }
+                    QuantCmd::Stats {
+                        returns_json,
+                        periods_per_year,
+                        n_trials,
+                        benchmark_sr,
+                    } => {
+                        let rets: Vec<f64> = serde_json::from_str(&returns_json)?;
+                        let r = testlab::quant::compute_quant_stats(
+                            &rets,
+                            periods_per_year,
+                            n_trials,
+                            benchmark_sr,
+                        )?;
+                        (false, serde_json::to_value(r)?)
+                    }
+                    QuantCmd::Pbo { matrix_json, blocks } => {
+                        let mat: Vec<Vec<f64>> = serde_json::from_str(&matrix_json)?;
+                        let r = testlab::quant::compute_cpcv_pbo(&mat, blocks)?;
+                        (r.pbo >= 0.5, serde_json::to_value(r)?)
+                    }
+                    QuantCmd::CheckLot {
+                        symbol,
+                        lot,
+                        price,
+                        equity,
+                        min_lot,
+                        max_lot,
+                        step,
+                        contract_size,
+                        tick_size,
+                        leverage,
+                        stop_out_pct,
+                    } => {
+                        let spec = testlab::quant::LotSpec {
+                            symbol,
+                            volume_min: min_lot,
+                            volume_max: max_lot,
+                            volume_step: step,
+                            contract_size,
+                            tick_size,
+                            leverage,
+                        };
+                        let r = testlab::quant::check_symbol_lot_and_margin(
+                            lot,
+                            price,
+                            equity,
+                            stop_out_pct,
+                            &spec,
+                        );
+                        (!r.valid, serde_json::to_value(r)?)
+                    }
+                };
+                println!("{}", serde_json::to_string_pretty(&out_val)?);
+                if failed {
+                    std::process::exit(1);
+                }
                 Ok(())
             }
             CliSub::Security { sub } => {

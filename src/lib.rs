@@ -15,6 +15,7 @@ pub mod mutate;
 pub mod openapi;
 pub mod optimize;
 pub mod osv;
+pub mod quant;
 pub mod ratchet;
 pub mod redteam;
 pub mod report;
