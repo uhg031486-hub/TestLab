@@ -1168,3 +1168,856 @@ pub fn check_symbol_lot_and_margin(
         stop_out_triggered,
     }
 }
+
+// ---------------------------------------------------------------------------
+// 6. Real-Tick Binary SoA Reader (`2IBKCITR`: magic(8)+n(u64)+ts[n]+bid[n]+ask[n])
+//    Uses 3 independent 4 MiB BufReaders (< 16 MiB RAM, zero extra crates).
+// ---------------------------------------------------------------------------
+
+pub fn audit_ticks_bin_v2(
+    path: &Path,
+    max_tick_jump_pct: f64,
+    max_session_gap_secs: i64,
+) -> Result<TickAuditReport> {
+    use chrono::DateTime;
+    use std::io::{Read, Seek, SeekFrom};
+
+    let meta = fs::metadata(path)?;
+    if meta.len() < 16 {
+        bail!("bin-v2 file too small: {}", meta.len());
+    }
+    let mut f_ts = File::open(path)?;
+    let mut hdr = [0u8; 16];
+    f_ts.read_exact(&mut hdr)?;
+    if &hdr[..8] != b"2IBKCITR" {
+        bail!("invalid bin-v2 magic (expected '2IBKCITR')");
+    }
+    let n = u64::from_le_bytes(hdr[8..16].try_into().unwrap());
+    let expected_len = 16u64
+        .checked_add(n.checked_mul(12).ok_or_else(|| anyhow::anyhow!("tick count overflow"))?)
+        .ok_or_else(|| anyhow::anyhow!("file size overflow"))?;
+    if meta.len() != expected_len {
+        bail!(
+            "bin-v2 size mismatch: file={} bytes, expected={} bytes for n={} ticks",
+            meta.len(),
+            expected_len,
+            n
+        );
+    }
+
+    let mut f_bid = File::open(path)?;
+    let mut f_ask = File::open(path)?;
+    f_ts.seek(SeekFrom::Start(16))?;
+    f_bid.seek(SeekFrom::Start(16 + n * 4))?;
+    f_ask.seek(SeekFrom::Start(16 + n * 8))?;
+
+    const CHUNK_TICKS: usize = 262_144; // 262k ticks * 4B = 1 MiB * 3 arrays = ~3 MiB working set
+    let mut r_ts = BufReader::with_capacity(4 * 1024 * 1024, f_ts);
+    let mut r_bid = BufReader::with_capacity(4 * 1024 * 1024, f_bid);
+    let mut r_ask = BufReader::with_capacity(4 * 1024 * 1024, f_ask);
+    let mut b_ts = vec![0u8; CHUNK_TICKS * 4];
+    let mut b_bid = vec![0u8; CHUNK_TICKS * 4];
+    let mut b_ask = vec![0u8; CHUNK_TICKS * 4];
+
+    let mut valid_ticks = 0usize;
+    let mut invalid_quote_count = 0usize;
+    let mut negative_spread_count = 0usize;
+    let mut zero_spread_count = 0usize;
+    let mut out_of_order_count = 0usize;
+    let mut duplicate_ts_count = 0usize;
+    let mut spike_count = 0usize;
+    let mut session_gap_count = 0usize;
+    let mut weekend_gap_count = 0usize;
+    let mut rollover_wide_count = 0usize;
+    let mut spread_sum = 0.0_f64;
+    let mut max_spread = 0.0_f64;
+    let mut baseline_sum = 0.0_f64;
+    let mut baseline_cnt = 0usize;
+    let mut samples = Vec::new();
+    let mut friday_last_hour: Option<u32> = None;
+
+    let mut prev_ts_u: Option<u32> = None;
+    let mut prev_raw_ts_u: Option<u32> = None;
+    let mut prev_mid: Option<f64> = None;
+    let mut remaining = n as usize;
+    let mut row_idx = 0usize;
+
+    while remaining > 0 {
+        let take = remaining.min(CHUNK_TICKS);
+        let blen = take * 4;
+        r_ts.read_exact(&mut b_ts[..blen])?;
+        r_bid.read_exact(&mut b_bid[..blen])?;
+        r_ask.read_exact(&mut b_ask[..blen])?;
+
+        for i in 0..take {
+            let off = i * 4;
+            let ts_u = u32::from_le_bytes(b_ts[off..off + 4].try_into().unwrap());
+            let bid = f32::from_le_bytes(b_bid[off..off + 4].try_into().unwrap()) as f64;
+            let ask = f32::from_le_bytes(b_ask[off..off + 4].try_into().unwrap()) as f64;
+            row_idx += 1;
+
+            if !bid.is_finite() || !ask.is_finite() || bid <= 0.0 || ask <= 0.0 {
+                invalid_quote_count += 1;
+                if samples.len() < 12 {
+                    samples.push(format!("tick {row_idx}: invalid quote ({bid}, {ask})"));
+                }
+                continue;
+            }
+            let Some(dt_utc) = DateTime::from_timestamp(ts_u as i64, 0) else {
+                invalid_quote_count += 1;
+                continue;
+            };
+            let dt = dt_utc.naive_utc();
+
+            if prev_raw_ts_u == Some(ts_u) {
+                // bin-v2 uses 1-second u32 resolution; multiple ticks per second are normal sub-second quotes.
+                duplicate_ts_count += 1;
+            } else if let Some(p_u) = prev_ts_u {
+                if ts_u < p_u {
+                    out_of_order_count += 1;
+                    if samples.len() < 12 {
+                        samples.push(format!("tick {row_idx}: backward ts {ts_u} < {p_u}"));
+                    }
+                } else {
+                    let gap_s = (ts_u - p_u) as i64;
+                    if gap_s > max_session_gap_secs {
+                        let prev_dt = DateTime::from_timestamp(p_u as i64, 0)
+                            .map(|d| d.naive_utc())
+                            .unwrap_or(dt);
+                        let is_daily_metals_break = gap_s <= 4200
+                            && matches!(prev_dt.hour(), 20 | 21 | 22)
+                            && matches!(dt.hour(), 21 | 22 | 23);
+                        if is_weekend_gap(prev_dt, dt) || is_daily_metals_break {
+                            weekend_gap_count += 1;
+                        } else {
+                            session_gap_count += 1;
+                            if samples.len() < 12 {
+                                samples.push(format!("tick {row_idx}: session gap {gap_s}s at {dt}"));
+                            }
+                        }
+                    }
+                }
+            }
+            if dt.weekday() == Weekday::Fri {
+                friday_last_hour = Some(friday_last_hour.map_or(dt.hour(), |h| h.max(dt.hour())));
+            }
+
+            let spread = ask - bid;
+            if spread < 0.0 {
+                negative_spread_count += 1;
+                if samples.len() < 12 {
+                    samples.push(format!("tick {row_idx}: crossed quote bid={bid} > ask={ask}"));
+                }
+            } else if spread == 0.0 {
+                zero_spread_count += 1;
+            } else {
+                spread_sum += spread;
+                if spread > max_spread {
+                    max_spread = spread;
+                }
+                let hr = dt.hour();
+                let in_rollover = matches!(hr, 0 | 21 | 22 | 23) && dt.minute() <= 20;
+                if in_rollover && baseline_cnt >= 100 {
+                    let baseline = baseline_sum / baseline_cnt as f64;
+                    if baseline > 0.0 && spread >= baseline * 4.0 {
+                        rollover_wide_count += 1;
+                        if samples.len() < 12 {
+                            samples.push(format!(
+                                "tick {row_idx}: rollover spread {spread:.5} ({:.1}x) at {dt}",
+                                spread / baseline
+                            ));
+                        }
+                    }
+                } else if !in_rollover && baseline_cnt < 50_000 {
+                    baseline_sum += spread;
+                    baseline_cnt += 1;
+                }
+            }
+
+            let mid = 0.5 * (bid + ask);
+            let jumped_after_gap = prev_ts_u
+                .map(|p| ts_u > p && (ts_u - p) as i64 >= 1800)
+                .unwrap_or(false);
+            if let Some(p_mid) = prev_mid {
+                let jump = ((mid - p_mid) / p_mid).abs();
+                if jump > max_tick_jump_pct && !jumped_after_gap {
+                    spike_count += 1;
+                    if samples.len() < 12 {
+                        samples.push(format!(
+                            "tick {row_idx}: spike {:.2}% ({p_mid:.4} -> {mid:.4}) at {dt}",
+                            jump * 100.0
+                        ));
+                    }
+                }
+            }
+
+            prev_raw_ts_u = Some(ts_u);
+            if prev_ts_u.map_or(true, |p| ts_u >= p) {
+                prev_ts_u = Some(ts_u);
+            }
+            // Always update prev_mid after a session break or consecutive new-regime ticks so a genuine
+            // trend/gap never freezes prev_mid and triggers millions of false spikes.
+            prev_mid = Some(mid);
+            valid_ticks += 1;
+        }
+        remaining -= take;
+    }
+
+    let dst_offset_warning = friday_last_hour.and_then(|h| {
+        if h >= 23 {
+            Some(format!(
+                "Friday ticks extend to hour {h:02}:xx — verify DST/NY-Close broker server offset."
+            ))
+        } else {
+            None
+        }
+    });
+    let mean_spread = if valid_ticks > 0 {
+        spread_sum / valid_ticks as f64
+    } else {
+        0.0
+    };
+    let hard_fail = invalid_quote_count > 0
+        || negative_spread_count > 0
+        || out_of_order_count > 0
+        || spike_count > 0;
+
+    Ok(TickAuditReport {
+        status: if hard_fail { "FAIL" } else { "PASS" }.to_string(),
+        format_detected: "bin-v2-soa".to_string(),
+        total_rows: n as usize,
+        valid_ticks,
+        invalid_quote_count,
+        negative_spread_count,
+        zero_spread_count,
+        out_of_order_count,
+        duplicate_ts_count,
+        spike_count,
+        session_gap_count,
+        weekend_gap_count,
+        rollover_wide_count,
+        dst_offset_warning,
+        mean_spread,
+        max_spread,
+        samples,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// 7. MT5 HTML Report Parser & Silent Trap Detector (`parse-mt5-htm`)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Mt5Deal {
+    pub time: String,
+    pub deal_id: String,
+    pub symbol: String,
+    pub side: String,
+    pub direction: String,
+    pub volume: f64,
+    pub price: f64,
+    pub commission: f64,
+    pub swap: f64,
+    pub profit: f64,
+    pub balance: f64,
+    pub comment: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Mt5HtmReport {
+    pub status: String, // "PASS" | "FAIL"
+    pub symbol: String,
+    pub period_raw: String,
+    pub from_date: Option<String>,
+    pub to_date: Option<String>,
+    pub initial_deposit: f64,
+    pub history_quality_pct: f64,
+    pub bars: u64,
+    pub ticks: u64,
+    pub net_profit: f64,
+    pub gross_profit: f64,
+    pub balance_dd_max_abs: f64,
+    pub balance_dd_max_pct: f64,
+    pub equity_dd_max_abs: f64,
+    pub equity_dd_max_pct: f64,
+    pub profit_factor: f64,
+    pub recovery_factor: f64,
+    pub sharpe_ratio: f64,
+    pub total_trades: u64,
+    pub deals_count: usize,
+    pub first_trade_date: Option<String>,
+    pub warmup_gap_days: i64,
+    pub errors: Vec<String>,
+    pub warnings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deals: Vec<Mt5Deal>,
+}
+
+fn parse_mt5_num(raw: &str) -> f64 {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_digit() || matches!(*c, '.' | '-'))
+        .collect();
+    cleaned.parse::<f64>().unwrap_or(0.0)
+}
+
+fn parse_mt5_abs_and_pct(raw: &str) -> (f64, f64) {
+    if let Some((a, rest)) = raw.split_once('(') {
+        let pct_s = rest.trim_end_matches(')').trim_end_matches('%');
+        (parse_mt5_num(a), parse_mt5_num(pct_s))
+    } else {
+        (parse_mt5_num(raw), 0.0)
+    }
+}
+
+fn decode_mt5_html_bytes(bytes: &[u8]) -> String {
+    if bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE {
+        let u16s: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16_lossy(&u16s)
+    } else if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
+        let u16s: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16_lossy(&u16s)
+    } else {
+        String::from_utf8_lossy(bytes).to_string()
+    }
+}
+
+pub fn parse_mt5_htm(
+    path: &Path,
+    min_hq_pct: f64,
+    min_trades_per_year: u64,
+    max_warmup_gap_days: i64,
+) -> Result<Mt5HtmReport> {
+    static TR_RE: OnceLock<Regex> = OnceLock::new();
+    static TD_RE: OnceLock<Regex> = OnceLock::new();
+    static TAG_RE: OnceLock<Regex> = OnceLock::new();
+    static DATE_RANGE_RE: OnceLock<Regex> = OnceLock::new();
+    static PCT_RE: OnceLock<Regex> = OnceLock::new();
+
+    let tr_re = TR_RE.get_or_init(|| Regex::new(r"(?is)<tr[^>]*>(.*?)</tr>").unwrap());
+    let td_re = TD_RE.get_or_init(|| Regex::new(r"(?is)<t[hd][^>]*>(.*?)</t[hd]>").unwrap());
+    let tag_re = TAG_RE.get_or_init(|| Regex::new(r"(?s)<[^>]+>").unwrap());
+    let dr_re = DATE_RANGE_RE
+        .get_or_init(|| Regex::new(r"(\d{4}\.\d{2}\.\d{2})\s*-\s*(\d{4}\.\d{2}\.\d{2})").unwrap());
+    let pct_re = PCT_RE.get_or_init(|| Regex::new(r"(\d+(?:\.\d+)?)\s*%").unwrap());
+
+    let bytes = fs::read(path)?;
+    let html = decode_mt5_html_bytes(&bytes);
+
+    let mut symbol = String::new();
+    let mut period_raw = String::new();
+    let mut from_date = None;
+    let mut to_date = None;
+    let mut initial_deposit = 0.0;
+    let mut history_quality_pct = 0.0;
+    let mut bars = 0u64;
+    let mut ticks = 0u64;
+    let mut net_profit = 0.0;
+    let mut gross_profit = 0.0;
+    let mut balance_dd_max_abs = 0.0;
+    let mut balance_dd_max_pct = 0.0;
+    let mut equity_dd_max_abs = 0.0;
+    let mut equity_dd_max_pct = 0.0;
+    let mut profit_factor = 0.0;
+    let mut recovery_factor = 0.0;
+    let mut sharpe_ratio = 0.0;
+    let mut total_trades = 0u64;
+    let mut deals = Vec::new();
+    let mut in_deals = false;
+
+    for row_cap in tr_re.captures_iter(&html) {
+        let cells: Vec<String> = td_re
+            .captures_iter(&row_cap[1])
+            .map(|c| {
+                let no_tag = tag_re.replace_all(&c[1], "");
+                no_tag
+                    .replace("&nbsp;", " ")
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        if cells.is_empty() {
+            continue;
+        }
+        let non_empty: Vec<&str> = cells.iter().map(String::as_str).filter(|s| !s.is_empty()).collect();
+        if non_empty.is_empty() {
+            continue;
+        }
+        if non_empty[0] == "Deals" && non_empty.len() == 1 {
+            in_deals = true;
+            continue;
+        }
+        if in_deals {
+            if non_empty[0] == "Time" || cells.len() < 12 {
+                continue;
+            }
+            let dtype = cells.get(3).map(String::as_str).unwrap_or("");
+            if !matches!(dtype, "buy" | "sell") {
+                continue;
+            }
+            deals.push(Mt5Deal {
+                time: cells[0].clone(),
+                deal_id: cells[1].clone(),
+                symbol: cells[2].clone(),
+                side: dtype.to_string(),
+                direction: cells.get(4).cloned().unwrap_or_default(),
+                volume: parse_mt5_num(cells.get(5).map(String::as_str).unwrap_or("0")),
+                price: parse_mt5_num(cells.get(6).map(String::as_str).unwrap_or("0")),
+                commission: parse_mt5_num(cells.get(8).map(String::as_str).unwrap_or("0")),
+                swap: parse_mt5_num(cells.get(9).map(String::as_str).unwrap_or("0")),
+                profit: parse_mt5_num(cells.get(10).map(String::as_str).unwrap_or("0")),
+                balance: parse_mt5_num(cells.get(11).map(String::as_str).unwrap_or("0")),
+                comment: cells.get(12).cloned().unwrap_or_default(),
+            });
+            continue;
+        }
+
+        // Parse key: value pairs inside summary rows
+        let mut i = 0;
+        while i < non_empty.len() {
+            let k = non_empty[i];
+            let v = non_empty.get(i + 1).copied().unwrap_or("");
+            match k {
+                "Symbol:" => { symbol = v.to_string(); i += 2; continue; }
+                "Period:" => {
+                    period_raw = v.to_string();
+                    if let Some(dc) = dr_re.captures(v) {
+                        from_date = Some(dc[1].to_string());
+                        to_date = Some(dc[2].to_string());
+                    }
+                    i += 2; continue;
+                }
+                "Initial Deposit:" => { initial_deposit = parse_mt5_num(v); i += 2; continue; }
+                "History Quality:" => {
+                    if let Some(pc) = pct_re.captures(v) {
+                        history_quality_pct = pc[1].parse().unwrap_or(0.0);
+                    }
+                    i += 2; continue;
+                }
+                "Bars:" => { bars = parse_mt5_num(v).max(0.0) as u64; i += 2; continue; }
+                "Ticks:" => { ticks = parse_mt5_num(v).max(0.0) as u64; i += 2; continue; }
+                "Total Net Profit:" => { net_profit = parse_mt5_num(v); i += 2; continue; }
+                "Gross Profit:" => { gross_profit = parse_mt5_num(v); i += 2; continue; }
+                "Balance Drawdown Maximal:" => {
+                    let (a, p) = parse_mt5_abs_and_pct(v);
+                    balance_dd_max_abs = a; balance_dd_max_pct = p;
+                    i += 2; continue;
+                }
+                "Equity Drawdown Maximal:" => {
+                    let (a, p) = parse_mt5_abs_and_pct(v);
+                    equity_dd_max_abs = a; equity_dd_max_pct = p;
+                    i += 2; continue;
+                }
+                "Profit Factor:" => { profit_factor = parse_mt5_num(v); i += 2; continue; }
+                "Recovery Factor:" => { recovery_factor = parse_mt5_num(v); i += 2; continue; }
+                "Sharpe Ratio:" => { sharpe_ratio = parse_mt5_num(v); i += 2; continue; }
+                "Total Trades:" => { total_trades = parse_mt5_num(v).max(0.0) as u64; i += 2; continue; }
+                _ => i += 1,
+            }
+        }
+    }
+
+    let first_trade_date = deals
+        .first()
+        .and_then(|d| d.time.split_whitespace().next().map(str::to_string));
+    let parse_ymd = |s: &str| -> Option<NaiveDate> {
+        let p: Vec<&str> = s.split('.').collect();
+        if p.len() == 3 {
+            NaiveDate::from_ymd_opt(p[0].parse().ok()?, p[1].parse().ok()?, p[2].parse().ok()?)
+        } else {
+            None
+        }
+    };
+    let warmup_gap_days = match (from_date.as_deref().and_then(parse_ymd), first_trade_date.as_deref().and_then(parse_ymd)) {
+        (Some(f), Some(t)) => (t - f).num_days().max(0),
+        _ => 0,
+    };
+
+    let mut errors = Vec::new();
+    let mut warnings = Vec::new();
+    if ticks == 0 {
+        errors.push("TICKS_ZERO: MT5 report executed with 0 ticks (missing .tkc/.hcc or silent failure)".to_string());
+    }
+    if history_quality_pct < min_hq_pct {
+        errors.push(format!(
+            "LOW_HQ: History Quality {history_quality_pct:.1}% < required {min_hq_pct:.1}%"
+        ));
+    }
+    if total_trades < min_trades_per_year {
+        warnings.push(format!(
+            "LOW_TRADES: {total_trades} trades < min_trades_per_year {min_trades_per_year}"
+        ));
+    }
+    if warmup_gap_days > max_warmup_gap_days {
+        warnings.push(format!(
+            "WARMUP_TRAP: first trade starts {warmup_gap_days}d after period start (> {max_warmup_gap_days}d)"
+        ));
+    }
+
+    Ok(Mt5HtmReport {
+        status: if errors.is_empty() { "PASS" } else { "FAIL" }.to_string(),
+        symbol,
+        period_raw,
+        from_date,
+        to_date,
+        initial_deposit,
+        history_quality_pct,
+        bars,
+        ticks,
+        net_profit,
+        gross_profit,
+        balance_dd_max_abs,
+        balance_dd_max_pct,
+        equity_dd_max_abs,
+        equity_dd_max_pct,
+        profit_factor,
+        recovery_factor,
+        sharpe_ratio,
+        total_trades,
+        deals_count: deals.len(),
+        first_trade_date,
+        warmup_gap_days,
+        errors,
+        warnings,
+        deals,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// 8. Symbol Spec Parity (prevents 100x contract-size explosion) & Diff Parity
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SymbolSpec {
+    pub symbol: String,
+    pub contract_size: f64,
+    pub tick_value: f64,
+    pub tick_size: f64,
+    pub volume_min: f64,
+    pub volume_step: f64,
+    pub digits: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SymbolSpecParityReport {
+    pub status: String, // "PASS" | "FAIL"
+    pub custom_symbol: String,
+    pub broker_symbol: String,
+    pub mismatches: Vec<String>,
+}
+
+pub fn check_symbol_spec_parity(custom: &SymbolSpec, broker: &SymbolSpec) -> SymbolSpecParityReport {
+    let mut mismatches = Vec::new();
+    let close = |a: f64, b: f64| (a - b).abs() <= 1e-9_f64.max(b.abs() * 1e-6);
+    if !close(custom.contract_size, broker.contract_size) {
+        let ratio = if broker.contract_size > 0.0 {
+            custom.contract_size / broker.contract_size
+        } else {
+            0.0
+        };
+        mismatches.push(format!(
+            "contract_size mismatch: custom={} vs broker={} (ratio={ratio:.2}x)",
+            custom.contract_size, broker.contract_size
+        ));
+    }
+    if !close(custom.tick_value, broker.tick_value) {
+        mismatches.push(format!(
+            "tick_value mismatch: custom={} vs broker={}",
+            custom.tick_value, broker.tick_value
+        ));
+    }
+    if !close(custom.tick_size, broker.tick_size) {
+        mismatches.push(format!(
+            "tick_size mismatch: custom={} vs broker={}",
+            custom.tick_size, broker.tick_size
+        ));
+    }
+    if !close(custom.volume_min, broker.volume_min) {
+        mismatches.push(format!(
+            "volume_min mismatch: custom={} vs broker={}",
+            custom.volume_min, broker.volume_min
+        ));
+    }
+    if !close(custom.volume_step, broker.volume_step) {
+        mismatches.push(format!(
+            "volume_step mismatch: custom={} vs broker={}",
+            custom.volume_step, broker.volume_step
+        ));
+    }
+    if custom.digits != broker.digits {
+        mismatches.push(format!(
+            "digits mismatch: custom={} vs broker={}",
+            custom.digits, broker.digits
+        ));
+    }
+    SymbolSpecParityReport {
+        status: if mismatches.is_empty() { "PASS" } else { "FAIL" }.to_string(),
+        custom_symbol: custom.symbol.clone(),
+        broker_symbol: broker.symbol.clone(),
+        mismatches,
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiffParityReport {
+    pub status: String, // "PASS" | "FAIL"
+    pub rust_net_profit: f64,
+    pub mt5_net_profit: f64,
+    pub pnl_diff_pct: f64,
+    pub max_pnl_diff_pct: f64,
+    pub rust_dd_pct: f64,
+    pub mt5_dd_pct: f64,
+    pub dd_diff_pct: f64,
+    pub max_dd_diff_pct: f64,
+    pub reason: Option<String>,
+}
+
+pub fn diff_rust_vs_mt5_parity(
+    rust_net_profit: f64,
+    rust_dd_pct: f64,
+    mt5_net_profit: f64,
+    mt5_dd_pct: f64,
+    max_pnl_diff_pct: f64,
+    max_dd_diff_pct: f64,
+) -> DiffParityReport {
+    let denom = mt5_net_profit.abs().max(rust_net_profit.abs()).max(1.0);
+    let pnl_diff_pct = ((rust_net_profit - mt5_net_profit).abs() / denom) * 100.0;
+    let dd_diff_pct = (rust_dd_pct - mt5_dd_pct).abs();
+    let ok = pnl_diff_pct <= max_pnl_diff_pct && dd_diff_pct <= max_dd_diff_pct;
+    let reason = if ok {
+        None
+    } else {
+        Some(format!(
+            "PARITY_DIVERGENCE: pnl_diff={pnl_diff_pct:.2}% (limit {max_pnl_diff_pct:.2}%), dd_diff={dd_diff_pct:.2}% (limit {max_dd_diff_pct:.2}%)"
+        ))
+    };
+    DiffParityReport {
+        status: if ok { "PASS" } else { "FAIL" }.to_string(),
+        rust_net_profit,
+        mt5_net_profit,
+        pnl_diff_pct,
+        max_pnl_diff_pct,
+        rust_dd_pct,
+        mt5_dd_pct,
+        dd_diff_pct,
+        max_dd_diff_pct,
+        reason,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 9. Multi-Night Swap, Basket/Cluster MC & True Simultaneous Portfolio EqDD
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortfolioStressReport {
+    pub files_loaded: usize,
+    pub total_trades: usize,
+    pub basket_count: usize,
+    pub total_swap_cost: f64,
+    pub base_net_pnl: f64,
+    pub stressed_net_pnl: f64,
+    pub simultaneous_max_dd_pct: f64,
+    pub mc_iterations: usize,
+    pub mc_basket_dd_p50: f64,
+    pub mc_basket_dd_p95: f64,
+    pub mc_basket_dd_p99: f64,
+}
+
+fn count_swap_nights(entry: NaiveDateTime, exit: NaiveDateTime, triple_swap_weekday: u32) -> f64 {
+    if exit.date() <= entry.date() {
+        return 0.0;
+    }
+    let mut nights = 0.0_f64;
+    let mut d = entry.date();
+    let end = exit.date();
+    let mut safety = 0usize;
+    while d < end && safety < 3650 {
+        let wd = d.weekday().num_days_from_monday(); // 0=Mon .. 2=Wed .. 6=Sun
+        if wd == triple_swap_weekday {
+            nights += 3.0;
+        } else if !matches!(wd, 5 | 6) {
+            // Skip Sat/Sun rollover nights (already charged on triple-swap day)
+            nights += 1.0;
+        }
+        if let Some(next_d) = d.succ_opt() {
+            d = next_d;
+        } else {
+            break;
+        }
+        safety += 1;
+    }
+    nights
+}
+
+pub fn stress_portfolio_csvs(
+    paths: &[std::path::PathBuf],
+    initial_equity: f64,
+    swap_long_per_lot_night: f64,
+    swap_short_per_lot_night: f64,
+    triple_swap_weekday: u32,
+    basket_mode: bool,
+    mc_iterations: usize,
+    seed: u64,
+) -> Result<PortfolioStressReport> {
+    use std::collections::BTreeMap;
+
+    let mut timeline_events: Vec<(String, f64)> = Vec::new();
+    let mut baskets: BTreeMap<String, f64> = BTreeMap::new();
+    let mut total_trades = 0usize;
+    let mut base_net_pnl = 0.0_f64;
+    let mut total_swap_cost = 0.0_f64;
+
+    for (fi, path) in paths.iter().enumerate() {
+        let txt = fs::read_to_string(path)?;
+        let mut lines = txt.lines();
+        let header = lines.next().unwrap_or_default();
+        let sep = if header.contains('\t') { '\t' } else { ',' };
+        let cols: Vec<String> = header
+            .split(sep)
+            .map(|s| s.trim().to_ascii_lowercase())
+            .collect();
+        let idx = |n: &str| cols.iter().position(|c| c == n);
+        let i_et = idx("entry_time");
+        let i_xt = idx("exit_time");
+        let i_side = idx("side");
+        let i_lots = idx("lots");
+        let i_pnl = idx("pnl");
+        let i_comm = idx("commission");
+        let i_swap = idx("swap");
+        let i_basket = idx("basket_id").or_else(|| idx("comment"));
+
+        for (ri, line) in lines.enumerate() {
+            let t = line.trim();
+            if t.is_empty() {
+                continue;
+            }
+            let parts: Vec<&str> = t.split(sep).collect();
+            let get_f = |opt: Option<usize>| -> f64 {
+                opt.and_then(|i| parts.get(i))
+                    .and_then(|s| s.trim().parse::<f64>().ok())
+                    .unwrap_or(0.0)
+            };
+            let pnl = get_f(i_pnl);
+            let comm = get_f(i_comm).abs();
+            let lots = get_f(i_lots).max(0.0);
+            let existing_swap = get_f(i_swap);
+            let side = i_side
+                .and_then(|i| parts.get(i))
+                .map(|s| s.trim().to_ascii_lowercase())
+                .unwrap_or_default();
+            let et_s = i_et.and_then(|i| parts.get(i)).copied().unwrap_or("");
+            let xt_s = i_xt.and_then(|i| parts.get(i)).copied().unwrap_or(et_s);
+
+            let calc_swap = if existing_swap != 0.0 {
+                existing_swap
+            } else if let (Some(et), Some(xt)) = (parse_ts_flexible(et_s), parse_ts_flexible(xt_s)) {
+                let nights = count_swap_nights(et, xt, triple_swap_weekday);
+                let rate = if side == "sell" {
+                    swap_short_per_lot_night
+                } else {
+                    swap_long_per_lot_night
+                };
+                nights * rate * lots
+            } else {
+                0.0
+            };
+
+            let net = pnl - comm + calc_swap;
+            base_net_pnl += pnl - comm + existing_swap;
+            total_swap_cost += calc_swap;
+            total_trades += 1;
+
+            let bkey = if basket_mode {
+                let raw_b = i_basket
+                    .and_then(|i| parts.get(i))
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("row_{ri}"));
+                format!("f{fi}:{raw_b}")
+            } else {
+                format!("f{fi}:r{ri}")
+            };
+            *baskets.entry(bkey).or_insert(0.0) += net;
+            timeline_events.push((xt_s.to_string(), net));
+        }
+    }
+
+    if total_trades == 0 {
+        bail!("No valid trade rows across {} portfolio CSV(s)", paths.len());
+    }
+
+    // True simultaneous chronological equity curve drawdown across all portfolio files
+    timeline_events.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut eq = initial_equity;
+    let mut peak = initial_equity;
+    let mut sim_max_dd = 0.0_f64;
+    for (_, delta) in &timeline_events {
+        eq += *delta;
+        if eq > peak {
+            peak = eq;
+        }
+        if peak > 0.0 {
+            let dd = (peak - eq) / peak;
+            if dd > sim_max_dd {
+                sim_max_dd = dd;
+            }
+        }
+    }
+
+    let unit_pnls: Vec<f64> = baskets.values().copied().collect();
+    let n_units = unit_pnls.len();
+    let stressed_net_pnl: f64 = unit_pnls.iter().sum();
+    let n_iter = mc_iterations.max(1);
+
+    let mut dds: Vec<f64> = (0..n_iter)
+        .into_par_iter()
+        .map(|iter_idx| {
+            let mut rng = seed ^ ((iter_idx as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) + 1);
+            let mut eq = initial_equity;
+            let mut peak = initial_equity;
+            let mut max_dd_pct = 0.0_f64;
+            for _ in 0..n_units {
+                let pick = (xorshift64(&mut rng) as usize) % n_units;
+                eq += unit_pnls[pick];
+                if eq > peak {
+                    peak = eq;
+                }
+                if peak > 0.0 {
+                    let dd = (peak - eq) / peak;
+                    if dd > max_dd_pct {
+                        max_dd_pct = dd;
+                    }
+                }
+            }
+            max_dd_pct
+        })
+        .collect();
+    dds.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let pct = |p: f64| -> f64 {
+        let i = ((dds.len() as f64 - 1.0) * p).round() as usize;
+        dds[i.min(dds.len() - 1)]
+    };
+
+    Ok(PortfolioStressReport {
+        files_loaded: paths.len(),
+        total_trades,
+        basket_count: n_units,
+        total_swap_cost,
+        base_net_pnl,
+        stressed_net_pnl,
+        simultaneous_max_dd_pct: sim_max_dd,
+        mc_iterations: n_iter,
+        mc_basket_dd_p50: pct(0.50),
+        mc_basket_dd_p95: pct(0.95),
+        mc_basket_dd_p99: pct(0.99),
+    })
+}

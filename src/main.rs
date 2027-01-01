@@ -206,10 +206,64 @@ enum QuantCmd {
     AuditTicks {
         #[arg(long)]
         file: PathBuf,
+        #[arg(long, default_value = "auto")]
+        format: String,
         #[arg(long, default_value_t = 0.005)]
         max_jump_pct: f64,
         #[arg(long, default_value_t = 900)]
         max_gap_secs: i64,
+    },
+    ParseMt5Htm {
+        #[arg(long)]
+        file: PathBuf,
+        #[arg(long, default_value_t = 99.0)]
+        min_hq: f64,
+        #[arg(long, default_value_t = 50)]
+        min_trades: u64,
+        #[arg(long, default_value_t = 45)]
+        max_warmup_days: i64,
+        #[arg(long, default_value_t = false)]
+        with_deals: bool,
+    },
+    CheckSymbolSpec {
+        #[arg(long)]
+        custom_json: String,
+        #[arg(long)]
+        broker_json: String,
+    },
+    DiffParity {
+        #[arg(long)]
+        rust_pnl: f64,
+        #[arg(long)]
+        rust_dd: f64,
+        #[arg(long)]
+        mt5_pnl: Option<f64>,
+        #[arg(long)]
+        mt5_dd: Option<f64>,
+        #[arg(long)]
+        mt5_htm: Option<PathBuf>,
+        #[arg(long, default_value_t = 15.0)]
+        max_pnl_diff_pct: f64,
+        #[arg(long, default_value_t = 2.0)]
+        max_dd_diff_pct: f64,
+    },
+    StressPortfolio {
+        #[arg(long = "file")]
+        files: Vec<PathBuf>,
+        #[arg(long, default_value_t = 10_000.0)]
+        equity: f64,
+        #[arg(long, default_value_t = 0.0)]
+        swap_long_per_lot_night: f64,
+        #[arg(long, default_value_t = 0.0)]
+        swap_short_per_lot_night: f64,
+        #[arg(long, default_value_t = 2)]
+        triple_swap_day: u32,
+        #[arg(long, default_value_t = false)]
+        basket_mode: bool,
+        #[arg(long, default_value_t = 50_000)]
+        mc_iterations: usize,
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
     },
     CheckLookahead {
         #[arg(long, default_value = ".")]
@@ -233,7 +287,9 @@ enum QuantCmd {
     },
     Stats {
         #[arg(long)]
-        returns_json: String,
+        returns_json: Option<String>,
+        #[arg(long)]
+        returns_file: Option<PathBuf>,
         #[arg(long, default_value_t = 252.0)]
         periods_per_year: f64,
         #[arg(long, default_value_t = 1)]
@@ -243,7 +299,9 @@ enum QuantCmd {
     },
     Pbo {
         #[arg(long)]
-        matrix_json: String,
+        matrix_json: Option<String>,
+        #[arg(long)]
+        matrix_file: Option<PathBuf>,
         #[arg(long, default_value_t = 8)]
         blocks: usize,
     },
@@ -1574,11 +1632,100 @@ fn main() -> Result<()> {
                 let (failed, out_val) = match sub {
                     QuantCmd::AuditTicks {
                         file,
+                        format,
                         max_jump_pct,
                         max_gap_secs,
                     } => {
-                        let r = testlab::quant::audit_ticks_csv(&file, max_jump_pct, max_gap_secs)?;
+                        let is_bin = format.eq_ignore_ascii_case("bin-v2")
+                            || (format.eq_ignore_ascii_case("auto")
+                                && file
+                                    .extension()
+                                    .and_then(|s| s.to_str())
+                                    .map(|s| s.eq_ignore_ascii_case("bin"))
+                                    .unwrap_or(false));
+                        let r = if is_bin {
+                            testlab::quant::audit_ticks_bin_v2(&file, max_jump_pct, max_gap_secs)?
+                        } else {
+                            testlab::quant::audit_ticks_csv(&file, max_jump_pct, max_gap_secs)?
+                        };
                         (r.status == "FAIL", serde_json::to_value(r)?)
+                    }
+                    QuantCmd::ParseMt5Htm {
+                        file,
+                        min_hq,
+                        min_trades,
+                        max_warmup_days,
+                        with_deals,
+                    } => {
+                        let mut r = testlab::quant::parse_mt5_htm(
+                            &file,
+                            min_hq,
+                            min_trades,
+                            max_warmup_days,
+                        )?;
+                        if !with_deals {
+                            r.deals.clear();
+                        }
+                        (r.status == "FAIL", serde_json::to_value(r)?)
+                    }
+                    QuantCmd::CheckSymbolSpec {
+                        custom_json,
+                        broker_json,
+                    } => {
+                        let c: testlab::quant::SymbolSpec = serde_json::from_str(&custom_json)?;
+                        let b: testlab::quant::SymbolSpec = serde_json::from_str(&broker_json)?;
+                        let r = testlab::quant::check_symbol_spec_parity(&c, &b);
+                        (r.status == "FAIL", serde_json::to_value(r)?)
+                    }
+                    QuantCmd::DiffParity {
+                        rust_pnl,
+                        rust_dd,
+                        mt5_pnl,
+                        mt5_dd,
+                        mt5_htm,
+                        max_pnl_diff_pct,
+                        max_dd_diff_pct,
+                    } => {
+                        let (mp, md) = if let Some(hp) = mt5_htm {
+                            let h = testlab::quant::parse_mt5_htm(&hp, 0.0, 0, 9999)?;
+                            (h.net_profit, h.equity_dd_max_pct)
+                        } else {
+                            (
+                                mt5_pnl.unwrap_or(0.0),
+                                mt5_dd.unwrap_or(0.0),
+                            )
+                        };
+                        let r = testlab::quant::diff_rust_vs_mt5_parity(
+                            rust_pnl,
+                            rust_dd,
+                            mp,
+                            md,
+                            max_pnl_diff_pct,
+                            max_dd_diff_pct,
+                        );
+                        (r.status == "FAIL", serde_json::to_value(r)?)
+                    }
+                    QuantCmd::StressPortfolio {
+                        files,
+                        equity,
+                        swap_long_per_lot_night,
+                        swap_short_per_lot_night,
+                        triple_swap_day,
+                        basket_mode,
+                        mc_iterations,
+                        seed,
+                    } => {
+                        let r = testlab::quant::stress_portfolio_csvs(
+                            &files,
+                            equity,
+                            swap_long_per_lot_night,
+                            swap_short_per_lot_night,
+                            triple_swap_day,
+                            basket_mode,
+                            mc_iterations,
+                            seed,
+                        )?;
+                        (false, serde_json::to_value(r)?)
                     }
                     QuantCmd::CheckLookahead { path } => {
                         let r = testlab::quant::check_lookahead_dir(&path)?;
@@ -1606,11 +1753,17 @@ fn main() -> Result<()> {
                     }
                     QuantCmd::Stats {
                         returns_json,
+                        returns_file,
                         periods_per_year,
                         n_trials,
                         benchmark_sr,
                     } => {
-                        let rets: Vec<f64> = serde_json::from_str(&returns_json)?;
+                        let raw = if let Some(rf) = returns_file {
+                            std::fs::read_to_string(rf)?
+                        } else {
+                            returns_json.unwrap_or_else(|| "[]".to_string())
+                        };
+                        let rets: Vec<f64> = serde_json::from_str(&raw)?;
                         let r = testlab::quant::compute_quant_stats(
                             &rets,
                             periods_per_year,
@@ -1619,8 +1772,13 @@ fn main() -> Result<()> {
                         )?;
                         (false, serde_json::to_value(r)?)
                     }
-                    QuantCmd::Pbo { matrix_json, blocks } => {
-                        let mat: Vec<Vec<f64>> = serde_json::from_str(&matrix_json)?;
+                    QuantCmd::Pbo { matrix_json, matrix_file, blocks } => {
+                        let raw = if let Some(mf) = matrix_file {
+                            std::fs::read_to_string(mf)?
+                        } else {
+                            matrix_json.unwrap_or_else(|| "[]".to_string())
+                        };
+                        let mat: Vec<Vec<f64>> = serde_json::from_str(&raw)?;
                         let r = testlab::quant::compute_cpcv_pbo(&mat, blocks)?;
                         (r.pbo >= 0.5, serde_json::to_value(r)?)
                     }
