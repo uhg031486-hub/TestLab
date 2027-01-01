@@ -769,6 +769,12 @@ fn is_span_draft_negated(haystack_folded: &str, start: usize, end: usize) -> boo
         // Korean
         "이 아닙니다",
         "가 아닙니다",
+        "이 아니라",
+        "가 아니라",
+        "은 아니다",
+        "는 아니다",
+        "이 아닌",
+        "가 아닌",
         "아닙니다",
     ];
     for cue in DRAFT_SUFFIX_CUES {

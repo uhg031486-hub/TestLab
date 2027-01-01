@@ -914,7 +914,8 @@ pub fn find_secret_matches_in_text_opts(
                             continue;
                         }
                         if (is_local || is_doc_host || (is_test_non_output && is_container_host))
-                            && (pw.starts_with("pass")
+                            && (user == "ignored"
+                                || pw.starts_with("pass")
                                 || pw.starts_with("pwd")
                                 || pw.starts_with("mypa")
                                 || pw.starts_with("s3cret")
@@ -1134,6 +1135,7 @@ pub fn find_secret_matches_in_text_opts(
                     if is_placeholder_value(raw_val)
                         || is_placeholder_value(body)
                         || (body.len() >= 8 && uniq <= 2)
+                        || (rule.rule_id == "SECRET_GITHUB_TOKEN" && body.len() >= 12 && uniq <= 4)
                     {
                         continue;
                     }
@@ -1155,7 +1157,22 @@ pub fn find_secret_matches_in_text_opts(
                     && rule.rule_id == "SECRET_LLM_OR_API_KEY"
                     && {
                         let lk = raw_val.to_ascii_lowercase();
-                        lk.starts_with("sk-test-")
+                        let line_low = text
+                            .lines()
+                            .nth(line_1idx.saturating_sub(1))
+                            .unwrap_or("")
+                            .to_ascii_lowercase();
+                        let is_fake_var = [
+                            "fake_key",
+                            "fake_api_key",
+                            "dummy_key",
+                            "mock_key",
+                            "placeholder_key",
+                        ]
+                        .iter()
+                        .any(|kw| line_low.contains(kw));
+                        is_fake_var
+                            || lk.starts_with("sk-test-")
                             || lk.contains("openaikey")
                             || lk.contains("anthropickey")
                             || lk.contains("synthetic")
@@ -1900,6 +1917,23 @@ fn is_pem_header_marker_constant(text: &str, line_1idx: usize) -> bool {
     }
     if line.contains("-----END ") {
         return false;
+    }
+    // W14-07: Shell grep / regex pattern matching a PEM header (no base64 body on this or following lines).
+    if line.contains("-----BEGIN ")
+        && line.contains("PRIVATE KEY-----")
+        && !b64_re.is_match(line)
+        && (line.contains("grep ") || line.contains(")$") || line.contains("^("))
+    {
+        let has_later_body = lines
+            .iter()
+            .skip(line_1idx)
+            .filter(|nl| !nl.trim().is_empty())
+            .take(40)
+            .take_while(|nl| !nl.contains("-----BEGIN "))
+            .any(|nl| b64_re.is_match(nl));
+        if !has_later_body {
+            return true;
+        }
     }
     // W6-05 + SEC-W8-06: Single-line doc example with ellipsis strictly inside the same quoted literal (or unquoted line).
     if let Some(b_pos) = line.find("-----BEGIN ") {
@@ -5041,6 +5075,7 @@ pub fn scan_output_internal(
                                         && (is_test_or_fixture || in_rs_cfg_test))
                                         || (h.rule_id == "SECRET_HTTP_BASIC_AUTH_URL"
                                             && in_rs_cfg_test)
+                                        || (h.rule_id == "SECRET_AGE_SECRET_KEY" && in_rs_cfg_test)
                                     {
                                         h.severity = "high".to_string();
                                     } else if h.severity == "critical"

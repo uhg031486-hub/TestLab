@@ -891,7 +891,7 @@ fn is_exempt_guarded_go_skip(lines: &[&str], idx: usize) -> bool {
         Regex::new(r#"[tb]\.Skip\s*\(\s*([a-zA-Z_][\w.]*)\s*\)"#).unwrap()
     });
     let concat_re = GO_SKIP_CONCAT_RE.get_or_init(|| {
-        Regex::new(r#"[tb]\.Skip\s*\(\s*(?:[a-zA-Z_][\w.]*\s*\+\s*"([^"]+)"|"([^"]+)"\s*\+\s*[a-zA-Z_][\w.]*)"#)
+        Regex::new(r#"[tb]\.Skip\s*\(\s*(?:[a-zA-Z_][\w.]*\s*\+\s*"([^"]+)"|"([^"]+)"\s*\+\s*[a-zA-Z_][\w.]*(?:\s*\+\s*"([^"]+)")?)"#)
             .unwrap()
     });
     let line = lines[idx];
@@ -916,8 +916,14 @@ fn is_exempt_guarded_go_skip(lines: &[&str], idx: usize) -> bool {
             .unwrap_or(false)
         || concat_re
             .captures(line)
-            .and_then(|cap| cap.get(1).or_else(|| cap.get(2)))
-            .map(|m| is_descriptive_skip_reason(m.as_str()))
+            .map(|cap| {
+                let a = cap.get(1).or_else(|| cap.get(2)).map(|m| m.as_str()).unwrap_or("");
+                let b = cap.get(3).map(|m| m.as_str()).unwrap_or("");
+                let combined = format!("{} {}", a.trim(), b.trim());
+                is_descriptive_skip_reason(a)
+                    || is_descriptive_skip_reason(b)
+                    || is_descriptive_skip_reason(combined.trim())
+            })
             .unwrap_or(false);
     let var_expr = if !ok_static_arg {
         var_re.captures(line).map(|cap| cap[1].to_string())
@@ -971,6 +977,40 @@ fn is_exempt_guarded_go_skip(lines: &[&str], idx: usize) -> bool {
             };
         }
         break;
+    }
+    // Case 3: `b.Skip(message)` / `t.Skip(msg)` inside an enclosing non-trivial `if cond {` block
+    // that defines `const message = ...` or checks `os.Getenv(...)` (e.g. benchmark env guards).
+    if let Some(expr) = var_expr.as_deref() {
+        let low_expr = expr.to_ascii_lowercase();
+        if matches!(low_expr.as_str(), "message" | "msg" | "reason") {
+            let mut depth = 0i32;
+            let mut saw_env_or_msg = false;
+            for k in (idx.saturating_sub(10)..idx).rev() {
+                let pt = lines[k].trim();
+                if pt.starts_with("func ") {
+                    break;
+                }
+                if pt.contains(&format!("const {expr}"))
+                    || pt.contains(&format!("{expr} :="))
+                    || pt.contains("os.Getenv(")
+                    || pt.contains("testing.Short()")
+                {
+                    saw_env_or_msg = true;
+                }
+                let opens = pt.bytes().filter(|b| *b == b'{').count() as i32;
+                let closes = pt.bytes().filter(|b| *b == b'}').count() as i32;
+                depth += closes - opens;
+                if depth < 0 {
+                    if let Some(rest) = pt.strip_prefix("if ").or_else(|| pt.strip_prefix("} else if ")) {
+                        let cond = rest.trim_end_matches('{').trim();
+                        if !is_trivial_guard_cond(cond) && saw_env_or_msg {
+                            return true;
+                        }
+                    }
+                    break;
+                }
+            }
+        }
     }
     false
 }
@@ -1631,11 +1671,13 @@ fn is_exempt_js_conditional_skip(line: &str) -> bool {
         let Some(end) = close_idx else {
             continue;
         };
-        if commas.len() != 1 {
+        let has_trailing_comma = commas.len() == 2 && after[commas[1] + 1..end].trim().is_empty();
+        if commas.len() != 1 && !has_trailing_comma {
             continue;
         }
         let cond = after[..commas[0]].trim();
-        let reason_expr = after[commas[0] + 1..end].trim();
+        let reason_end = if has_trailing_comma { commas[1] } else { end };
+        let reason_expr = after[commas[0] + 1..reason_end].trim();
         if cond.is_empty()
             || cond.starts_with('\'')
             || cond.starts_with('"')
@@ -1961,6 +2003,11 @@ fn is_soft_warn_in_standard(
                     return true;
                 }
             }
+            if trimmed.contains("XCTSkipIf(")
+                && trimmed.contains("ProcessInfo.processInfo.environment[")
+            {
+                return true;
+            }
             re.captures(trimmed)
                 .map(|c| is_descriptive_skip_reason(&c[1]))
                 .unwrap_or(false)
@@ -2261,9 +2308,24 @@ pub fn scan_content_anti_cheat_tiered(
                     }
                 }
                 if raw_hit
+                    && !dec_hit
+                    && matches!(rule.name, "only_js" | "skip_js" | "empty_test_js")
+                    && rule
+                        .regex
+                        .find_iter(line)
+                        .all(|m| is_match_inside_string_literal(line, m.start()))
+                {
+                    continue;
+                }
+                if raw_hit
                     && rule.name == "skip_js"
                     && (is_exempt_js_feature_guard(line)
-                        || is_exempt_js_guarded_line_skip(&lines, idx))
+                        || is_exempt_js_guarded_line_skip(&lines, idx)
+                        || ((line.contains("test.skip(")
+                            || line.contains("it.skip(")
+                            || line.contains("describe.skip("))
+                            && !line.contains(')')
+                            && is_exempt_js_feature_guard(&collect_multiline_skipif(&lines, idx))))
                 {
                     continue;
                 }
@@ -2358,7 +2420,13 @@ pub fn scan_content_anti_cheat_tiered(
                         .and_then(|c| c.get(1).or_else(|| c.get(2)).map(|m| m.as_str()))
                         .map(is_descriptive_skip_reason)
                         .unwrap_or(false);
-                    desc_ok && has_enclosing_python_if_or_except(&lines, idx, 5) == Some(false)
+                    let bare_skip = {
+                        static PYTEST_BARE_SKIP_RE: OnceLock<Regex> = OnceLock::new();
+                        PYTEST_BARE_SKIP_RE
+                            .get_or_init(|| Regex::new(r"^\s*pytest\.skip\s*\(\s*\)\s*(?:#.*)?$").unwrap())
+                            .is_match(line)
+                    };
+                    (desc_ok || bare_skip) && has_enclosing_python_if_or_except(&lines, idx, 5) == Some(false)
                 } else {
                     false
                 };

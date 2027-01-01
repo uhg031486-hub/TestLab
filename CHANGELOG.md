@@ -31,6 +31,14 @@ All notable changes to **TestLab** are documented in this file.
   - `codex_2` mock detection: fixed Kotlin MockK `coEvery {` casing (`co?[Ee]very`), treated non-last observability segments (`client.logger.info`) as non-network in `is_non_network_patch_target()`, and skipped Python docstrings in `eval_test_file_mock_flags()`.
   - Real-OSS security FPs (`src/security.rs`): added `AKIA`/`ASIA` prefixes to `is_sequential_dummy_secret()`, downgraded synthetic `synthetic`/`00000000` LLM/GitHub tokens, base64 `test-signing-secret` Stripe webhook fixtures, example-host/container-host test DSNs (`check-if-email-exists`, `open-foundry`, `aperture`), commented `123456789:` Telegram doc examples (`binance-trade-bot`), Discord JSDoc joke token (`dysnomia`), single-line doc PEM ellipsis (`dsh-connect-trae`), non-output `src/test/resources/` zip-slip fixtures (`frontend-maven-plugin`), and non-output archive doc `DEV_HOME_PATH_LEAK` (`pre-commit`).
   - Multilingual glossary (`src/glossary.rs`): Arabic `مر`/`مضى`/`كامل دون` decade collocates & `نموذج`/`تجريبي` template qualifiers; Russian `не заключён`/`недействителен`/`расторгнут`; Japanese `見本`/`テンプレート`/`法的効力なし`.
+- **Wave 14 — Real-OSS String-Literal, Multiline Guard, Benchmark Skip & Secret FP Fixes (in-place `v2.0.4` patch, no version bump):**
+  - `lo1tuma/eslint-plugin-mocha`: ignored `only_js`/`skip_js`/`empty_test_js` matches appearing solely inside quoted string literals (`findCalls('it.only(...)', [])`), cutting 300+ AST-fixture false positives while preserving obfuscation-decoded detection.
+  - `mark-when/antemeridiem`: supported multiline `test.skip(...)` calls with trailing commas in `is_exempt_js_conditional_skip()`.
+  - `uber-go/nilaway` & `hybridgroup/yzma`: recognized enclosing non-trivial `if ... { ... b.Skip(message) }` blocks and 3-part Go string concatenation (`"no " + env + " skipping test"`) in `is_exempt_guarded_go_skip()`.
+  - `pointfreeco/swift-case-paths`: downgraded guarded `XCTSkipIf(ProcessInfo.processInfo.environment[...])` to warning in Standard mode (`strict=false`).
+  - `arogozhnikov/einops` & `DLR-RM/stable-baselines3`: downgraded bare `pytest.skip()` under non-trivial `if` guards to warning in Standard mode while keeping trivial guards (`if True:`) blocked.
+  - Real-OSS security FPs (`src/security.rs`): exempted shell `grep`/regex PEM header matchers (`mizzy/serverspec`), low-entropy `ghp_` dummy tokens (`body.len() >= 12 && uniq <= 4`, `nix-community/nh`), `FAKE_KEY`/`DUMMY_KEY`/`MOCK_KEY`/`PLACEHOLDER_KEY` test-only LLM keys (`Get-Concord-AI/concord-mcp`), `SECRET_AGE_SECRET_KEY` inside Rust `#[cfg(test)]` (`str4d/rage`), and localhost `ignored` user DB URLs (`clue/reactphp-redis`).
+  - Multilingual glossary (`src/glossary.rs`): added Korean negation suffix cues (`이 아니라`, `가 아니라`, `은 아니다`, `는 아니다`, `이 아닌`, `가 아닌`).
 
 ## v2.0.3 (2026-12-30)
 - **Industry Gold-Standard Security Packs (Waves 8–10, `src/security.rs`, `src/redteam.rs`):**
