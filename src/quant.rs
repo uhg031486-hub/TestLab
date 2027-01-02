@@ -459,9 +459,11 @@ pub fn check_lookahead_dir(root: &Path) -> Result<LookaheadReport> {
         let non_prod = is_non_prod(&rel);
         let is_py = ext == "py";
         let mut py_triple_delim: Option<&'static str> = None;
+        let mut freqai_targets_indent: Option<usize> = None;
 
         for (idx, line) in txt.lines().enumerate() {
             let tr = line.trim();
+            let line_indent = line.chars().take_while(|c| *c == ' ' || *c == '\t').count();
             if is_py {
                 if let Some(delim) = py_triple_delim {
                     if tr.contains(delim) {
@@ -492,12 +494,25 @@ pub fn check_lookahead_dir(root: &Path) -> Result<LookaheadReport> {
             if tr.starts_with('#') || tr.starts_with("//") {
                 continue;
             }
+            if is_py {
+                if let Some(def_ind) = freqai_targets_indent {
+                    if !tr.is_empty() && line_indent <= def_ind && !tr.starts_with("def set_freqai_targets(") {
+                        freqai_targets_indent = None;
+                    }
+                }
+                if tr.starts_with("def set_freqai_targets(") {
+                    freqai_targets_indent = Some(line_indent);
+                }
+            }
             for r in rules {
                 if !r.ext_mask.contains(&ext.as_str()) {
                     continue;
                 }
                 if r.id == "LOOKAHEAD_SHIFT_NEG"
-                    && (line.contains("'&s-") || line.contains("\"&s-") || line.contains("set_freqai_targets"))
+                    && (freqai_targets_indent.is_some()
+                        || line.contains("'&s-")
+                        || line.contains("\"&s-")
+                        || line.contains("set_freqai_targets"))
                 {
                     continue;
                 }
@@ -1172,6 +1187,25 @@ pub fn quantize_lot_fixed_point(raw_lot: f64, spec: &LotSpec) -> LotCheckResult 
     }
 }
 
+/// Returns default `(contract_size, tick_size)` for common Forex, Metals, Crypto, and Cent symbols.
+pub fn default_contract_and_tick(symbol: &str) -> (f64, f64) {
+    let raw = symbol.trim();
+    let is_cent = raw.ends_with('c') && raw.len() >= 7;
+    let up = raw.to_ascii_uppercase();
+    let base = if is_cent { &up[..up.len() - 1] } else { up.as_str() };
+    if base.starts_with("XAU") || base.starts_with("GOLD") {
+        (if is_cent { 1.0 } else { 100.0 }, 0.01)
+    } else if base.starts_with("XAG") || base.starts_with("SILVER") {
+        (if is_cent { 50.0 } else { 5_000.0 }, 0.001)
+    } else if base.starts_with("BTC") || base.starts_with("ETH") {
+        (1.0, 0.01)
+    } else if base.contains("JPY") {
+        (if is_cent { 1_000.0 } else { 100_000.0 }, 0.001)
+    } else {
+        (if is_cent { 1_000.0 } else { 100_000.0 }, 0.00001)
+    }
+}
+
 pub fn check_symbol_lot_and_margin(
     raw_lot: f64,
     price: f64,
@@ -1181,21 +1215,28 @@ pub fn check_symbol_lot_and_margin(
 ) -> MarginCheckResult {
     let q = quantize_lot_fixed_point(raw_lot, spec);
     let lev = spec.leverage.max(1.0);
-    let sym_up = spec.symbol.to_ascii_uppercase();
+    let raw_sym = spec.symbol.trim();
+    let is_cent = raw_sym.ends_with('c') && raw_sym.len() >= 7;
+    let sym_up = raw_sym.to_ascii_uppercase();
+    let base_sym = if is_cent { &sym_up[..sym_up.len() - 1] } else { sym_up.as_str() };
     // Standard Forex/Metals pip sizing
-    let pip_size = if sym_up.ends_with("JPY") || sym_up.starts_with("XAU") {
+    let pip_size = if base_sym.ends_with("JPY") || base_sym.starts_with("XAU") || base_sym.starts_with("XAG") {
         0.01
     } else {
         0.0001
     };
-    let required_margin = (q.quantized_lot * spec.contract_size * price) / lev;
+    let required_margin = if base_sym.starts_with("USD") && !base_sym.ends_with("USD") {
+        (q.quantized_lot * spec.contract_size) / lev
+    } else {
+        (q.quantized_lot * spec.contract_size * price) / lev
+    };
     let free_margin = equity_usd - required_margin;
     let margin_level_pct = if required_margin > 0.0 {
         (equity_usd / required_margin) * 100.0
     } else {
         f64::INFINITY
     };
-    let pip_value_usd = if sym_up.ends_with("USD") {
+    let pip_value_usd = if base_sym.ends_with("USD") {
         q.quantized_lot * spec.contract_size * pip_size
     } else if price > 0.0 {
         (q.quantized_lot * spec.contract_size * pip_size) / price

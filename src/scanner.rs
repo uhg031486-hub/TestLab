@@ -3198,7 +3198,7 @@ pub fn detect_project_profile(project_root: &Path) -> ProjectProfile {
             "sh" => {
                 languages.insert("shell".into());
             }
-            "mq4" | "mq5" | "pine" => {
+            "mq4" | "mq5" | "mqh" | "pine" => {
                 languages.insert("trading-script".into());
             }
             _ => {}
@@ -3477,11 +3477,25 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
             || root_readme_head.contains("metatrader5")
             || root_readme_head.contains("mql5")
             || root_readme_head.contains("mql4"));
+    let has_backtest_layout = (rel_paths.iter().any(|p| {
+        p == "backtest"
+            || p.starts_with("backtest/")
+            || p.contains("/backtest/")
+            || p.ends_with("/walk_forward.py")
+            || p == "walk_forward.py"
+    })) && (rel_paths.iter().any(|p| p.contains("tick") && p.ends_with(".csv"))
+        || src_import_blob.contains("import numpy")
+        || src_import_blob.contains("import pandas"));
     if has_lang("trading-script")
+        || has_ext(".mqh")
+        || has_ext(".mq5")
+        || has_ext(".mq4")
+        || has_ext(".pine")
         || has_path("indicator_lab")
         || has_quant_pkg_dir
         || quant_py_header_hit
         || docs_only_quant
+        || has_backtest_layout
         || has_any_dep(&[
             "vectorbt",
             "backtrader",
@@ -4362,7 +4376,7 @@ fn eval_test_file_mock_flags_with_src_urls(
 
     let mock_re = MOCK_TEST_RE.get_or_init(|| {
         Regex::new(
-            r"\b(?:vi|jest)\.(?:mock|doMock|spyOn)\s*\(|\bvi\.hoisted\s*\(|\bmock\.method\s*\([^,]+,\s*['\x22]fetch['\x22]|global(?:This)?\.fetch\s*=|global(?:This)?\[\s*['\x22]fetch['\x22]\s*\]\s*=|\b[a-zA-Z_$][\w$]*\s*\[\s*['\x22]fetch['\x22]\s*\]\s*=|\bObject\.defineProperty\s*\(\s*(?:globalThis|global|window|self)\s*,\s*['\x22]fetch['\x22]|\bReflect\.(?:set|defineProperty|get)\s*\(\s*(?:globalThis|global|window|self)\s*,|new\s+Proxy\s*\(\s*(?:orig|fetch|realFetch|global(?:This)?\.fetch|Reflect\.get\s*\()|window\.fetch\s*=|\bmockResolvedValue\b|\bmockImplementation\b|\bstubGlobal\s*\(|\bunittest\.mock\b|\bpatch\.object\s*\(|\bmocker\.(?:patch|spy|stub)\b|@patch\b|\bMagicMock\b|\bAsyncMock\b|\bmonkeypatch\.setattr\b|\bgetattr\s*\(\s*monkeypatch\s*,\s*['\x22]setattr['\x22]|\bsetattr\s*\([^,]+,\s*['\x22](?:urlopen|get|post|put|delete|patch|request|send)['\x22]|\bresponses\.add\b|\brespx\.|\bfrom\s+respx\s+import\b|\bhttpx_mock\b|\bMockTransport\b|\bhttpx\.BaseTransport\b|\bhttptest\.New(?:TLS)?Server\s*\(|\bMockWebServer\b|\bMockEngine\b|\bmockk\s*[<(]|\bco?[Ee]very\s*\{|\bMockito\.mock\b|\bmockito::(?:Server|mock)\b|\bwiremock\b|\bhttpmock\b|\bnock\s*\(|\bMockAgent\b|\bsetGlobalDispatcher\s*\(|\bsetup(?:Server|Worker)\s*\(|\b(?:http|rest)\.(?:get|post|put|patch|delete|all)\s*\(|\b(?:fetchImpl|mockFetch|fakeFetch|stubFetch)\b|\bfetch\s*:\s*(?:async\s*)?\(|\bvm\.(?:createContext|runInNewContext)\s*\(|\bgomock\.NewController\b|\bRoundTrip\s*\(|\bNewMock[A-Z]\w*|\bnew\s+Mock<|\bSubstitute\.For<|\bMockURLProtocol\b|#\[automock\]|\bMockServer::start\b",
+            r"\b(?:vi|jest)\.(?:mock|doMock|spyOn)\s*\(|\bvi\.hoisted\s*\(|\bmock\.method\s*\([^,]+,\s*['\x22]fetch['\x22]|global(?:This)?\.fetch\s*=|global(?:This)?\[\s*['\x22]fetch['\x22]\s*\]\s*=|\b[a-zA-Z_$][\w$]*\s*\[\s*['\x22]fetch['\x22]\s*\]\s*=|\bObject\.defineProperty\s*\(\s*(?:globalThis|global|window|self)\s*,\s*['\x22]fetch['\x22]|\bReflect\.(?:set|defineProperty|get)\s*\(\s*(?:globalThis|global|window|self)\s*,|new\s+Proxy\s*\(\s*(?:orig|fetch|realFetch|global(?:This)?\.fetch|Reflect\.get\s*\()|window\.fetch\s*=|\bmockResolvedValue\b|\bmockImplementation\b|\bstubGlobal\s*\(|\bunittest\.mock\b|\bpatch\.object\s*\(|\bmocker\.(?:patch|spy|stub)\b|@patch\b|\bMagicMock\b|\bAsyncMock\b|\bmonkeypatch\.setattr\b|\bgetattr\s*\(\s*monkeypatch\s*,\s*['\x22]setattr['\x22]|\bsetattr\s*\([^,]+,\s*['\x22](?:urlopen|get|post|put|delete|patch|request|send)['\x22]|\bresponses\.add\b|\baioresponses\b|\bfrom\s+aioresponses\s+import\b|\bsys\.modules\s*\[[^\]]+\]\s*=|\.prototype\.[A-Za-z_]\w*\s*=|\brespx\.|\bfrom\s+respx\s+import\b|\bhttpx_mock\b|\bMockTransport\b|\bhttpx\.BaseTransport\b|\bhttptest\.New(?:TLS)?Server\s*\(|\bMockWebServer\b|\bMockEngine\b|\bmockk\s*[<(]|\bco?[Ee]very\s*\{|\bMockito\.mock\b|\bmockito::(?:Server|mock)\b|\bwiremock\b|\bhttpmock\b|\bnock\s*\(|\bMockAgent\b|\bsetGlobalDispatcher\s*\(|\bsetup(?:Server|Worker)\s*\(|\b(?:http|rest)\.(?:get|post|put|patch|delete|all)\s*\(|\b(?:fetchImpl|mockFetch|fakeFetch|stubFetch)\b|\bfetch\s*:\s*(?:async\s*)?\(|\bvm\.(?:createContext|runInNewContext)\s*\(|\bgomock\.NewController\b|\bRoundTrip\s*\(|\bNewMock[A-Z]\w*|\bnew\s+Mock<|\bSubstitute\.For<|\bMockURLProtocol\b|#\[automock\]|\bMockServer::start\b",
         )
         .unwrap()
     });

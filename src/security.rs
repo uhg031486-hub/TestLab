@@ -584,7 +584,13 @@ const SECRET_RULES: &[SecretRule] = &[
     SecretRule {
         rule_id: "SECRET_HIGH_ENTROPY",
         severity: "high",
-        pattern: r#"(?i)(?:[A-Z0-9_]*(?:secret|api[_-]?key|access[_-]?token|_?auth[_-]?token|client[_-]?secret|private[_-]?key|api[_-]?token|openai[_-]?key|cloudflare[_-]?api[_-]?token|credential|dd[_-]?key|datadog[_-]?(?:api|app)[_-]?key)|password)[ \t]*[:=][ \t]*['"]?([A-Za-z0-9+/=_\-]{20,})['"]?"#,
+        pattern: r#"(?i)(?:[A-Z0-9_]*(?:secret|api[_-]?key|access[_-]?token|_?auth[_-]?token|client[_-]?secret|private[_-]?key|api[_-]?token|openai[_-]?key|cloudflare[_-]?api[_-]?token|credential|dd[_-]?key|datadog[_-]?(?:api|app)[_-]?key|password|passwd))[ \t]*[:=][ \t]*['"]?([A-Za-z0-9+/=_\-]{20,})['"]?"#,
+        needs_entropy: true,
+    },
+    SecretRule {
+        rule_id: "SECRET_HIGH_ENTROPY",
+        severity: "high",
+        pattern: r#"(?i)\b[A-Z0-9_]*(?:password|passwd|mt5[_-]?pass(?:word)?)[ \t]*[:=][ \t]*['"]?([A-Za-z0-9+/=_\-!@#$%^&*?.~]{14,})['"]?"#,
         needs_entropy: true,
     },
     // Gitleaks Tier-2 high-signal prefix pack (Wave 10)
@@ -1154,15 +1160,23 @@ pub fn find_secret_matches_in_text_opts(
                     }
                 }
                 if rule.needs_entropy {
-                    if is_placeholder_value(raw_val) || shannon_entropy(raw_val) < 3.7 {
+                    let looks_like_dotted_ident = raw_val.contains('.')
+                        && !raw_val.chars().any(|c| c.is_ascii_digit() || "!@#$%^&*".contains(c));
+                    if is_placeholder_value(raw_val)
+                        || looks_like_dotted_ident
+                        || shannon_entropy(raw_val) < 3.6
+                    {
+                        continue;
+                    }
+                    if raw_val.len() < 20
+                        && !raw_val.chars().any(|c| c.is_ascii_digit() || "!@#$%^&*".contains(c))
+                    {
                         continue;
                     }
                 }
                 let masked = mask_secret(raw_val);
                 if rule.rule_id == "SECRET_HIGH_ENTROPY"
-                    && hits.iter().any(|(rid, _, ln, m)| {
-                        *ln == line_1idx && *rid != "SECRET_HIGH_ENTROPY" && *m == masked
-                    })
+                    && hits.iter().any(|(_, _, ln, m)| *ln == line_1idx && *m == masked)
                 {
                     continue;
                 }

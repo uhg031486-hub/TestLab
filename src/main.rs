@@ -320,10 +320,10 @@ enum QuantCmd {
         max_lot: f64,
         #[arg(long, default_value_t = 0.01)]
         step: f64,
-        #[arg(long, default_value_t = 100_000.0)]
-        contract_size: f64,
-        #[arg(long, default_value_t = 0.00001)]
-        tick_size: f64,
+        #[arg(long)]
+        contract_size: Option<f64>,
+        #[arg(long)]
+        tick_size: Option<f64>,
         #[arg(long, default_value_t = 100.0)]
         leverage: f64,
         #[arg(long, default_value_t = 50.0)]
@@ -852,6 +852,17 @@ enum CorpusCmd {
 }
 
 fn main() -> Result<()> {
+    let builder = std::thread::Builder::new()
+        .name("testlab-main".to_string())
+        .stack_size(8 * 1024 * 1024);
+    let handle = builder.spawn(run_main)?;
+    match handle.join() {
+        Ok(res) => res,
+        Err(payload) => std::panic::resume_unwind(payload),
+    }
+}
+
+fn run_main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
         Commands::Mcp => run_mcp_stdio(),
@@ -1795,13 +1806,14 @@ fn main() -> Result<()> {
                         leverage,
                         stop_out_pct,
                     } => {
+                        let (def_cs, def_ts) = testlab::quant::default_contract_and_tick(&symbol);
                         let spec = testlab::quant::LotSpec {
                             symbol,
                             volume_min: min_lot,
                             volume_max: max_lot,
                             volume_step: step,
-                            contract_size,
-                            tick_size,
+                            contract_size: contract_size.unwrap_or(def_cs),
+                            tick_size: tick_size.unwrap_or(def_ts),
                             leverage,
                         };
                         let r = testlab::quant::check_symbol_lot_and_margin(
