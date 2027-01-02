@@ -590,7 +590,7 @@ const SECRET_RULES: &[SecretRule] = &[
     SecretRule {
         rule_id: "SECRET_HIGH_ENTROPY",
         severity: "high",
-        pattern: r#"(?i)\b[A-Z0-9_]*(?:password|passwd|mt5[_-]?pass(?:word)?)[ \t]*[:=][ \t]*['"]?([A-Za-z0-9+/=_\-!@#$%^&*?.~]{14,})['"]?"#,
+        pattern: r#"(?i)\b[A-Z0-9_]*(?:password|passwd|[_-]pass)[ \t]*[:=][ \t]*['"]?([A-Za-z0-9+/=_\-!@#$%^&*?.~]{14,})['"]?"#,
         needs_entropy: true,
     },
     // Gitleaks Tier-2 high-signal prefix pack (Wave 10)
@@ -1581,7 +1581,7 @@ fn is_text_scannable_ext(ext: &str) -> bool {
     is_code_ext(ext)
         || matches!(
             ext,
-            "json" | "map" | "yaml" | "yml" | "toml" | "env" | "txt" | "log" | "md" | "html" | "htm" | "xml" | "ini" | "cfg" | "conf" | "properties" | "pem" | "key" | "sh" | "ps1" | "bat" | "sql" | "csv" | "svg" | "tf" | "tfvars" | "hcl" | "tfstate" | "dockerfile"
+            "json" | "map" | "yaml" | "yml" | "toml" | "env" | "txt" | "log" | "md" | "html" | "htm" | "xml" | "ini" | "cfg" | "conf" | "properties" | "pem" | "key" | "sh" | "ps1" | "bat" | "sql" | "csv" | "svg" | "tf" | "tfvars" | "hcl" | "tfstate" | "dockerfile" | "bak" | "old" | "orig"
         )
 }
 
@@ -5015,6 +5015,8 @@ pub fn scan_output_internal(
                 .to_lowercase();
             let should_scan_text = is_text_scannable_ext(&ext)
                 || fname_low.starts_with(".env")
+                || fname_low.contains(".env.")
+                || fname_low.ends_with(".env")
                 || matches!(
                     fname_low.as_str(),
                     ".npmrc"

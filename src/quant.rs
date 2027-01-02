@@ -400,7 +400,7 @@ pub fn check_lookahead_dir(root: &Path) -> Result<LookaheadReport> {
                 id: "MQL5_UNCHECKED_ORDERSEND",
                 sev: "high",
                 msg: "OrderSend(...) result is unchecked; always inspect retcode (TRADE_RETCODE_DONE).",
-                re: Regex::new(r"^\s*OrderSend\s*\(").unwrap(),
+                re: Regex::new(r"(?:^\s*|[;{]\s*)OrderSend\s*\(").unwrap(),
                 ext_mask: &["mq4", "mq5", "mqh"],
             },
             Rule {

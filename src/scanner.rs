@@ -3344,6 +3344,7 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
                     "pyproject.toml"
                         | "requirements.txt"
                         | "setup.py"
+                        | "setup.cfg"
                         | "package.json"
                         | "cargo.toml"
                         | "pom.xml"
@@ -3468,9 +3469,16 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
     };
 
     // 1. Specialized quantitative trading
-    let has_quant_pkg_dir = ["backtrader", "backtesting", "tick_vault", "pyfolio"]
+    let has_quant_pkg_dir = ["backtrader", "backtesting", "tick_vault", "pyfolio", "pybroker"]
         .iter()
-        .any(|d| rel_paths.iter().any(|p| p == *d || p.starts_with(&format!("{d}/"))));
+        .any(|d| {
+            rel_paths.iter().any(|p| {
+                p == *d
+                    || p.starts_with(&format!("{d}/"))
+                    || p == &format!("src/{d}")
+                    || p.starts_with(&format!("src/{d}/"))
+            })
+        });
     let docs_only_quant = py_src_count == 0
         && non_py_src_count == 0
         && (root_readme_head.contains("metatrader 5")
@@ -3511,6 +3519,8 @@ pub fn detect_domain(project_root: &Path, profile: &ProjectProfile) -> String {
             "purgedcv",
             "combinatorial purged",
             "quant research",
+            "pybroker",
+            "algorithmic trading",
             "ccxt",
             "ta-lib",
             "talib",
